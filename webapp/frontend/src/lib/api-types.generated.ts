@@ -825,6 +825,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/bulk-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bulk Update Project Status */
+        post: operations["bulk_update_project_status_api_projects_bulk_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/generate-sample": {
         parameters: {
             query?: never;
@@ -2272,6 +2289,16 @@ export interface components {
             pressure_bar: number;
             /** Theoretical Volume M3 */
             theoretical_volume_m3: number;
+        };
+        /** ProjectBulkStatusRequest */
+        ProjectBulkStatusRequest: {
+            /** Project Ids */
+            project_ids: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "completed" | "archived";
         };
         /** ProjectCloneRequest */
         ProjectCloneRequest: {
@@ -4408,6 +4435,8 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 q?: string | null;
+                status?: string | null;
+                sort?: string;
             };
             header?: never;
             path?: never;
@@ -4452,6 +4481,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_update_project_status_api_projects_bulk_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectBulkStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

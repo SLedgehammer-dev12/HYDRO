@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.5.0 (What's New)
+# Neler Yeni — HYDRO v2.5.1 (What's New)
 
-**Sürüm:** `v2.5.0` (`hidrostatik-test-v2.5.0`)  
-**Tarih:** 2026-11-28
+**Sürüm:** `v2.5.1` (`hidrostatik-test-v2.5.1`)  
+**Tarih:** 2026-11-30
+
+---
+
+### v2.5.1 Öne Çıkanlar
+- **100+ Proje Ölçeklenebilirliği & Portföy Tablosu:** Sayfalı proje çekimi (`1000` projeye kadar), sabit/kaydırılabilir sol ray arama ve filtreleri, üstteki **4’lü KPI Triyaj Şeridi** (`Başarısız Kesitli` hızlı filtresi dahil), trafik ışığı proje sağlık rozetleri, UTF-8 BOM CSV dışa aktarma, toplu arşivleme/durum güncelleme (`POST /api/projects/bulk-status`), tek tıkla proje şablon kopyalama ve URL hash filtre senkronu eklendi.
+- **Daha Akıllı Gezinme (`Ctrl/⌘ + K` & Oturum Seçici):** Komut Paletine doğrudan proje arama ve geçişi sağlayan **Projeler** grubu eklendi; Üst Çubuk oturum seçicisine arama kutusu ve **Aktif Proje / Diğer Projeler** gruplaması getirildi.
+- **021/022 Son 24 Saat, 018 4 Saatlik Isıl Denge & KUR-002 Denetimi:** 24 saati aşan basınç testlerinde `021` ve `022` karşılaştırması ile `B`/`Pt` su referans seçimi son 24 saat penceresine hizalandı; `018` son iki 4 saatlik sıcaklık farkı (`<= 0.5 °C`) ve `KUR-002` çiğlenme noktası denetimi tamamlandı.
 
 ---
 

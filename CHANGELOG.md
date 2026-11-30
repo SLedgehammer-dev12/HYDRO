@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.5.1 - 2026-11-30
+
+### Added & Changed
+
+- **Çoklu Proje Ölçeklenebilirliği & Sol Proje Rayı (`projects.py`, `api.ts`, `queries.ts`, `ProjectsPage.tsx`)**:
+  - `GET /api/projects` üst sınırı `limit <= 500` olarak artırıldı; `status`, `sort` (`updated|name|sections`) parametreleri ve `q` aramasına `contractor` desteği eklendi; ön yüz `useProjects()` kancası `limit=200` ile en fazla `5` sayfa (`1000` proje) sayfalı çekim yapacak şekilde güncellendi.
+  - Sol proje rayı `xl:sticky` ve kendi içinde kaydırılabilir hale getirildi; anlık arama + temizleme, durum chipleri (`Tümü`, `Aktif`, `Tamamlandı`, `Arşiv`), işveren/sıralama seçicileri, `localStorage` üzerinden **Sabitle (Pin)** ve **Son açılanlar** şeridi ile `25` kayıtlık sayfalama (**Daha fazla göster**) eklendi.
+- **Portföy Tablosu, Proje Sağlık Özeti, Toplu İşlemler & Klonlama (`ProjectPortfolioTable.tsx`, `ProjectsPage.tsx`, `projects.py`)**:
+  - Her proje için kesit bazlı `health` (`passed_sections`, `failed_sections`, `pending_sections`, `completed_sections`) özeti eklendi (`HydroSession.result_summary`, son `TestResult` ve başarısız `SectionForm` bulgularıyla birleşik).
+  - **Portföy Tablosu** görünümü (`Çalışma Alanı` / `Portföy Tablosu` anahtarı), 4’lü **Portföy Özet KPI Triyaj Şeridi** (`Aktif Projeler`, `Tamamlanan`, `Başarısız Kesitli` filtresi, `Filtrelenen Hat`), UTF-8 BOM **CSV dışa aktarma**, `#/projects?...` **URL hash filtre senkronu**, tek tıkla şablon/tam **Proje Kopyalama** penceresi ve toplu durum güncelleme uç noktası (`POST /api/projects/bulk-status`) eklendi.
+- **Komut Paleti (`Ctrl/⌘ + K`) & Üst Çubuk Oturum Seçici (`CommandPalette.tsx`, `TopBar.tsx`)**:
+  - Komut Paletine doğrudan proje seçimi sağlayan **Projeler** grubu eklendi ve **Test Bölümleri** dilimi üst proje bağlamıyla `50` kayda çıkarıldı; üst çubuk oturum seçicisine anlık arama ve **Aktif Proje / Diğer Projeler** gruplaması eklendi.
+
+### Fixed
+
+- **021 / 022 Son 24 Saat Penceresi, 018 4 Saatlik Sıcaklık Kararlılığı & KUR-002 Çiğlenme Kontrolü (`time_series.py`, `dossier.py`, `form_details.py`)**:
+  - `021` Basınç Testi ile `022` Basınç Kabul formlarının çapraz kontrolü 24 saatten uzun testlerde tüm test süresi yerine teknik şartnameye uygun olarak **son 24 saatlik pencere** (`pipe_24h_start_c` / `p_24h_start_bar`) üzerinden hizalandı.
+  - `018` Dengeleme Testinde son iki **4 saatlik** ardışık sıcaklık ölçümü farkının `<= 0.5 °C` koşulu kontrol edildi; `KUR-002` çiğlenme noktası denetimindeki eksik kural ve test kapsamı kapatıldı.
+- **Çalışma Alanı Görsel Düzen (`ProjectsPage.tsx`, `ProjectPortfolioTable.tsx`)**:
+  - Dar sol rayda `<select>` taşması, seçili proje `5` sütunlu meta kart daralması (`xl:grid-cols-3` ile rahatlatıldı) ve portföy tablosu sabitleme sütun başlığı giderildi.
+
 ## 2.5.0 - 2026-11-28
 
 ### Added & Changed

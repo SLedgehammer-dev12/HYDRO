@@ -5,7 +5,7 @@
 **İçerik tipi:** `application/json; charset=utf-8` (dosya uçları hariç)
 **İlgili:** [architecture.md](architecture.md), [parity_matrix.md](parity_matrix.md), [openapi.json](openapi.json)
 
-> Makine doğrulanabilir tek kaynak şema `webapp/docs/openapi.json` dosyasıdır (`87` yol, `101` HTTP operasyonu; `test_openapi_contract.py` ve `npm run check:api` ile CI'da denetlenir). Bu doküman başlıkları, zarf kurallarını ve uç gruplarını açıklar.
+> Makine doğrulanabilir tek kaynak şema `webapp/docs/openapi.json` dosyasıdır (`98` yol, `113` HTTP operasyonu; `test_openapi_contract.py` ve `npm run check:api` ile CI'da denetlenir). Bu doküman başlıkları, zarf kurallarını ve uç gruplarını açıklar.
 
 ---
 

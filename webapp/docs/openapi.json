@@ -1690,6 +1690,35 @@
         "title": "PressurizationRequest",
         "type": "object"
       },
+      "ProjectBulkStatusRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "project_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Project Ids",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "archived"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_ids",
+          "status"
+        ],
+        "title": "ProjectBulkStatusRequest",
+        "type": "object"
+      },
       "ProjectCloneRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2978,7 +3007,7 @@
   "info": {
     "description": "Hidrostatik test degerlendirme API'si. Hesaplama motoru hidrostatik_test paketinden import edilir.",
     "title": "HYDRO Web API",
-    "version": "2.5.0"
+    "version": "2.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5233,7 +5262,7 @@
             "required": false,
             "schema": {
               "default": 50,
-              "maximum": 200,
+              "maximum": 500,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -5265,6 +5294,34 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "updated",
+              "pattern": "^(updated|name|sections)$",
+              "title": "Sort",
+              "type": "string"
             }
           }
         ],
@@ -5334,6 +5391,49 @@
           }
         },
         "summary": "Create Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/bulk-status": {
+      "post": {
+        "operationId": "bulk_update_project_status_api_projects_bulk_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectBulkStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bulk Update Project Status Api Projects Bulk Status Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Update Project Status",
         "tags": [
           "projects"
         ]
