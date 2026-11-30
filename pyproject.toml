@@ -78,4 +78,7 @@ markers = [
     "golden: deterministic golden corpus and OCR regression tests",
     "ocr: OCR extraction and worker queue tests",
     "postgres: PostgreSQL runtime tests (CI / opt-in)",
+    "domain: pure domain/calculation tests under tests/",
+    "ui: Tk desktop tests that create a real Tk root (display/Xvfb required)",
+    "web: FastAPI backend tests under webapp/backend/tests/",
 ]

@@ -6,9 +6,9 @@ import hmac
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as OrmSession
 
@@ -17,7 +17,14 @@ from hidrostatik_test.services.updater import UpdateError
 from .. import db as db_module
 from .. import schemas
 from ..core import security
-from ..core.auth import ROLE_ADMIN, require_role
+from ..core.auth import (
+    ADMIN_SESSION_TTL_S,
+    ROLE_ADMIN,
+    clear_admin_session_cookie,
+    has_valid_admin_session,
+    issue_admin_session_cookie,
+    require_role,
+)
 from ..core.config import Settings
 from ..core.errors import AppError, validation_error
 from ..core.metrics import METRICS
@@ -45,6 +52,10 @@ _PROXY_HEADERS = (
 )
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _HIDDEN_RUNTIME_KEYS = frozenset({"executable_path", "install_dir", "app_bundle"})
+
+
+class AdminSessionRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
 
 
 def _sanitize_update_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -98,13 +109,15 @@ def _require_local_admin(request: Request, settings: Settings) -> None:
     configured_token = (settings.local_admin_token or "").strip()
 
     if configured_token:
-        if not admin_token or not hmac.compare_digest(admin_token, configured_token):
-            raise AppError(
-                "admin_token_required",
-                "Veritabani yonetim islemleri icin gecerli X-Hydro-Admin-Token gereklidir.",
-                status_code=403,
-            )
-        return
+        if admin_token and hmac.compare_digest(admin_token, configured_token):
+            return
+        if has_valid_admin_session(request, settings):
+            return
+        raise AppError(
+            "admin_token_required",
+            "Veritabani yonetim islemleri icin gecerli X-Hydro-Admin-Token veya yonetici oturumu gereklidir.",
+            status_code=403,
+        )
 
     if settings.auth_mode != "none":
         raise AppError(
@@ -134,6 +147,55 @@ def _require_local_admin(request: Request, settings: Settings) -> None:
             "Veritabani yonetim islemleri yalnizca yerel loopback baglantisindan kullanilabilir.",
             status_code=403,
         )
+
+
+@router.get("/system/admin/session")
+def admin_session_status(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    configured = bool((settings.local_admin_token or "").strip())
+    return {
+        "required": configured,
+        "authenticated": has_valid_admin_session(request, settings),
+        "expires_in_s": ADMIN_SESSION_TTL_S,
+    }
+
+
+@router.post("/system/admin/session")
+def create_admin_session(
+    payload: AdminSessionRequest,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    _require_same_origin(request, settings)
+    enforce_rate_limit(request, settings, bucket="admin_session", limit=10, window_s=60.0)
+    configured = (settings.local_admin_token or "").strip()
+    if not configured:
+        raise AppError(
+            "admin_token_not_configured",
+            "Yerel yonetici jetonu tanimli degil; oturum acilamaz.",
+            status_code=400,
+        )
+    if not hmac.compare_digest(payload.token.strip(), configured):
+        raise AppError(
+            "admin_token_required",
+            "Gecersiz yonetici jetonu.",
+            status_code=403,
+        )
+    issue_admin_session_cookie(response, settings)
+    return {"authenticated": True, "expires_in_s": ADMIN_SESSION_TTL_S}
+
+
+@router.delete("/system/admin/session", status_code=204)
+def delete_admin_session(
+    response: Response,
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    clear_admin_session_cookie(response, settings)
+    response.status_code = 204
+    return response
 
 
 @router.get("/health")

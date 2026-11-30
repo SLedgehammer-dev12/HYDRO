@@ -172,6 +172,25 @@ codesign --verify --deep --strict --verbose=2 dist/HidrostatikTest.app
 spctl -a -vv dist/HidrostatikTest.app   # ad-hoc imzada reddedilir (beklenen)
 ```
 
+## Hizli Test Alt Kumesi (R23)
+
+Pytest marker'lari test yuzeyini ayirir: `domain` (saf hesaplama), `ui` (gercek
+Tk kokü olusturan masaustu testleri) ve `web` (FastAPI backend). PR sirasinda
+hizli alt kume, gece/merge oncesi tam kosu:
+
+```bash
+python3 -m pytest tests -m "domain and not ui" -q
+python3 -m pytest webapp/backend/tests -m "web and not slow" -q
+```
+
+Tam kosu (Tk testleri ayri/Xvfb altinda):
+
+```bash
+python3 -m pytest tests -m ui -q
+python3 -m pytest webapp/backend/tests -q
+python3 -m unittest discover -s tests -p "test_*.py"
+```
+
 ## GitHub Release
 
 - Workflow: `.github/workflows/release.yml`

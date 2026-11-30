@@ -172,33 +172,6 @@ export function getWorkspaceId(): string {
   }
 }
 
-const ADMIN_TOKEN_KEY = "hydro.admin_token";
-
-export function getAdminToken(): string {
-  try {
-    return (sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "").trim();
-  } catch {
-    return "";
-  }
-}
-
-export function setAdminToken(token: string): string {
-  const clean = token.trim();
-  try {
-    if (clean) sessionStorage.setItem(ADMIN_TOKEN_KEY, clean);
-    else sessionStorage.removeItem(ADMIN_TOKEN_KEY);
-  } catch {
-    /* sessionStorage kapalı olabilir */
-  }
-  return clean;
-}
-
-function adminHeadersFor(path: string): Record<string, string> {
-  if (!path.startsWith("/system/") && !path.startsWith("/update/")) return {};
-  const tok = getAdminToken();
-  return tok ? { "X-Hydro-Admin-Token": tok } : {};
-}
-
 export interface ApiFetchOptions {
   method?: string;
   body?: unknown;
@@ -257,7 +230,6 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   const requestHeaders: Record<string, string> = {
     Accept: "application/json",
     "X-Session-ID": getWorkspaceId(),
-    ...adminHeadersFor(path),
     ...headers,
   };
 
@@ -344,7 +316,6 @@ export async function apiDownload(
       headers: {
         Accept: "*/*",
         "X-Session-ID": getWorkspaceId(),
-        ...adminHeadersFor(path),
         ...(rest.body ? { "Content-Type": "application/json" } : {}),
         ...rest.headers,
       },
@@ -381,6 +352,22 @@ export const api = {
     apiFetch<HealthResponse>("/health", { signal, timeoutMs: 4_000 }),
 
   meta: (signal?: AbortSignal) => apiFetch<MetaResponse>("/meta", { signal }),
+
+  adminSession: (signal?: AbortSignal) =>
+    apiFetch<{ required: boolean; authenticated: boolean; expires_in_s: number }>(
+      "/system/admin/session",
+      { signal },
+    ),
+
+  connectAdminSession: (token: string, signal?: AbortSignal) =>
+    apiFetch<{ authenticated: boolean; expires_in_s: number }>("/system/admin/session", {
+      method: "POST",
+      body: { token },
+      signal,
+    }),
+
+  disconnectAdminSession: (signal?: AbortSignal) =>
+    apiFetch<void>("/system/admin/session", { method: "DELETE", signal }),
 
   spec: (signal?: AbortSignal) => apiFetch<SpecResponse>("/meta/spec", { signal }),
 

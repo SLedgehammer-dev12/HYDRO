@@ -63,7 +63,7 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 > Not: Backend pytest ilk paralel koşuda `test_desktop_launcher_self_test_subprocess` ile bir kez düştü; tek başına ve ardışık tam koşuda **269 passed** verdi. Bu, testler arası port/süreç izolasyonu ihtiyacını gösteren bir flake'dir (bkz. R23), ürün regresyonu değildir.
 
-> **Güncel ölçümler (`d99ff9d`):** 289 pytest (1 skipped) / **%83** kapsam; 83 Vitest / 25 dosya; 87 OCR unittest; 744 masaüstü unittest; **96 path / 111 operation**; 149,8 kB ilk JS + 15,4 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota PASS. Ayrıntı: [`analysis_report_v5.md`](analysis_report_v5.md).
+> **Güncel ölçümler (`792689f`, v2.6.0):** 308 pytest (1 skipped) / **%83** kapsam; 96 Vitest / 27 dosya; 89 OCR unittest; 747 masaüstü unittest; **99 path / 116 operation**; 155,2 kB ilk JS + 16,3 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota PASS; 5 kritik rotada gerçek tarayıcı axe serious/critical=0. Ayrıntı: [`analysis_report_v5.md`](analysis_report_v5.md) ve [`deep_analysis_v6.md`](deep_analysis_v6.md).
 
 ---
 
@@ -224,10 +224,10 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 | R19 | OCR worker üretim operasyonları (compose, health, DLQ, SLO) | Operasyon | Yüksek | M | **P0** | **Büyük ölçüde tamam** — alarm/maliyet ölçümü kaldı |
 | R20 | OIDC/RBAC üretim operasyonları (claim eşleme, revocation, login audit, MFA) | Güvenlik | Çok yüksek | L | **P0** | **Kısmi** — MFA/step-up ve onay bildirimi kaldı |
 | R21 | CI viewport matrisi + derin E2E + required check | CI / test | Yüksek | M | **P0** | **Büyük ölçüde tamam** — required-check/flake kanıtı kaldı |
-| R22 | Erişilebilirlik: kontrast + E2E axe + odak tuzağı | UX / a11y | Orta | M | P1 | **Kısmi** — E2E axe kaldı |
-| R23 | Test süresi/flake: paralel koşu, port izolasyonu, sharding | Test | Orta | M | P1 | **Kısmi** — marker ayrımı/sharding kaldı |
+| R22 | Erişilebilirlik: kontrast + E2E axe + odak tuzağı | UX / a11y | Orta | M | P1 | **Tamam** — gerçek tarayıcıda 5 rotada axe serious/critical=0 |
+| R23 | Test süresi/flake: paralel koşu, port izolasyonu, sharding | Test | Orta | M | P1 | **Kısmi** — `ui`/`domain`/`web` marker ayrımı tamam; `-n auto`/sharding yok |
 | R24 | Doküman tek kaynak + `analysis_report_v5` | Doküman | Yüksek | S | **P0** | **Tamam** |
-| R25 | Tedarik zinciri + admin token sertleştirmesi | Güvenlik | Yüksek | M | P1 | **Kısmi** — admin token/CSP kaldı |
+| R25 | Tedarik zinciri + admin token sertleştirmesi | Güvenlik | Yüksek | M | P1 | **Kısmi** — HttpOnly admin oturumu tamam; CSP nonce/hash kaldı |
 | R26 | Postgres/ölçek ve yedek otomasyonu | Operasyon | Yüksek | L | P1 | **Kısmi** — zamanlanmış yedek/restore tatbikatı kaldı |
 
 ### R19 — OCR worker üretim operasyonları
@@ -278,6 +278,8 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 **Kabul:** 5 kritik ekranda serious/critical ihlal 0 (kontrast dahil); tur klavye ile baştan sona tamamlanır.
 
+> **Uygulama (v2.6.0):** Playwright yerine mevcut Chrome CDP smoke koşucusuna `axe-core` enjekte edildi; Dashboard, Projeler, Form, OCR ve Raporlar 1440×900'de `color-contrast` + `region` dahil taranıyor. Sonuç: **5/5 rota serious/critical=0**. Tur odak tuzağı ve `prefers-reduced-motion` testleri mevcut.
+
 ### R23 — Test süresi, izolasyon ve flake
 
 **Neden:** Masaüstü paketi 741 test / 155 sn; backend pytest paralel çalışan masaüstü paketiyle bir kez `desktop_launcher` testinde düştü. CI matrisi 6 kombinasyon × tam paket.
@@ -289,6 +291,8 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 - CI'da `pytest -n auto` veya `unittest` sharding değerlendir.
 
 **Kabul:** PR geri bildirimi < 10 dk; 20 ardışık tam koşuda flake 0; testler sıra bağımsız.
+
+> **Uygulama (v2.6.0):** `tests/` altındaki dosyalar `domain`, gerçek `tk.Tk()` oluşturanlar ayrıca `ui`, `webapp/backend/tests/` ise `web` olarak otomatik işaretleniyor (`conftest.py`). Hızlı alt küme: `pytest tests -m "domain and not ui"` + `pytest webapp/backend/tests -m "web and not slow"`. `-n auto`/sharding henüz yok.
 
 ### R24 — Doküman tek kaynak + `analysis_report_v5`
 
@@ -314,6 +318,8 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 **Kabul:** Kritik bağımlılık/secret bulgusu merge'i engeller; admin token'ı devtools'tan okunamaz.
 
+> **Uygulama (v2.6.0):** `POST /api/system/admin/session` jetonu doğrulayıp 30 dakikalık `HttpOnly`, `SameSite=Strict`, imzalı `hydro_admin_session` çerezi veriyor; `GET` durum, `DELETE` çıkış. `_require_local_admin` önce `X-Hydro-Admin-Token` başlığını, yoksa çerezi kabul ediyor. Frontend `sessionStorage` deposunu bıraktı. `pip-audit`/`gitleaks` CI'da; CSP `style-src 'unsafe-inline'` hâlâ açık.
+
 ### R26 — Postgres/ölçek ve yedek otomasyonu
 
 **Neden:** Postgres CI'da doğrulanıyor, ancak çok worker, bağlantı havuzu ve restore provası üretimde denenmedi; yedek tatbikatı SQLite ve manuel.
@@ -331,6 +337,8 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 ## 6. 90 Günlük Yol Haritası
 
 > **Güncelleme (`d99ff9d`):** 0–2 hafta kalemleri (R24, R21, R2) tamamlandı. 2–6 hafta kalemlerinden R9, R7 ve R19 büyük ölçüde tamam; R22, R10 ve R23 kısmi. 6–12 hafta kalemlerinden R20, R25 ve R26 kısmi; R14 planlı.
+>
+> **Güncelleme (`792689f`, v2.6.0):** R22 tamamlandı (gerçek tarayıcı axe, 5 rota). R23'te `ui`/`domain`/`web` marker ayrımı ve hızlı alt küme tamam; paralel/sharding kaldı. R25'te admin token `HttpOnly` oturuma taşındı; CSP `style-src 'unsafe-inline'` kaldı.
 
 ### 0–2 hafta
 - **R24** doküman senkronu + `analysis_report_v5`.

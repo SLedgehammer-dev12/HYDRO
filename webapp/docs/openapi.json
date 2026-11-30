@@ -1,6 +1,21 @@
 {
   "components": {
     "schemas": {
+      "AdminSessionRequest": {
+        "properties": {
+          "token": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "AdminSessionRequest",
+        "type": "object"
+      },
       "AirContentRequest": {
         "properties": {
           "a_micro_per_bar": {
@@ -7704,6 +7719,82 @@
           }
         },
         "summary": "Stats",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/system/admin/session": {
+      "delete": {
+        "operationId": "delete_admin_session_api_system_admin_session_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Admin Session",
+        "tags": [
+          "system"
+        ]
+      },
+      "get": {
+        "operationId": "admin_session_status_api_system_admin_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Session Status Api System Admin Session Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Admin Session Status",
+        "tags": [
+          "system"
+        ]
+      },
+      "post": {
+        "operationId": "create_admin_session_api_system_admin_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Admin Session Api System Admin Session Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Admin Session",
         "tags": [
           "system"
         ]

@@ -3,7 +3,6 @@ import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjects, useSaveSession } from "../../hooks/queries";
-import { getAdminToken, setAdminToken } from "../../lib/api";
 import { DEMO_META } from "../../lib/mock";
 import { useAppStore } from "../../store/useAppStore";
 import { DatabaseAdminPanel } from "./DatabaseAdminPanel";
@@ -24,10 +23,12 @@ describe("Slice 2: Docker Admin Token UI (F4) & Offline Fallback Hardening (F3)"
     sessionStorage.clear();
   });
 
-  it("F4: saves admin token to sessionStorage and sends X-Hydro-Admin-Token on /system/* requests", async () => {
+  it("F4/R25: exchanges the admin token for an HttpOnly session cookie and never stores it in JS", async () => {
+    let sessionActive = false;
+    let postedToken = "";
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
-      const hdrs = new Headers(init?.headers);
+      const method = (init?.method ?? "GET").toUpperCase();
       if (url.endsWith("/meta")) {
         return new Response(
           JSON.stringify({
@@ -41,12 +42,36 @@ describe("Slice 2: Docker Admin Token UI (F4) & Offline Fallback Hardening (F3)"
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
+      if (url.endsWith("/system/admin/session") && method === "GET") {
+        return new Response(
+          JSON.stringify({ required: true, authenticated: sessionActive, expires_in_s: 1800 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/system/admin/session") && method === "POST") {
+        postedToken = String(JSON.parse(String(init?.body ?? "{}")).token ?? "");
+        if (postedToken !== "docker-secret-42") {
+          return new Response(
+            JSON.stringify({ code: "admin_token_required", message: "Gecersiz yonetici jetonu." }),
+            { status: 403, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        sessionActive = true;
+        return new Response(
+          JSON.stringify({ authenticated: true, expires_in_s: 1800 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/system/admin/session") && method === "DELETE") {
+        sessionActive = false;
+        return new Response(null, { status: 204 });
+      }
       if (url.endsWith("/system/db-stats")) {
-        if (hdrs.get("X-Hydro-Admin-Token") !== "docker-secret-42") {
+        if (!sessionActive) {
           return new Response(
             JSON.stringify({
               code: "admin_token_required",
-              message: "Veritabani yonetim islemleri icin gecerli X-Hydro-Admin-Token gereklidir.",
+              message: "Veritabani yonetim islemleri icin gecerli yonetici oturumu gereklidir.",
             }),
             { status: 403, headers: { "Content-Type": "application/json" } },
           );
@@ -86,17 +111,22 @@ describe("Slice 2: Docker Admin Token UI (F4) & Offline Fallback Hardening (F3)"
       </QueryClientProvider>,
     );
 
-    const tokenInput = await screen.findByPlaceholderText(/X-Hydro-Admin-Token/i);
+    const tokenInput = await screen.findByPlaceholderText(/Yerel yönetici anahtarını girin/i);
     fireEvent.change(tokenInput, { target: { value: "docker-secret-42" } });
-    fireEvent.click(screen.getByRole("button", { name: /Anahtarı Kaydet/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Oturum Aç/i }));
 
-    expect(getAdminToken()).toBe("docker-secret-42");
     await waitFor(() => {
+      expect(postedToken).toBe("docker-secret-42");
       expect(screen.getByText(/Bütünlük OK/i)).toBeTruthy();
     });
+    expect(sessionStorage.getItem("hydro.admin_token")).toBeNull();
+    expect((tokenInput as HTMLInputElement).value).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: /Oturumu Kapat/i }));
+    await waitFor(() => {
+      expect(sessionActive).toBe(false);
+    });
     expect(fetchSpy).toHaveBeenCalled();
-    setAdminToken("");
-    expect(getAdminToken()).toBe("");
   });
 
   it("F3: transient read failure does not flip global backend to demo, and offline save warns + tracks pendingServerSync", async () => {

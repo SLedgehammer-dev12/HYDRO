@@ -232,6 +232,73 @@ def _cookie_secure(settings: Settings) -> bool:
     return bool(settings.auth_cookie_secure or not settings.is_loopback_host)
 
 
+ADMIN_SESSION_COOKIE_NAME = "hydro_admin_session"
+ADMIN_SESSION_TTL_S = 1800
+
+
+def _admin_session_secret(settings: Settings) -> str:
+    """Derive an HMAC key from the configured local admin token.
+
+    Rotating the admin token therefore invalidates every outstanding admin
+    session without storing a second secret.
+    """
+
+    token = (settings.local_admin_token or "").strip()
+    if not token:
+        raise ValueError("local_admin_token must not be empty")
+    return f"hydro-admin-session::{token}"
+
+
+def issue_admin_session_cookie(response: Response, settings: Settings) -> str:
+    """Set a short-lived, HttpOnly, SameSite=Strict admin session cookie."""
+
+    now = int(time.time())
+    token = sign_payload(
+        {"scope": "local_admin", "iat": now, "exp": now + ADMIN_SESSION_TTL_S},
+        _admin_session_secret(settings),
+    )
+    response.set_cookie(
+        key=ADMIN_SESSION_COOKIE_NAME,
+        value=token,
+        max_age=ADMIN_SESSION_TTL_S,
+        httponly=True,
+        samesite="strict",
+        secure=_cookie_secure(settings),
+        path="/",
+    )
+    return token
+
+
+def has_valid_admin_session(
+    request: Request, settings: Settings, *, now: float | None = None
+) -> bool:
+    """Return True when the request carries a valid local-admin session cookie."""
+
+    if not (settings.local_admin_token or "").strip():
+        return False
+    data = verify_payload(
+        request.cookies.get(ADMIN_SESSION_COOKIE_NAME), _admin_session_secret(settings)
+    )
+    if not data or data.get("scope") != "local_admin":
+        return False
+    try:
+        exp = float(data.get("exp", 0))
+    except (TypeError, ValueError):
+        return False
+    ts = float(now if now is not None else time.time())
+    return exp > ts
+
+
+def clear_admin_session_cookie(response: Response, settings: Settings) -> None:
+    response.delete_cookie(
+        key=ADMIN_SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=_cookie_secure(settings),
+    )
+
+
 def set_session_cookie(response: Response, token: str, settings: Settings) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -320,6 +387,8 @@ def require_role(request: Request, min_role: str) -> AuthPrincipal | None:
 
 
 __all__ = [
+    "ADMIN_SESSION_COOKIE_NAME",
+    "ADMIN_SESSION_TTL_S",
     "AuthPrincipal",
     "OIDC_STATE_COOKIE_NAME",
     "ROLE_ADMIN",
@@ -329,11 +398,14 @@ __all__ = [
     "SESSION_COOKIE_NAME",
     "VALID_ROLES",
     "build_oidc_authorize_url",
+    "clear_admin_session_cookie",
     "clear_auth_cookies",
     "clear_revoked_sessions",
     "extract_session_meta",
     "generate_pkce_pair",
+    "has_valid_admin_session",
     "is_session_revoked",
+    "issue_admin_session_cookie",
     "issue_session_cookie",
     "normalize_role",
     "parse_session_cookie",

@@ -18,12 +18,25 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const APP_URL = process.env.HYDRO_APP_URL ?? "http://127.0.0.1:5173";
 const CDP_PORT = Number(process.env.CDP_PORT ?? 9223);
 const SLEEP = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const USE_MATRIX = process.argv.includes("--matrix");
 const RUN_E2E = !process.argv.includes("--no-e2e") && process.env.HYDRO_E2E !== "0";
+const RUN_A11Y = !process.argv.includes("--no-a11y") && process.env.HYDRO_A11Y !== "0";
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const A11Y_ROUTES = new Set(["dashboard", "projects", "forms/test_data", "ocr", "reports"]);
+const AXE_SOURCE = (() => {
+  if (!RUN_A11Y) return "";
+  try {
+    return fs.readFileSync(path.resolve(SCRIPT_DIR, "../node_modules/axe-core/axe.min.js"), "utf8");
+  } catch {
+    console.warn("axe-core bulunamadı; E2E erişilebilirlik taraması atlanıyor.");
+    return "";
+  }
+})();
 
 function parseViewports() {
   const raw =
@@ -218,11 +231,21 @@ async function main() {
       return result.result.value;
     };
 
+    const evaluateRaw = async (expression) => {
+      const result = await send("Runtime.evaluate", { expression, returnByValue: false });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+      return result;
+    };
+
     await send("Page.enable");
     await send("Runtime.enable");
     await send("Emulation.enable").catch(() => undefined);
     await send("Page.navigate", { url: `${APP_URL}/#/` });
     await SLEEP(1_800);
+
+    if (AXE_SOURCE) {
+      await evaluateRaw(`${AXE_SOURCE}\n//# sourceURL=hydro-axe.min.js`);
+    }
 
     const viewports = parseViewports();
     const failures = [];
@@ -279,6 +302,35 @@ async function main() {
         console.log(
           `${okPage && okTitle && okDashboard && okOverflow ? "PASS" : "FAIL"}  [${vp.label}] ${route.padEnd(20)} ${state.h1} (overflowX=${state.overflowX})`,
         );
+
+        if (AXE_SOURCE && vp.label === "1440x900" && A11Y_ROUTES.has(route) && okPage && okTitle) {
+          const violations = await evaluate(`(async () => {
+            const res = await window.axe.run(document, {
+              runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+              rules: { "color-contrast": { enabled: true }, region: { enabled: true } },
+            });
+            return res.violations
+              .filter((v) => v.impact === "critical" || v.impact === "serious")
+              .map((v) => ({
+                id: v.id,
+                impact: v.impact,
+                help: v.help,
+                nodes: v.nodes.slice(0, 3).map((n) => ({
+                  target: n.target,
+                  html: (n.html ?? "").slice(0, 200),
+                  failureSummary: n.failureSummary,
+                })),
+              }));
+          })()`);
+          if (Array.isArray(violations) && violations.length > 0) {
+            failures.push({ viewport: vp.label, route, axe: violations });
+            console.log(
+              `FAIL  [${vp.label}] ${route.padEnd(20)} axe ${violations.length} serious/critical`,
+            );
+          } else {
+            console.log(`PASS  [${vp.label}] ${route.padEnd(20)} axe serious/critical=0`);
+          }
+        }
       }
     }
 

@@ -2241,7 +2241,7 @@ export interface ApiError {
 ## 16. Otomatik Üretilen OpenAPI Uç Envanteri
 
 <!-- generated:openapi-inventory:start -->
-> OpenAPI `info.version=2.6.0` · **98** path / **113** operasyon (`sync_api_inventory` ile üretildi).
+> OpenAPI `info.version=2.6.0` · **99** path / **116** operasyon (`sync_api_inventory` ile üretildi).
 
 | Metot | Yol | Özet / Operation ID |
 | --- | --- | --- |
@@ -2341,6 +2341,9 @@ export interface ApiError {
 | `POST` | `/api/sessions/{session_id}/time-series/sync-form` | Sync Time Series Form |
 | `DELETE` | `/api/sessions/{session_id}/time-series/{record_id}` | Delete Time Series |
 | `GET` | `/api/stats` | Stats |
+| `GET` | `/api/system/admin/session` | Admin Session Status |
+| `POST` | `/api/system/admin/session` | Create Admin Session |
+| `DELETE` | `/api/system/admin/session` | Delete Admin Session |
 | `POST` | `/api/system/db-backup` | Create Db Backup |
 | `GET` | `/api/system/db-backups` | List Db Backups |
 | `GET` | `/api/system/db-backups/{filename}` | Download Db Backup |

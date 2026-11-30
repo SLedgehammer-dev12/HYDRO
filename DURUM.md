@@ -15,12 +15,12 @@
 | --- | --- | --- |
 | Uygulama / Frontend Sürümü | `2.6.0` / `2.6.0` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
-| OpenAPI Sözleşme Yüzeyi | `98` path / `113` operation | `webapp/docs/openapi.json` |
+| OpenAPI Sözleşme Yüzeyi | `99` path / `116` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
 
 | Alan | Durum | Kanıt |
 | --- | --- | --- |
-| Masaüstü uygulaması | Çalışıyor, kararlı (`hidrostatik_test/ui/*` kapsam dışı tutuldu) | `tests.test_report_ocr` + yeni Excel testleri dahil **154 pytest PASS** (`1 skipped`); tam paket `python3 -m unittest discover`: **744+ OK** (`skipped=1`, Tk testleri CI'da izole) |
+| Masaüstü uygulaması | Çalışıyor, kararlı (`hidrostatik_test/ui/*` kapsam dışı tutuldu) | `tests.test_report_ocr` **89 unittest PASS** (`1 skipped`); tam paket `python3 -m unittest discover`: **747 OK** (`skipped=1`, Tk testleri CI'da izole) |
 | Web backend (FastAPI) | Çalışıyor | **154 OCR/dossier/plan_profile pytest PASS** (yeni Didim/Malatya regresyon testleri dahil), Alembic `0005`, `SAWarning=0`, `%83` kapsam ≥ `%80` kapısı, 97 OpenAPI path (`openapi.json`), `mypy` temiz |
 | Web frontend (React 19) | Çalışıyor | `npm run check:api`, `npm run lint` (0 hata, `jsx-a11y`), `npm test` (**91 Vitest / 26 dosya**), `npm run typecheck` + `npm run build` + `check:bundle` PASS (**`153,4 kB`** gzip ilk yükleme JS) |
 | Program İkon & Marka Sistemi | Hazır | Boru kesiti + su dalgası + manometre ikonu (`tools/generate_icons.py`, `assets/icons/*`, `webapp/frontend/public/*`, `<HydroLogo />`, PyInstaller/Inno Setup/Tkinter) |
@@ -136,7 +136,7 @@ Sıradaki adımlar §4'teki üretim sertleştirmesi ve kurum onayı bekleyen iş
 - [x] Alembic üretim migrasyonu (`0002` → `0005`; `0004` OCR kuyruğu, `0005` onay istekleri, `migrations_runner.py`, legacy `0001`/`0002` köprüsü, SQLite FK/Postgres advisory lock koruması, geri alınabilir `restore_db_backup`, `HYDRO_AUTO_MIGRATE`, `HydroWeb.spec` paketlemesi).
 - [x] Auth / OIDC + iki kişi onayı (`core/auth.py`, `api/auth.py`, `0005_approval_requests.py`, `ApprovalsCard`; R4).
 - [x] Postgres runtime testi (`test_postgres_runtime.py` + `web-postgres-tests` CI `postgres:16-alpine` + `psycopg[binary]` işi; yerel ortamda `HYDRO_TEST_POSTGRES_URL` yokken atlanır).
-- [x] Frontend birim testleri, kod bölme & paket bütçesi (`check:bundle` ≤ `200 kB` gzip kapısı, rota/Recharts/3D lazy-loading, Vite 8 Rolldown chunk bölmesi, `GZipMiddleware` + HTML `no-cache` bfcache uyumu + `verify-tabs.mjs`; güncel: **83 Vitest / 25 dosya**, `149,8 kB` ilk JS gzip).
+- [x] Frontend birim testleri, kod bölme & paket bütçesi (`check:bundle` ≤ `200 kB` gzip kapısı, rota/Recharts/3D lazy-loading, Vite 8 Rolldown chunk bölmesi, `GZipMiddleware` + HTML `no-cache` bfcache uyumu + `verify-tabs.mjs`; güncel: **96 Vitest / 27 dosya**, `155,2 kB` ilk JS gzip).
 - [x] 3D gerçek veri: `profile_points[]` / `equipment[]` girdileri (`SiteSurveyPanel.tsx`, `buildSceneData()`, `build_scene()`, `build_project_scene()`, yoksa açık yaklaşık sahne + uyarı bayrakları).
 
 **v2.1.0 canlı denetiminden (`docs/analysis_report_v4.md` F18–F29) kapatılan işler:**
@@ -189,7 +189,7 @@ Sıradaki adımlar §4'teki üretim sertleştirmesi ve kurum onayı bekleyen iş
 
 ---
 
-## 6. Doğrulama (son çalıştırma: 2026-11-26, `v2.1.1`)
+## 6. Doğrulama (son çalıştırma: 2026-11-30, `v2.6.0`)
 
 ```bash
 # Lint & tip denetimi
@@ -198,19 +198,19 @@ python3 -m mypy hidrostatik_test/domain/                       # Success: no iss
 python3 -m mypy --ignore-missing-imports webapp/backend/app    # Success: no issues found (56 files)
 
 # Web backend (Alembic + API + OpenAPI sözleşmesi + domain parity + %80 kapsam kapısı)
-python3 -m pytest webapp/backend/tests -q -W default::sqlalchemy.exc.SAWarning  # 289 passed, 1 skipped (%83 kapsam; Postgres CI-only; SAWarning yok)
+python3 -m pytest webapp/backend/tests -q -W default::sqlalchemy.exc.SAWarning  # 308 passed, 1 skipped (%83 kapsam; Postgres CI-only; SAWarning yok)
 
 # OCR/PDF servis birim testleri
 python3 -m unittest tests.test_report_ocr                      # 87 tests OK (skipped=1)
 
 # Masaüstü tam paket
-python3 -m unittest discover -s tests -p "test_*.py"          # 744 OK (skipped=1, Tk testleri CI'da izole)
+python3 -m unittest discover -s tests -p "test_*.py"          # 747 OK (skipped=1, Tk testleri CI'da izole)
 
 # Masaüstü paketli Web self-test
 python3 webapp/desktop_launcher.py --self-test                 # SELF_TEST_OK
 
 # Frontend sözleşme, derleme, lint, paket bütçesi & test
-cd webapp/frontend && npm run check:api && npm run lint && npm test && npm run typecheck && npm run build && npm run check:bundle  # PASS (83 Vitest / 25 dosya, 149,8 kB gzip)
+cd webapp/frontend && npm run check:api && npm run lint && npm test && npm run typecheck && npm run build && npm run check:bundle  # PASS (96 Vitest / 27 dosya, 155,2 kB gzip)
 
 # Sekme + BOTAŞ Form Ağacı & 020/022/023 Gömülü Hesaplama & Güncelleme Yöneticisi smoke (port 8099, izole DB)
 cd webapp/frontend && HYDRO_APP_URL=http://127.0.0.1:8099 \
@@ -233,7 +233,7 @@ docker compose -f webapp/docker-compose.yml up --build
 - `@react-three/drei` `Html` React 19 üretim derlemesinde `removeChild` hatası veriyor;
   yerine `SceneHtml` + `SceneLabels` DOM katmanı kullanılıyor. Geri dönülmemeli.
 - Demo proje ID'leri (`demo-*`) backend'e gönderilmez; `App.tsx` ve mutation hook'ları filtreler.
-- İlk yükleme frontend JS paketi rota/Recharts/three.js kod bölme ve lazy-loading ile 149,8 kB gzip (≤ 200 kB bütçe kapısı).
+- İlk yükleme frontend JS paketi rota/Recharts/three.js kod bölme ve lazy-loading ile 155,2 kB gzip (≤ 200 kB bütçe kapısı).
 - `implementation_status.md` içindeki test sayıları bu dosyayla hizalandı.
 - Plan-Profil tarama motoru PDF metin katmanı veya Tesseract/macOS Vision varsa çalışır;
   hiçbiri yoksa yanıt `ocr.available=false` döner.
@@ -263,7 +263,7 @@ docker compose -f webapp/docker-compose.yml up --build
 | `webapp/docs/architecture.md` | Web mimarisi |
 | `webapp/docs/ux_plan.md` | UX planı + açık UX kararları |
 | `webapp/docs/decisions.md` | Web karar kaydı |
-| `WHATS_NEW.md` | Sürüm bazlı yenilik özeti (`v2.1.1`) |
+| `WHATS_NEW.md` | Sürüm bazlı yenilik özeti (`v2.6.0`) |
 | `CHANGELOG.md` | Sürüm bazlı yapılanlar |
 
 ---

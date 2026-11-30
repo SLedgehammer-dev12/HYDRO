@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArchiveRestore,
   Database,
@@ -31,7 +31,7 @@ import {
   useTrash,
   useWorkspaces,
 } from "../../hooks/queries";
-import { ApiError, api, apiErrorMessage, getAdminToken, setAdminToken, setWorkspaceId } from "../../lib/api";
+import { ApiError, api, apiErrorMessage, setWorkspaceId } from "../../lib/api";
 import { dateTime, fmt, num } from "../../lib/format";
 import { downloadBlob } from "../../lib/report";
 import type { TrashItem } from "../../lib/types";
@@ -60,12 +60,20 @@ export function DatabaseAdminPanel() {
   const [confirmClaimHash, setConfirmClaimHash] = useState<string | null>(null);
   const [claimSourceKey, setClaimSourceKey] = useState("");
   const [customWorkspaceKey, setCustomWorkspaceKey] = useState("");
-  const [adminTokenInput, setAdminTokenInput] = useState(() => getAdminToken());
-  const [savedAdminToken, setSavedAdminToken] = useState(() => getAdminToken());
+  const [adminTokenInput, setAdminTokenInput] = useState("");
+  const [adminBusy, setAdminBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const online = backend === "online";
   const metaQuery = useMeta();
+  const adminSessionQuery = useQuery({
+    queryKey: ["admin-session"],
+    queryFn: ({ signal }) => api.adminSession(signal),
+    enabled: online,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const adminConnected = Boolean(adminSessionQuery.data?.authenticated);
   const statsQuery = useDbStats(online);
   const backupsQuery = useDbBackups(online && tab === "backups");
   const trashQuery = useTrash(online && tab === "trash");
@@ -110,23 +118,50 @@ export function DatabaseAdminPanel() {
     pushToast("success", "Çalışma alanı anahtarı güncellendi", "Projeler ve kesitler yeniden yükleniyor.");
   }
 
-  function handleSaveAdminToken() {
-    const saved = setAdminToken(adminTokenInput);
-    setSavedAdminToken(saved);
-    setAdminTokenInput(saved);
-    void queryClient.invalidateQueries();
-    pushToast(
-      saved ? "success" : "info",
-      saved ? "Yönetici anahtarı kaydedildi" : "Yönetici anahtarı temizlendi",
-      "Bu sekme oturumu boyunca X-Hydro-Admin-Token başlığı gönderilecek.",
-    );
+  async function handleConnectAdmin() {
+    const token = adminTokenInput.trim();
+    if (!token) {
+      pushToast("warning", "Yönetici anahtarı gerekli", "Anahtarı girin veya mevcut oturumu kapatın.");
+      return;
+    }
+    setAdminBusy(true);
+    try {
+      await api.connectAdminSession(token);
+      setAdminTokenInput("");
+      await adminSessionQuery.refetch();
+      void queryClient.invalidateQueries();
+      pushToast(
+        "success",
+        "Yönetici oturumu açıldı",
+        "Anahtar yalnızca HttpOnly çerezde tutulur; JavaScript okuyamaz.",
+      );
+    } catch (error) {
+      pushToast("error", "Yönetici oturumu açılamadı", apiErrorMessage(error));
+    } finally {
+      setAdminBusy(false);
+    }
+  }
+
+  async function handleDisconnectAdmin() {
+    setAdminBusy(true);
+    try {
+      await api.disconnectAdminSession();
+      setAdminTokenInput("");
+      await adminSessionQuery.refetch();
+      void queryClient.invalidateQueries();
+      pushToast("info", "Yönetici oturumu kapatıldı", "Yönetici çerezi temizlendi.");
+    } catch (error) {
+      pushToast("error", "Oturum kapatılamadı", apiErrorMessage(error));
+    } finally {
+      setAdminBusy(false);
+    }
   }
 
   const isAuth403 = statsQuery.error instanceof ApiError && statsQuery.error.status === 403;
   const showAdminTokenBar =
     Boolean(metaQuery.data?.features?.admin_token_configured) ||
     metaQuery.data?.features?.is_loopback_host === false ||
-    Boolean(savedAdminToken) ||
+    adminConnected ||
     isAuth403;
 
   const stats = statsQuery.data;
@@ -158,32 +193,38 @@ export function DatabaseAdminPanel() {
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-[220px] flex-1">
                   <TextField
-                    label="Yönetici Anahtarı (X-Hydro-Admin-Token)"
+                    label="Yönetici Anahtarı (HttpOnly oturum)"
                     type="password"
                     autoComplete="off"
                     value={adminTokenInput}
                     onChange={setAdminTokenInput}
-                    placeholder="X-Hydro-Admin-Token anahtarını girin..."
+                    placeholder="Yerel yönetici anahtarını girin..."
                   />
                 </div>
-                <Button size="sm" variant="primary" icon={<KeyRound size={13} />} onClick={handleSaveAdminToken}>
-                  Anahtarı Kaydet
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<KeyRound size={13} />}
+                  onClick={() => void handleConnectAdmin()}
+                  disabled={adminBusy}
+                >
+                  Oturum Aç
                 </Button>
-                {savedAdminToken ? (
+                {adminConnected ? (
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => {
-                      setAdminToken("");
-                      setSavedAdminToken("");
-                      setAdminTokenInput("");
-                      void queryClient.invalidateQueries();
-                    }}
+                    onClick={() => void handleDisconnectAdmin()}
+                    disabled={adminBusy}
                   >
-                    Temizle
+                    Oturumu Kapat
                   </Button>
                 ) : null}
               </div>
+              <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                Anahtar JavaScript tarafından okunamaz; yalnızca HttpOnly, SameSite=Strict çerezde
+                saklanır ve 30 dakika sonra kendiliğinden sona erer.
+              </p>
             </div>
           ) : null}
 
