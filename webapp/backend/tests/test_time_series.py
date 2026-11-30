@@ -415,6 +415,3 @@ def test_extract_drying_metrics_parses_turkish_and_parenthetical_dew_point():
 
     txt3 = "Dew Point: -21.0"
     assert _extract_drying_metrics(txt3)["measured_dew_point_c"] == pytest.approx(-21.0)
-
-
-

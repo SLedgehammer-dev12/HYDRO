@@ -2746,11 +2746,7 @@ def test_malatya_landscape_monitoring_020_recovery_and_chart_assignment() -> Non
             "100,6",
             "2 Section",
             "Zaman : 13:00",
-            *(
-                f"{(13 + h) % 24:02d}:00"
-                for h in range(1, 25)
-                if h not in {6, 8, 17, 18, 19}
-            ),
+            *(f"{(13 + h) % 24:02d}:00" for h in range(1, 25) if h not in {6, 8, 17, 18, 19}),
             "BOT-FRM-CDB-001-021",
         ]
     )
@@ -2812,7 +2808,20 @@ def test_ercis_and_hizan_ocr_edge_cases_recovery():
             },
             {
                 "time_str": "15:00",
-                "nums": [104000.0, 17.5, 15.0, 15.6, 15.1, 15.7, 15.2, 16.2, 15.4, 15.7, 15.175, 15.8],
+                "nums": [
+                    104000.0,
+                    17.5,
+                    15.0,
+                    15.6,
+                    15.1,
+                    15.7,
+                    15.2,
+                    16.2,
+                    15.4,
+                    15.7,
+                    15.175,
+                    15.8,
+                ],
                 "notes": "",
             },
         ]

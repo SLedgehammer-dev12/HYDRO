@@ -2417,12 +2417,12 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
 
                 for idx_e, ent in enumerate(log_entries):
                     if not isinstance(ent.get("slots"), list):
-                        slots: list[float | None] = [None] * 12
+                        entry_slots: list[float | None] = [None] * 12
                         if idx_e in p_by_idx:
-                            slots[0] = p_by_idx[idx_e]
+                            entry_slots[0] = p_by_idx[idx_e]
                         if idx_e in t_by_idx:
-                            slots[11] = t_by_idx[idx_e]
-                        ent["slots"] = slots
+                            entry_slots[11] = t_by_idx[idx_e]
+                        ent["slots"] = entry_slots
 
             for stat_k in (
                 "min_temp_c",
@@ -2686,9 +2686,7 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         and isinstance(payload.get("rows"), list)
         and isinstance(payload.get("monitoring"), dict)
     ):
-        win24 = resolve_monitoring_24h_window(
-            payload["rows"], fallback_mon=payload["monitoring"]
-        )
+        win24 = resolve_monitoring_24h_window(payload["rows"], fallback_mon=payload["monitoring"])
         payload["monitoring"].update(
             {
                 "p_24h_start_bar": win24.get("p_start_bar"),
@@ -2872,14 +2870,18 @@ def evaluate_section_calculations(
                 air_data["vp_m3"] = pr["vp_m3"]
             if pr.get("vpa_m3") and not air_data.get("vpa_m3"):
                 air_data["vpa_m3"] = pr["vpa_m3"]
-    if not air_data.get("vpa_m3") and air_data.get("vp_m3") and air_data.get("excess_ratio") is not None:
+    if (
+        not air_data.get("vpa_m3")
+        and air_data.get("vp_m3")
+        and air_data.get("excess_ratio") is not None
+    ):
         vp_num = _finite_float(air_data.get("vp_m3"))
         ex_num = _finite_float(air_data.get("excess_ratio"))
         if vp_num is not None and ex_num is not None and -0.5 < ex_num < 5.0:
             air_data["vpa_m3"] = round(vp_num * (1.0 + ex_num), 6)
-    air_acc_form_block = ((forms_by_code.get("air_acceptance") or {}).get("extracted_data") or {}).get(
-        "air_acceptance"
-    )
+    air_acc_form_block = (
+        (forms_by_code.get("air_acceptance") or {}).get("extracted_data") or {}
+    ).get("air_acceptance")
     if (
         isinstance(air_acc_form_block, dict)
         and not air_acc_form_block.get("vpa_m3")

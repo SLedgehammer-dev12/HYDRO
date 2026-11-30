@@ -111,33 +111,40 @@ def _compute_health_map(db: OrmSession, project_ids: list[str]) -> dict[str, dic
             )
             .order_by(TestResult.computed_at.asc())
         ).all()
-        for sid, test_type, decision_status in tr_rows:
-            if sid and test_type:
-                latest_decisions[(sid, test_type)] = str(decision_status or "").upper()
+        for tr_sid, test_type, decision_status in tr_rows:
+            if tr_sid and test_type:
+                latest_decisions[(str(tr_sid), str(test_type))] = str(decision_status or "").upper()
 
-        ff_rows = db.execute(
-            select(SectionForm.session_id)
-            .where(
-                SectionForm.session_id.in_(session_ids),
-                SectionForm.status == "failed",
+        ff_rows = (
+            db.execute(
+                select(SectionForm.session_id)
+                .where(
+                    SectionForm.session_id.in_(session_ids),
+                    SectionForm.status == "failed",
+                )
+                .distinct()
             )
-            .distinct()
-        ).scalars().all()
-        failed_form_sessions = {sid for sid in ff_rows if sid}
+            .scalars()
+            .all()
+        )
+        failed_form_sessions = {str(ff_sid) for ff_sid in ff_rows if ff_sid}
 
-    for sid, pid, sess_status, summary in rows:
+    for row_sid, pid, sess_status, summary in rows:
         if not pid or pid not in buckets:
             continue
+        row_sid_str = str(row_sid)
         b = buckets[pid]
         summary_dict = summary if isinstance(summary, dict) else {}
-        air_status = latest_decisions.get((sid, "air")) or str(
-            (summary_dict.get("air") or {}).get("status") or ""
-        ).upper()
-        pressure_status = latest_decisions.get((sid, "pressure")) or str(
-            (summary_dict.get("pressure") or {}).get("status") or ""
-        ).upper()
+        air_status = (
+            latest_decisions.get((row_sid_str, "air"))
+            or str((summary_dict.get("air") or {}).get("status") or "").upper()
+        )
+        pressure_status = (
+            latest_decisions.get((row_sid_str, "pressure"))
+            or str((summary_dict.get("pressure") or {}).get("status") or "").upper()
+        )
         if (
-            sid in failed_form_sessions
+            row_sid_str in failed_form_sessions
             or air_status == "BASARISIZ"
             or pressure_status == "BASARISIZ"
         ):

@@ -2241,7 +2241,7 @@ export interface ApiError {
 ## 16. Otomatik Üretilen OpenAPI Uç Envanteri
 
 <!-- generated:openapi-inventory:start -->
-> OpenAPI `info.version=2.5.0` · **97** path / **112** operasyon (`sync_api_inventory` ile üretildi).
+> OpenAPI `info.version=2.5.2` · **98** path / **113** operasyon (`sync_api_inventory` ile üretildi).
 
 | Metot | Yol | Özet / Operation ID |
 | --- | --- | --- |
@@ -2298,6 +2298,7 @@ export interface ApiError {
 | `GET` | `/api/ocr/status` | Status |
 | `GET` | `/api/projects` | List Projects |
 | `POST` | `/api/projects` | Create Project |
+| `POST` | `/api/projects/bulk-status` | Bulk Update Project Status |
 | `POST` | `/api/projects/generate-sample` | Generate Sample Project |
 | `POST` | `/api/projects/import-archive` | Import Project Archive |
 | `POST` | `/api/projects/plan-profile/commit` | Commit Plan Profile |

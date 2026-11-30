@@ -1494,10 +1494,9 @@ def test_list_projects_pagination_over_50_status_contractor_and_sort(client, hea
 
 
 def test_project_health_rollup_and_bulk_status(client, headers):
-    from sqlalchemy import select
-
     from app import db
     from app.models import HydroSession, SectionForm, TestResult
+    from sqlalchemy import select
 
     p1 = _create_project(client, headers, name="Saglik P1", code="SP-1")
     p2 = _create_project(client, headers, name="Saglik P2", code="SP-2")
@@ -1564,5 +1563,3 @@ def test_project_health_rollup_and_bulk_status(client, headers):
 
     archived = client.get("/api/projects?status=archived&limit=10", headers=headers).json()
     assert archived["total"] == 2
-
-
