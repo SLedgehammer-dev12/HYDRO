@@ -759,14 +759,24 @@ def _map_filling_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
     return rows
 
 
+def _normalize_monitoring_pressure(value: float | int | None) -> float | None:
+    if value is None:
+        return None
+    val = float(value)
+    # 3-decimal dot pressures (e.g. "104.500") can be misparsed as thousands ("104500.0")
+    if val > 500.0 and 5.0 <= (val / 1000.0) <= 400.0:
+        return round(val / 1000.0, 4)
+    return val
+
+
 def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for ent in list(entries)[:MAX_TABLE_ROWS]:
         slots = ent.get("slots")
         if isinstance(slots, list) and len(slots) >= 12:
-            row = {
+            row: dict[str, Any] = {
                 "time_str": str(ent.get("time_str") or ""),
-                "pressure_bar": slots[0],
+                "pressure_bar": _normalize_monitoring_pressure(slots[0]),
                 "ambient_temp_c": slots[1],
                 "soil_1_c": slots[2],
                 "pipe_1_c": slots[3],
@@ -780,44 +790,68 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
                 "avg_pipe_c": slots[11],
                 "note": str(ent.get("notes") or ""),
             }
-            rows.append(row)
-            continue
+        else:
+            nums = [float(n) for n in (ent.get("nums") or [])]
+            # BOTAŞ 018/021 standard column order:
+            # Basınç, Çevre T, Toprak1, Boru1, Toprak2, Boru2, Toprak3, Boru3, Toprak4, Boru4, Avg.Toprak, Avg.Boru
+            avg_soil: float | None = None
+            avg_pipe: float | None = None
+            if len(nums) >= 12:
+                if not (abs(nums[-2]) < 1e-6 and abs(nums[-1]) < 1e-6):
+                    avg_soil, avg_pipe = nums[-2], nums[-1]
+            elif len(nums) == 6:
+                if not (abs(nums[4]) < 1e-6 and abs(nums[5]) < 1e-6):
+                    avg_soil, avg_pipe = nums[4], nums[5]
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "pressure_bar": _normalize_monitoring_pressure(nums[0] if len(nums) >= 1 else None),
+                "ambient_temp_c": nums[1] if len(nums) >= 2 else None,
+                "soil_1_c": nums[2] if len(nums) >= 3 else None,
+                "pipe_1_c": nums[3] if len(nums) >= 4 else None,
+                "soil_2_c": nums[4] if len(nums) >= 5 and len(nums) != 6 else None,
+                "pipe_2_c": nums[5] if len(nums) >= 6 and len(nums) != 6 else None,
+                "soil_3_c": nums[6] if len(nums) >= 7 else None,
+                "pipe_3_c": nums[7] if len(nums) >= 8 else None,
+                "soil_4_c": nums[8] if len(nums) >= 9 else None,
+                "pipe_4_c": nums[9] if len(nums) >= 10 else None,
+                "avg_soil_c": avg_soil,
+                "avg_pipe_c": avg_pipe,
+                "note": str(ent.get("notes") or ""),
+            }
 
-        nums = [float(n) for n in (ent.get("nums") or [])]
-        # BOTAŞ 018/021 standard column order:
-        # Basınç, Çevre T, Toprak1, Boru1, Toprak2, Boru2, Toprak3, Boru3, Toprak4, Boru4, Avg.Toprak, Avg.Boru
-        avg_soil: float | None = None
-        avg_pipe: float | None = None
-        if len(nums) >= 12:
-            if not (abs(nums[-2]) < 1e-6 and abs(nums[-1]) < 1e-6):
-                avg_soil, avg_pipe = nums[-2], nums[-1]
-        elif len(nums) == 6:
-            if not (abs(nums[4]) < 1e-6 and abs(nums[5]) < 1e-6):
-                avg_soil, avg_pipe = nums[4], nums[5]
-        row = {
-            "time_str": str(ent.get("time_str") or ""),
-            "pressure_bar": nums[0] if len(nums) >= 1 else None,
-            "ambient_temp_c": nums[1] if len(nums) >= 2 else None,
-            "soil_1_c": nums[2] if len(nums) >= 3 else None,
-            "pipe_1_c": nums[3] if len(nums) >= 4 else None,
-            "soil_2_c": nums[4] if len(nums) >= 5 and len(nums) != 6 else None,
-            "pipe_2_c": nums[5] if len(nums) >= 6 and len(nums) != 6 else None,
-            "soil_3_c": nums[6] if len(nums) >= 7 else None,
-            "pipe_3_c": nums[7] if len(nums) >= 8 else None,
-            "soil_4_c": nums[8] if len(nums) >= 9 else None,
-            "pipe_4_c": nums[9] if len(nums) >= 10 else None,
-            "avg_soil_c": avg_soil,
-            "avg_pipe_c": avg_pipe,
-            "note": str(ent.get("notes") or ""),
-        }
+        pipe_vals = [
+            float(row[k])
+            for k in ("pipe_1_c", "pipe_2_c", "pipe_3_c", "pipe_4_c")
+            if row[k] is not None
+        ]
+        if len(pipe_vals) >= 2 and row["avg_pipe_c"] is not None:
+            pipe_mean = sum(pipe_vals) / len(pipe_vals)
+            if abs(float(row["avg_pipe_c"]) - pipe_mean) > 5.0:
+                row["avg_pipe_c"] = round(pipe_mean, 3)
+
+        soil_vals = [
+            float(row[k])
+            for k in ("soil_1_c", "soil_2_c", "soil_3_c", "soil_4_c")
+            if row[k] is not None
+        ]
+        if len(soil_vals) >= 2 and row["avg_soil_c"] is not None:
+            soil_mean = sum(soil_vals) / len(soil_vals)
+            if abs(float(row["avg_soil_c"]) - soil_mean) > 5.0:
+                row["avg_soil_c"] = round(soil_mean, 3)
+
         rows.append(row)
     return rows
 
 
 def _map_pressurization_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    footer_re = re.compile(
+        r"\b(?:soysal|muhendislik|insaat|anonim|botas|boru\s+hatlari|santiye\s+sefi|yapi\s+denetim)\b"
+    )
     rows: list[dict[str, Any]] = []
     for ent in list(entries)[:MAX_TABLE_ROWS]:
         nums = [float(n) for n in (ent.get("nums") or [])]
+        raw_note = str(ent.get("notes") or "").strip()
+        clean_note = "" if (raw_note and footer_re.search(_fold(raw_note))) else raw_note
         row = {
             "time_str": str(ent.get("time_str") or ""),
             "p_initial_bar": nums[0] if len(nums) >= 1 else None,
@@ -825,7 +859,7 @@ def _map_pressurization_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str
             "step_water_m3": nums[2] if len(nums) >= 3 else None,
             "total_water_m3": nums[3] if len(nums) >= 4 else None,
             "water_temp_c": nums[4] if len(nums) >= 5 else None,
-            "note": str(ent.get("notes") or ""),
+            "note": clean_note,
         }
         rows.append(row)
     return rows

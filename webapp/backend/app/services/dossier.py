@@ -497,7 +497,13 @@ def classify_form_text(text: str, sheet_hint: str = "") -> FormSpec | None:
     has_elevasyon_table = _is_elevasyon_table_text(folded_all)
     if not is_summary_index_table and (
         (has_calc_elevations and has_calc_pressures)
-        or (has_activity_profile and has_calc_elevations)
+        or (
+            has_activity_profile
+            and (
+                has_calc_elevations
+                or bool(re.search(r"\b(?:hmin|hmax|hs|he|kp)\s*[:=]", folded_all))
+            )
+        )
         or has_elevasyon_table
     ):
         return FORM_SPEC_BY_CODE["calculation_sheet"]
@@ -516,8 +522,12 @@ _STANDALONE_SECTION_LINE_RE = re.compile(
     r")$"
 )
 _CHART_TYPO_SECTION_RE = re.compile(
-    r"\b(?:rest|test|tost)\s+b(?:slun|olum|alem|abm|ol)[a-z]{0,3}\s*n[o0]\s*[:=.\s]*(\d{1,3}\s*[a-z]?)(?!\s*\.\s*baslik)\b"
+    r"\b(?:rest|test|tost)\s+b[a-z]{2,7}\s*n[o0]i?\s*[:=.\s]*(\d{1,3}\s*[a-z]?)(?!\s*\.\s*baslik)\b"
 )
+
+
+def _normalize_section_ocr_typos(text: str) -> str:
+    return re.sub(r"\b(bolum|kesit|section|paket)\s*[:#.-]?\s*&(?=\s|$)", r"\1 8", text)
 
 
 def extract_page_section_no(text: str) -> str | None:
@@ -538,11 +548,13 @@ def extract_page_section_no(text: str) -> str | None:
 
         if tail_folded and not re.match(r"^[-−]\s*\d", tail_folded):
             # Cut off any subsequent column label on the same line (even at index 0, e.g. "1.Başlık No")
-            tail_cut = re.split(
-                r"(?:^|\s+)(?:tarih|boru|1\s*\.?\s*baslik|2\s*\.?\s*baslik|baslik\s*(?:no|yeri)|test\s*bolum|basinc|bolum\s*uzunlugu|maks|max)\b",
-                tail_folded,
-                maxsplit=1,
-            )[0].strip()
+            tail_cut = _normalize_section_ocr_typos(
+                re.split(
+                    r"(?:^|\s+)(?:tarih|boru|1\s*\.?\s*baslik|2\s*\.?\s*baslik|baslik\s*(?:no|yeri)|test\s*bolum|basinc|bolum\s*uzunlugu|maks|max)\b",
+                    tail_folded,
+                    maxsplit=1,
+                )[0].strip()
+            )
             norm = normalize_section_no(tail_cut)
             if norm:
                 return norm
@@ -560,7 +572,7 @@ def extract_page_section_no(text: str) -> str | None:
         for nb_idx in (idx + 1, idx - 1, idx + 2, idx - 2, idx - 3, idx + 3):
             if not (0 <= nb_idx < len(lines)):
                 continue
-            nb_fold = fold_tr(lines[nb_idx]).strip(" :=•\t")
+            nb_fold = _normalize_section_ocr_typos(fold_tr(lines[nb_idx]).strip(" :=•\t"))
             if not nb_fold or re.match(r"^[-−]\s*\d", nb_fold):
                 continue
             if re.search(
@@ -584,7 +596,9 @@ def extract_page_section_no(text: str) -> str | None:
 
     # Priority 2: standalone section line anywhere on the page (captures rotated landscape tables)
     for line in lines:
-        cleaned_leading = re.sub(r"^[:=\-•|#.\s]+", "", fold_tr(line)).strip(" :-|#\t")
+        cleaned_leading = _normalize_section_ocr_typos(
+            re.sub(r"^[:=\-•|#.\s]+", "", fold_tr(line)).strip(" :-|#\t")
+        )
         if _STANDALONE_SECTION_LINE_RE.fullmatch(cleaned_leading):
             norm = normalize_section_no(cleaned_leading)
             if norm:
@@ -1515,6 +1529,7 @@ def _extract_landscape_monitoring_columns(
     passed_avg_boru = False
     passed_avg_toprak = False
     passed_company_header = False
+    passed_pipe_dims = False
     has_avg_boru_label = any(
         "avg. boru" in fold_tr(ln) or "avg boru" in fold_tr(ln) for ln in lines[:45]
     )
@@ -1533,6 +1548,18 @@ def _extract_landscape_monitoring_columns(
         "kalinlik",
         "cap",
     )
+
+    def _parse_landscape_num(raw_seg: str, *, allow_3dec_dot: bool = False) -> float | None:
+        cleaned = raw_seg.strip()
+        if allow_3dec_dot and not dot_decimal and re.fullmatch(r"[-+]?\d{1,2}\.\d{3}", cleaned):
+            try:
+                return float(cleaned)
+            except ValueError:
+                pass
+        try:
+            return parse_number(cleaned, dot_decimal=dot_decimal)
+        except ValueError:
+            return None
 
     for idx, line in enumerate(lines):
         folded = fold_tr(line)
@@ -1560,7 +1587,7 @@ def _extract_landscape_monitoring_columns(
         # Detect start of pressure block (`(Bar)`, `Basınç : 83,95`), never `BASINÇ TESTİ RAPORU`
         if re.match(r"^(?:basinc\s*[:=]|basinc$|\(\s*bar\s*\)(?:\s*[:=]|$))", folded):
             in_pressure_col = True
-        elif in_pressure_col:
+        elif in_pressure_col or passed_pipe_dims:
             if any(
                 k in folded
                 for k in (
@@ -1577,6 +1604,7 @@ def _extract_landscape_monitoring_columns(
                 )
             ):
                 in_pressure_col = False
+                passed_pipe_dims = False
 
         # Never treat clock-timestamp lines (`18:30`, `Zaman : 14:30`) as pressure/temperature numbers
         if _TIME_TOKEN_RE.search(line):
@@ -1591,17 +1619,14 @@ def _extract_landscape_monitoring_columns(
             )
             m_num = re.fullmatch(r"(\d[\d.,]*)", seg.replace(" ", ""))
             if m_num:
-                try:
-                    p = parse_number(m_num.group(1), dot_decimal=dot_decimal)
-                    if 15.0 <= p <= 400.0:
-                        pressures.append(p)
-                except ValueError:
-                    pass
+                p = _parse_landscape_num(m_num.group(1))
+                if p is not None and 15.0 <= p <= 400.0:
+                    pressures.append(p)
             last_added_to_block = False
             continue
 
-        # Collect temperature values before pressure/time columns
-        if not pressures and not any(lbl in folded for lbl in _NON_TEMP_LABELS):
+        # Collect temperature & pre-header pressure values before time columns
+        if not any(lbl in folded for lbl in _NON_TEMP_LABELS):
             seg = (
                 re.split(r"[:=]", line, maxsplit=1)[1].strip()
                 if (":" in line or "=" in line)
@@ -1613,11 +1638,17 @@ def _extract_landscape_monitoring_columns(
                 if re.fullmatch(r"0[.,]00", seg.strip()):
                     last_added_to_block = False
                     continue
-                try:
-                    val = parse_number(seg, dot_decimal=dot_decimal)
-                except ValueError:
+                val = _parse_landscape_num(seg, allow_3dec_dot=not passed_pipe_dims)
+                if val is None:
                     last_added_to_block = False
                     continue
+                if passed_pipe_dims:
+                    if 15.0 <= val <= 400.0:
+                        pressures.append(val)
+                    last_added_to_block = False
+                    continue
+                if 200.0 <= val <= 100_000.0 and (passed_company_header or passed_avg_boru):
+                    passed_pipe_dims = True
                 # If a footer geometry dimension (>200 mm/m) immediately follows wall thickness (<=15 mm), drop both lists consistently
                 if val > 200.0 and temp_readings and temp_readings[-1] <= 15.0:
                     temp_readings.pop()
@@ -1625,7 +1656,7 @@ def _extract_landscape_monitoring_columns(
                         block_pipe_avgs.pop()
                     last_added_to_block = False
                     continue
-                if -10.0 <= val <= 45.0:
+                if not pressures and -10.0 <= val <= 45.0:
                     # Skip small ΔT summary diffs (`0,033` / `0,067` °C) sitting inside the Avg. Boru block on Form 021
                     if has_avg_boru_label and prev_was_pipe_block and 0.0 <= abs(val) < 0.8:
                         last_added_to_block = False
@@ -1647,6 +1678,7 @@ def _extract_landscape_monitoring_columns(
 
     return {
         "pressures": pressures,
+        "block_pipe_avgs": block_pipe_avgs,
         "min_temp_c": round(min(temp_readings), 2) if temp_readings else None,
         "max_temp_c": round(max(temp_readings), 2) if temp_readings else None,
         "probe_pair_count": row_count if (has_soil_and_pipe and len(temp_readings) >= 6) else 0,
@@ -2066,7 +2098,12 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
     # Elevations & SMYS & Location Class & Pump location
     if hs := _parse_num_after_label(
         norm_text,
-        (r"\(\s*Hs\s*\)\s*[:=]", r"\bHs\s*[:=]", r"baslangic\s*kotu"),
+        (
+            r"baslangic\s+noktasinin\s+kotu",
+            r"baslangic\s*kotu",
+            r"\(\s*Hs\s*\)\s*[:=]",
+            r"\bHs\s*[:=]\s*(?!/\s*P[se])",
+        ),
         min_val=-500,
         max_val=6000,
         dot_decimal=dot_decimal,
@@ -2074,7 +2111,12 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         header["start_elevation_m"] = hs
     if he := _parse_num_after_label(
         norm_text,
-        (r"\(\s*He\s*\)\s*[:=]", r"\bHe\s*[:=]", r"bitis\s*kotu"),
+        (
+            r"bitis\s+noktasinin\s+kotu",
+            r"bitis\s*kotu",
+            r"\(\s*He\s*\)\s*[:=]",
+            r"\bHe\s*[:=]\s*(?!/\s*P[se])",
+        ),
         min_val=-500,
         max_val=6000,
         dot_decimal=dot_decimal,
@@ -2311,8 +2353,77 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             col_stats = _extract_landscape_monitoring_columns(
                 text, int(log["row_count"]), dot_decimal=dot_decimal
             )
-            if col_stats["pressures"]:
-                pressures = col_stats["pressures"]
+            col_pressures = list(col_stats["pressures"] or [])
+            # Recover missing hourly timestamps when rotated OCR dropped faint clock labels across an exact (N-1)h span
+            first_abs = log.get("first_abs_min")
+            dur_h = _finite_float(log.get("duration_hours"))
+            n_col_p = len(col_pressures)
+            if (
+                n_col_p >= 12
+                and len(log_entries) < n_col_p
+                and dur_h is not None
+                and abs(dur_h - (n_col_p - 1)) <= 0.15
+                and first_abs is not None
+            ):
+                base_min = float(first_abs)
+                rebuilt: list[dict[str, Any]] = []
+                for idx_r in range(n_col_p):
+                    abs_m = base_min + 60.0 * idx_r
+                    tot_m = int(round(abs_m)) % 1440
+                    t_str = f"{tot_m // 60:02d}:{tot_m % 60:02d}"
+                    rebuilt.append(
+                        {
+                            "time_str": t_str,
+                            "abs_min": abs_m,
+                            "nums": [],
+                            "notes": "",
+                        }
+                    )
+                log_entries = rebuilt
+                log["row_count"] = n_col_p
+                log["steps_min"] = [60.0] * (n_col_p - 1)
+                log["median_step_min"] = 60.0
+                log["max_gap_min"] = 60.0
+                if int(col_stats.get("probe_pair_count") or 0) > 0:
+                    col_stats["probe_pair_count"] = n_col_p
+
+            if col_pressures:
+                pressures = col_pressures
+
+            # Map recovered landscape column pressures and 4h Avg. Boru temperatures into 12-slot monitoring entries
+            n_ent = len(log_entries)
+            if n_ent > 0 and (col_pressures or col_stats.get("block_pipe_avgs")):
+                block_avgs = list(col_stats.get("block_pipe_avgs") or [])
+                p_by_idx: dict[int, float] = {}
+                if col_pressures:
+                    if len(col_pressures) == n_ent:
+                        p_by_idx = {idx_p: val_p for idx_p, val_p in enumerate(col_pressures)}
+                    elif len(col_pressures) >= 2:
+                        for idx_p in range(min(len(col_pressures) - 1, n_ent - 1)):
+                            p_by_idx[idx_p] = col_pressures[idx_p]
+                        p_by_idx[n_ent - 1] = col_pressures[-1]
+
+                t_by_idx: dict[int, float] = {}
+                if len(block_avgs) >= 2:
+                    if len(block_avgs) == n_ent:
+                        t_by_idx = {idx_t: val_t for idx_t, val_t in enumerate(block_avgs)}
+                    elif len(block_avgs) == ((n_ent - 1) // 4 + 1):
+                        for b_idx, val_t in enumerate(block_avgs):
+                            row_idx = min(b_idx * 4, n_ent - 1)
+                            t_by_idx[row_idx] = val_t
+                    else:
+                        t_by_idx[0] = block_avgs[0]
+                        t_by_idx[n_ent - 1] = block_avgs[-1]
+
+                for idx_e, ent in enumerate(log_entries):
+                    if not isinstance(ent.get("slots"), list):
+                        slots: list[float | None] = [None] * 12
+                        if idx_e in p_by_idx:
+                            slots[0] = p_by_idx[idx_e]
+                        if idx_e in t_by_idx:
+                            slots[11] = t_by_idx[idx_e]
+                        ent["slots"] = slots
+
             for stat_k in (
                 "min_temp_c",
                 "max_temp_c",
@@ -2426,14 +2537,14 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         vpa = _parse_num_after_label(
             param_text,
             (r"\bVpa\s*[:=]", r"kullanilan\s*su\s*miktari", r"^vpa$"),
-            min_val=0.0,
+            min_val=0.0001,
             max_val=100,
             dot_decimal=dot_decimal,
         )
         a_val = _parse_num_after_label(
             param_text,
             (r"\bA\s*[:=]", r"^a$", r"suyun\s*izotermal\s*sikis(?:tiril)?abilirlik\s*katsayisi"),
-            min_val=1.0,
+            min_val=15.0,
             max_val=200.0,
             dot_decimal=dot_decimal,
         )
@@ -2498,14 +2609,18 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         )
         dt = _parse_num_after_label(
             param_text,
-            (r"\b(?:dt|at)\s*[:=]", r"su\s*sicakliginda\s*olusan\s*degisim\s*[:=]?"),
+            (
+                r"\b(?:dt|at)\s*[:=]",
+                r"(?:_|\bdelta|\bΔ)?\s*\(\s*°?\s*c\s*\)\s*[:=]",
+                r"su\s+(?:su\s+)?sicakliginda\s+olusan\s+degisim\s*[:=]?",
+            ),
             min_val=-20.0,
             max_val=20.0,
             dot_decimal=dot_decimal,
         )
         b_val = _parse_num_after_label(
             param_text,
-            (r"isil\s*genlesme\s*katsayilari\s*arasindaki\s*fark\s*[:=]?", r"\bB\s*[:=]", r"^b$"),
+            (r"\bB\s*[:=]", r"^b$", r"isil\s*genlesme\s*katsayilari\s*arasindaki\s*fark\s*[:=]?"),
             min_val=-200.0,
             max_val=500.0,
             dot_decimal=dot_decimal,
@@ -2513,7 +2628,7 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         a_val = _parse_num_after_label(
             param_text,
             (r"\bA\s*[:=]", r"^a$", r"suyun\s*izotermal\s*sikis(?:tiril)?abilirlik\s*katsayisi"),
-            min_val=1.0,
+            min_val=15.0,
             max_val=200.0,
             dot_decimal=dot_decimal,
         )
@@ -2753,10 +2868,24 @@ def evaluate_section_calculations(
             air_data = {**air_data, **block["air_acceptance"]}
         elif "pressurization" in block:
             pr = block["pressurization"]
-            if pr.get("vp_m3") is not None:
-                air_data.setdefault("vp_m3", pr["vp_m3"])
-            if pr.get("vpa_m3") is not None:
-                air_data.setdefault("vpa_m3", pr["vpa_m3"])
+            if pr.get("vp_m3") and not air_data.get("vp_m3"):
+                air_data["vp_m3"] = pr["vp_m3"]
+            if pr.get("vpa_m3") and not air_data.get("vpa_m3"):
+                air_data["vpa_m3"] = pr["vpa_m3"]
+    if not air_data.get("vpa_m3") and air_data.get("vp_m3") and air_data.get("excess_ratio") is not None:
+        vp_num = _finite_float(air_data.get("vp_m3"))
+        ex_num = _finite_float(air_data.get("excess_ratio"))
+        if vp_num is not None and ex_num is not None and -0.5 < ex_num < 5.0:
+            air_data["vpa_m3"] = round(vp_num * (1.0 + ex_num), 6)
+    air_acc_form_block = ((forms_by_code.get("air_acceptance") or {}).get("extracted_data") or {}).get(
+        "air_acceptance"
+    )
+    if (
+        isinstance(air_acc_form_block, dict)
+        and not air_acc_form_block.get("vpa_m3")
+        and air_data.get("vpa_m3")
+    ):
+        air_acc_form_block["vpa_m3"] = air_data["vpa_m3"]
 
     air_eval: dict[str, Any] = {
         "status": "pending",

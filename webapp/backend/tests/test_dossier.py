@@ -20,7 +20,7 @@ from app.services.dossier import (
     fold_tr,
     normalize_section_no,
 )
-from app.services.form_details import evaluate_all_form_findings
+from app.services.form_details import _map_monitoring_rows, evaluate_all_form_findings
 
 from hidrostatik_test.services.report_ocr import MAX_OCR_PAGES, PageText
 
@@ -2652,3 +2652,220 @@ def test_parse_time_log_ignores_ordinal_pig_notes_on_scanned_filling() -> None:
     assert out["filling"]["total_filled_m3"] == pytest.approx(140.0)
     assert "Pig" in out["rows"][0]["note"]
     assert "Pig" in out["rows"][1]["note"]
+
+
+def test_malatya_landscape_monitoring_020_recovery_and_chart_assignment() -> None:
+    from app.services.dossier import analyze_dossier_pages, extract_page_section_no
+
+    # 1) Chart recorder OCR typos route cleanly to Section 1 and Section 2
+    assert extract_page_section_no("Test Bblin No: 1\nStabilizasyan\nCHART no. 123") == "BÖLÜM 1"
+    assert extract_page_section_no("Test Balm Noi2\nstabiliz-ayan\nCHART no. 123") == "BÖLÜM 2"
+
+    # 2) Rotated 021 with 20 timestamps spanning 24h, pre-header pressures + 3-decimal dot pipe avgs,
+    #    paired with 019/020 (garbled VpA + K=1.02) and 027 (He = /Pe trap)
+    p1_calc = "\n".join(
+        [
+            "Bölüm No : 2. Section",
+            "Başlangıç Noktasının Kotu : 962,04",
+            "Bitiş Noktasının Kotu : 882,82",
+            "Boru Dış Çapı Do (mm) : 609,60",
+            "Boru Et Kalınlığı t(mm) : 7,10",
+            "He = /Pe : 101,52 bar 882,82",
+            "PMAX : 104,881 bar",
+            "BOT-FRM-001-027",
+        ]
+    )
+    p13_strength = "\n".join(
+        [
+            "MUKAVEMET TEST RAPORU",
+            "Test Bölüm No : 2 Section",
+            "Tarih : 31.05.2026",
+            "Test Bölüm Boyu : 2494,25 m",
+            "Test Bölüm Hacmi : 693,950 m3",
+            "Boru Dış Çapı : 609,60 mm",
+            "Boru İç Çapı : 595,40 mm",
+            "Boru Et Kalınlığı : 7,10 mm",
+            "Ölçülen Hacim (Vpa) (m3) : 0,061123",
+            "15:30:00 60,000 61,000 0,061123 0,061123 13,0",
+            "15:35:00 61,000 62,000 0,061123 0,122246",
+            "BOT-FRM-CDB-001-019",
+        ]
+    )
+    p15_air = "\n".join(
+        [
+            "HAVA İÇERİK TESTİ KABUL RAPORU",
+            "Test Bölüm No : 2 Section",
+            "Tarih : 1.06.2026",
+            "Test Bölüm Boyu : 2494,25 m",
+            "Test Bölüm Hacmi : 693,950 m3",
+            "Parametreler ve Veriler:",
+            "Vp (m3) = : 0,059348",
+            "VpA (m3) = : 0,0E: 123",
+            "Suyun İzotermal Sıkıştırılabilirlik Katsayısı (1/Bar) =",
+            "K : 1,02",
+            "(Vpa/Vp)-1= : 0,0299",
+            "Test kabul edilmiştir.",
+            "BOT-FRM-CDB-001-020",
+        ]
+    )
+    p16_press = "\n".join(
+        [
+            "BASINÇLANDIRMA TEST RAPORU",
+            "Test Bölüm No : 2 Section",
+            "Tarih : 2.06.2026",
+            "Saat İlk Basınç Son Basınç Kullanılan Su Toplam Su Su Sıcaklığı",
+            "10:30:00 84,500 85,500 0,061123 0,061123 13,00 SOYSAL MÜHENDİSLİK İNŞAAT A.Ş",
+            "BOT-FRM-EK-014",
+        ]
+    )
+    p17_landscape_021 = "\n".join(
+        [
+            "14 04 2008",
+            "(°C)",
+            "Sıcaklığı : 15.867",
+            "15.800",
+            "14,633",
+            "14,433",
+            "13,367",
+            "13,367",
+            "15.800",
+            "Avg. Boru",
+            "Avg. Toprak",
+            "SOYSAL MÜHENDİSLİK İNŞAAT A.Ş",
+            "BASINÇ TESTİ RAPORU",
+            "Tarih 02-03.06.2026",
+            "2494,25",
+            "609,60",
+            "595,40",
+            "100,8",
+            "100,8",
+            "100,7",
+            "Basinç : 100,7",
+            "(Bar)",
+            *["100,6" for _ in range(20)],
+            "100,6",
+            "2 Section",
+            "Zaman : 13:00",
+            *(
+                f"{(13 + h) % 24:02d}:00"
+                for h in range(1, 25)
+                if h not in {6, 8, 17, 18, 19}
+            ),
+            "BOT-FRM-CDB-001-021",
+        ]
+    )
+
+    dos = analyze_dossier_pages(
+        [
+            PageText(page_number=1, text=p1_calc),
+            PageText(page_number=2, text=p13_strength),
+            PageText(page_number=3, text=p15_air),
+            PageText(page_number=4, text=p16_press),
+            PageText(page_number=5, text=p17_landscape_021),
+        ]
+    )
+    sec = dos["sections"][0]
+    assert sec["header"]["end_elevation_m"] == pytest.approx(882.82)
+
+    air = sec["calculations"]["air"]
+    assert air["status"] == "passed"
+    assert air["vpa_m3"] == pytest.approx(0.061123)
+    assert air["a_reported_micro_per_bar"] is None
+
+    forms = {f["form_code"]: f for f in sec["present_forms"]}
+    assert forms["pressurization"]["extracted_data"]["rows"][0]["note"] == ""
+
+    pt = forms["pressure_test"]["extracted_data"]
+    assert pt["time_log"]["row_count"] == 25
+    assert pt["time_log"]["max_gap_min"] == pytest.approx(60.0)
+    assert len(pt["rows"]) == 25
+    assert pt["rows"][0]["pressure_bar"] == pytest.approx(100.8)
+    assert pt["rows"][-1]["pressure_bar"] == pytest.approx(100.6)
+    assert pt["rows"][0]["avg_pipe_c"] == pytest.approx(15.867)
+    assert pt["rows"][-1]["avg_pipe_c"] == pytest.approx(15.8)
+    assert sec["check_details"]["pressure_records"]["status"] == "passed"
+
+
+def test_ercis_and_hizan_ocr_edge_cases_recovery():
+    """Verify Erciş & Hizan real-PDF OCR edge cases across 021, 022, section typos & activity profile."""
+    # 1 & 2. _map_monitoring_rows: 3-decimal dot pressure ("104.500" -> 104500.0 -> 104.5)
+    # and outlier avg_pipe_c (0.4 from footer PA leaking into last column vs probes ~15.8 C)
+    mapped = _map_monitoring_rows(
+        [
+            {
+                "time_str": "14:00",
+                "slots": [
+                    104500.0,
+                    18.0,
+                    15.1,
+                    15.5,
+                    15.2,
+                    15.6,
+                    15.0,
+                    16.3,
+                    15.3,
+                    15.8,
+                    15.15,
+                    0.4,
+                ],
+                "notes": "",
+            },
+            {
+                "time_str": "15:00",
+                "nums": [104000.0, 17.5, 15.0, 15.6, 15.1, 15.7, 15.2, 16.2, 15.4, 15.7, 15.175, 15.8],
+                "notes": "",
+            },
+        ]
+    )
+    assert mapped[0]["pressure_bar"] == pytest.approx(104.5)
+    assert mapped[1]["pressure_bar"] == pytest.approx(104.0)
+    assert mapped[0]["avg_pipe_c"] == pytest.approx(15.8)
+
+    # 3. 022 Basınç Testi Kabul Tutanağı: _(°C) : 0,260 above doubled "su su" label, and B before description
+    p_022 = "\n".join(
+        [
+            "BOTAŞ",
+            "BASINÇ TESTİ KABUL TUTANAĞI",
+            "BOT-FRM-CDB-001-022",
+            "Test Bölüm No : BÖLÜM 11A",
+            "TEST PARAMETRELERİ",
+            "PA : 0,500",
+            "Ölçülen Basınç Değişimi",
+            "ΔP : 0,683",
+            "Sıcaklık Değişiminden Kaynaklanan Basınç Değişimi",
+            "_(°C) : 0,260",
+            "Testin Başı ve Sonunda su su sıcaklığında oluşan değişim",
+            "B : 153,349",
+            "Su ve Çeliğin Isıl Genleşme Katsayıları Arasındaki Fark",
+            "A : 45,006",
+            "Suyun İzotermal Sıkıştırılabilirlik Katsayısı",
+            "PL : 0,200",
+            "(PA-ΔP) : -0,183",
+            "TEST SONUCU",
+            "KABUL EDİLMİŞTİR",
+        ]
+    )
+    ext_022 = _extract_form_specific_data("pressure_acceptance", p_022)
+    pa_data = ext_022["pressure_acceptance"]
+    assert pa_data["delta_t_c"] == pytest.approx(0.26)
+    assert pa_data["b_micro_per_c"] == pytest.approx(153.349)
+    assert pa_data["a_micro_per_bar"] == pytest.approx(45.006)
+    assert pa_data["pa_bar"] == pytest.approx(0.5)
+
+    # 4. OCR "&" typo for "8" in "BÖLÜM &"
+    assert extract_page_section_no("Test Bölüm No\nBÖLÜM &") == "BÖLÜM 8"
+
+    # 5. Activity profile ("HİDROSTATİK TEST AKTİVETİSİ PROFİLİ") even when Hmax is garbled ("тах:")
+    p_hizan_profile = "\n".join(
+        [
+            "HİDROSTATİK TEST AKTİVETİSİ PROFİLİ",
+            "SECTION 03",
+            "Hmin: 1940.00 m",
+            "тах: 1987.11 m",
+            "KP: 12+500",
+        ]
+    )
+    spec = classify_form_text(p_hizan_profile)
+    assert spec is not None
+    assert spec.code == "calculation_sheet"
+    assert extract_page_section_no(p_hizan_profile) == "BÖLÜM 3"
