@@ -32,8 +32,9 @@ class CodebaseGraphBuilder:
     def should_skip(self, path: Path) -> bool:
         parts = path.parts
         skip_dirs = {
-            ".git", ".opencode", ".pytest_cache", "__pycache__", "build", "dist",
-            ".jdk", "releases", "scratch", ".graphify", ".mypy_cache", ".ruff_cache", "release"
+            ".git", ".opencode", ".agents", ".pytest_cache", "__pycache__", "build", "dist",
+            ".jdk", "releases", "scratch", ".graphify", ".mypy_cache", ".ruff_cache", "release",
+            "skills",
         }
         return any(d in parts for d in skip_dirs)
 
@@ -154,9 +155,17 @@ class CodebaseGraphBuilder:
 
         try:
             content = db_file.read_text(encoding="utf-8", errors="replace")
+            sql_lines = "\n".join(
+                line for line in content.splitlines() if not line.lstrip().startswith("#")
+            )
             # Find CREATE TABLE
-            tables = re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)", content, re.IGNORECASE)
-            for table in set(tables):
+            raw_tables = re.findall(
+                r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_]+)",
+                sql_lines,
+                re.IGNORECASE,
+            )
+            tables = [t for t in set(raw_tables) if t.lower() not in {"if", "not", "exists"}]
+            for table in tables:
                 table_id = f"table:{table}"
                 self.nodes[table_id] = {
                     "type": "db_table",

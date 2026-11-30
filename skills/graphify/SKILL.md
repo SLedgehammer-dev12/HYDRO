@@ -1,19 +1,22 @@
 ---
 name: graphify
 description: >-
-  Deterministic AST codebase knowledge graph, call-graph analyzer, and impact
-  mapping tool for HYDRO. Indexes files, classes, methods, imports, SQLite
-  tables, and maps affected downstream consumers and linked test suites with
-  zero token overhead.
+  Deterministic AST codebase knowledge graph, call-graph analyzer, impact
+  mapping, and Graphify-Labs knowledge graph workflow for HYDRO. Indexes files,
+  classes, methods, imports, SQLite tables, and maps affected downstream
+  consumers and linked test suites, with Graphify-Labs extraction/query
+  references in references/.
 ---
 
 # Graphify (HYDRO Knowledge Graph & Impact Analyzer)
 
-Graphify turns the HYDRO codebase and test suite into a queryable knowledge graph
-using deterministic AST analysis. It prevents breaking changes by computing exact
-impact radiuses and test associations before code modification.
+Graphify turns the HYDRO codebase, docs, and test suite into a queryable
+knowledge graph using deterministic AST analysis (local script) and optional
+full `graphify` CLI / knowledge-graph workflows (`references/`).
 
-## Commands
+## Local HYDRO Commands (Zero-Dependency, Instant)
+
+Run these from the `HYDRO/` repository root:
 
 ```bash
 # Rebuild knowledge graph snapshot (.graphify/graph.json)
@@ -33,10 +36,20 @@ python3 skills/graphify/scripts/graphify.py test-map hydrotest_core
 python3 skills/graphify/scripts/graphify.py stats
 ```
 
-## Workflow
+## Upstream Graphify-Labs Workflow (`references/`)
 
-1. `impact <target>` before modifying a file or signature.
-2. Identify downstream consumers and linked test suites.
-3. Apply the change.
-4. Run the linked tests, then the full suite:
-   `python3 -m unittest discover -s tests -p "test_*.py"`
+When doing deeper multi-modal or community-clustered knowledge-graph analysis
+(`graphify-out/graph.json`, `GRAPH_REPORT.md`, `query`, `path`, `explain`):
+
+- `references/extraction-spec.md` — `EXTRACTED` / `INFERRED` / `AMBIGUOUS` edge tagging and god-node / community detection rules
+- `references/query.md` — BFS (`query`) / DFS (`--dfs`) / `path` / `explain` traversal rules
+- `references/update.md` — Incremental `--update` / `--force` rebuild semantics
+- `references/exports.md` — HTML, SVG, GraphML, Neo4j, FalkorDB, Obsidian exports
+- `references/hooks.md`, `references/add-watch.md`, `references/github-and-merge.md`, `references/transcribe.md`
+
+## Standard Workflow in HYDRO
+
+1. Run `python3 skills/graphify/scripts/graphify.py build` to refresh `.graphify/graph.json`.
+2. Run `impact <target>` and `callers <symbol>` before modifying any signature, schema, or service.
+3. Run `test-map <module>` to identify linked test suites before verification.
+4. For architectural deep dives, tag relationships as `EXTRACTED` (AST-verified) vs `INFERRED` (cross-layer / runtime).
