@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.5.2 - 2026-11-30
+
+### Fixed
+
+- **Döndürülmüş / Yatay `018` ve `021` İzleme Tablosu OCR Kurtarma (`dossier.py`, `form_details.py`)**:
+  - `_extract_landscape_monitoring_columns` ile başlık öncesi `[15..400]` bar basınç sütunları kurtarıldı, `15.800` gibi 3 ondalıklı nokta sıcaklıkların binlik okunması önlendi ve `104.500 -> 104500.0` şeklinde binlik ayracı sanılan basınçlar (`_normalize_monitoring_pressure`) `104.5` bar olarak normalize edildi.
+  - Eksik saatlik zaman damgaları süre ve basınç sayısı eşleştiğinde (`len == dur_h + 1`) yeniden oluşturularak 12 slotlu yapıya bağlandı; alt bilgi (`PA = 0,4` vb.) kaynaklı `avg_pipe_c` / `avg_soil_c` aykırı değerleri prob ortalaması koruma kalkanıyla temizlendi.
+- **`020` / `022` Kabul Parametreleri ve `017` Alt Bilgi Temizliği (`dossier.py`, `form_details.py`)**:
+  - `020` Hava Testi Kabul formunda `vpa` ve `a_val` eşikleri (`0.0001` / `15.0`) güncellenip `016`/`017` üzerinden `vpa_m3` tamamlama eklendi; `022` Basınç Kabul formunda `B` etiketi açıklama satırının önüne alınarak `A` sızıntısı önlendi ve `_(°C)` / çift yazılmış `"su su sıcaklığında oluşan değişim"` `ΔT` kalıpları eklendi.
+  - `_map_pressurization_rows` içinde `note` alanına sızan yüklenici/onay imza alt bilgileri temizlendi.
+- **Kesit / Form Sınıflandırma Sağlamlaştırması (`dossier.py`, `test_dossier.py`)**:
+  - Grafik OCR yazım hataları (`Test Bblin No`, `Test Balm Noi2`) için `_CHART_TYPO_SECTION_RE`, `BÖLÜM & -> BÖLÜM 8` dönüşümü, `start_elevation_m` / `end_elevation_m` etiket önceliği (`/Ps`/`/Pe` korumalı) ve `Hmax` bozulmuş `HİDROSTATİK TEST AKTİVETİSİ PROFİLİ` sayfaları için `calculation_sheet` sınıflandırması eklendi.
+  - Malatya (`25` sayfa), Erciş (`74` sayfa) ve Hizan (`22` PDF) gerçek taranmış rapor dökümleri ve `100 passed` backend pytest paketiyle doğrulandı.
+
 ## 2.5.1 - 2026-11-30
 
 ### Added & Changed

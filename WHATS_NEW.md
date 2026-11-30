@@ -1,7 +1,13 @@
-# Neler Yeni — HYDRO v2.5.1 (What's New)
+# Neler Yeni — HYDRO v2.5.2 (What's New)
 
-**Sürüm:** `v2.5.1` (`hidrostatik-test-v2.5.1`)  
+**Sürüm:** `v2.5.2` (`hidrostatik-test-v2.5.2`)  
 **Tarih:** 2026-11-30
+
+---
+
+### v2.5.2 Öne Çıkanlar
+- **Malatya, Erciş & Hizan Gerçek PDF OCR İyileştirmeleri (`018`, `021`, `020`, `022`, `017`):** Yatay/döndürülmüş `018`/`021` izleme tablolarında başlık öncesi basınçların kurtarılması, `104.500` / `15.800` gibi 3 ondalıklı nokta değerlerin binlik ayracı olarak yanlış okunmasının önlenmesi, eksik saatlik satırların tamamlanması ve `PA = 0,4` alt bilgi sızıntılarına karşı prob ortalaması koruması eklendi.
+- **Kabul Parametreleri & Bölüm Eşleştirme Dayanıklılığı:** `020` (`VpA`, `A`) ve `022` (`ΔT`, `B`, `A`) parametre çıkarımı güçlendirildi (`_(°C)` ve `"su su sıcaklığında"` kalıpları dahil); grafik OCR yazım hataları, `BÖLÜM & -> BÖLÜM 8`, başlangıç/bitiş kotları ve `Hmax` bozuk Hizan aktivite profillerinin `calculation_sheet` olarak sınıflandırılması tamamlandı.
 
 ---
 

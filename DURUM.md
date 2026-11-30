@@ -3,8 +3,8 @@
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
 > **Son güncelleme:** 2026-11-30
-> **Dal:** `main` (`v2.5.1` — Çoklu Proje Ölçeklenebilirliği, Portföy Tablosu & 021/022/018/KUR-002 Denetim Düzeltmeleri)
-> **Son commit:** `hidrostatik-test-v2.5.1` (`v2.5.1` — Portföy Tablosu, Sağlık Özeti, Toplu Durum Güncelleme, Klonlama & Teknik Şartname Zaman Penceresi)
+> **Dal:** `main` (`v2.5.2` — Malatya, Erciş & Hizan Gerçek PDF OCR ve BOTAŞ Form Ayrıştırma Sağlamlaştırması)
+> **Son commit:** `hidrostatik-test-v2.5.2` (`v2.5.2` — Yatay `018`/`021` Tabloları, `020`/`022` Parametreleri, `BÖLÜM &` ve Aktivite Profili OCR Düzeltmeleri)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.5.1` / `2.5.1` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.5.2` / `2.5.2` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `98` path / `113` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
