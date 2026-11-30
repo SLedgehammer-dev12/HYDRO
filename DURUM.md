@@ -21,7 +21,7 @@
 | Alan | Durum | Kanıt |
 | --- | --- | --- |
 | Masaüstü uygulaması | Çalışıyor, kararlı (`hidrostatik_test/ui/*` kapsam dışı tutuldu) | `tests.test_report_ocr` **89 unittest PASS** (`1 skipped`); tam paket `python3 -m unittest discover`: **747 OK** (`skipped=1`, Tk testleri CI'da izole) |
-| Web backend (FastAPI) | Çalışıyor | **154 OCR/dossier/plan_profile pytest PASS** (yeni Didim/Malatya regresyon testleri dahil), Alembic `0005`, `SAWarning=0`, `%83` kapsam ≥ `%80` kapısı, 97 OpenAPI path (`openapi.json`), `mypy` temiz |
+| Web backend (FastAPI) | Çalışıyor | **308 pytest PASS** (OCR/dossier/plan_profile regresyonları dahil), Alembic `0005`, `SAWarning=0`, `%84` kapsam ≥ `%80` kapısı, 99 OpenAPI path / 116 operation (`openapi.json`), `mypy` temiz |
 | Web frontend (React 19) | Çalışıyor | `npm run check:api`, `npm run lint` (0 hata, `jsx-a11y`), `npm test` (**91 Vitest / 26 dosya**), `npm run typecheck` + `npm run build` + `check:bundle` PASS (**`153,4 kB`** gzip ilk yükleme JS) |
 | Program İkon & Marka Sistemi | Hazır | Boru kesiti + su dalgası + manometre ikonu (`tools/generate_icons.py`, `assets/icons/*`, `webapp/frontend/public/*`, `<HydroLogo />`, PyInstaller/Inno Setup/Tkinter) |
 | Web Güncelleme Yöneticisi | Çalışıyor | `/api/update/*`, SHA-256 + fail-closed Ed25519 `.sig` doğrulama, `UpdateManagerModal`, macOS `.dmg` / Win `.exe`/`.zip` kurulum |
@@ -198,7 +198,7 @@ python3 -m mypy hidrostatik_test/domain/                       # Success: no iss
 python3 -m mypy --ignore-missing-imports webapp/backend/app    # Success: no issues found (56 files)
 
 # Web backend (Alembic + API + OpenAPI sözleşmesi + domain parity + %80 kapsam kapısı)
-python3 -m pytest webapp/backend/tests -q -W default::sqlalchemy.exc.SAWarning  # 308 passed, 1 skipped (%83 kapsam; Postgres CI-only; SAWarning yok)
+python3 -m pytest webapp/backend/tests -q -W default::sqlalchemy.exc.SAWarning  # 308 passed, 1 skipped (%84 kapsam; Postgres CI-only; SAWarning yok)
 
 # OCR/PDF servis birim testleri
 python3 -m unittest tests.test_report_ocr                      # 87 tests OK (skipped=1)
@@ -256,6 +256,9 @@ docker compose -f webapp/docker-compose.yml up --build
 | `docs/ui_ergonomics.md` | Masaüstü ergonomi kararları |
 | `docs/codebase_map.md` | Üretilen kod haritası |
 | `docs/analysis_report_v4.md` | 23–24 Kasım 2026 canlı denetim raporu (`v2.0.0` → `v2.1.0`): F1–F29 durum tablosu, ölçümler, yol haritası |
+| `docs/analysis_report_v5.md` | 26 Kasım 2026 v2.1.1 durum/kapanış raporu: F18–F29 kapanışı, R19–R26 durumu (tarihsel) |
+| `docs/analysis_report_v6.md` | 30 Kasım 2026 v2.6.0 durum/kapanış raporu: R22/R23/R25 uygulaması, güncel ölçümler, kalan riskler |
+| `docs/deep_analysis_v6.md` | 30 Kasım 2026 derin mimari/UX/OCR/DB analizi: Graphify, erişilebilirlik ve stabilite bulguları |
 | `docs/improvement_recommendations_v2.md` | 26 Kasım 2026 iyileştirme önerileri: R1–R26 durumu, kalan işler, 90 günlük plan, KPI'lar |
 | `webapp/docs/implementation_status.md` | Web uygulaması durumu ve doğrulama |
 | `webapp/docs/parity_matrix.md` | Masaüstü↔web parity matrisi, 28 maddelik eksik listesi |

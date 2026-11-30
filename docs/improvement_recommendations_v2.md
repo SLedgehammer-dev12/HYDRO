@@ -5,13 +5,13 @@
 > **Kapsam:** Web backend (FastAPI), web frontend (React/Vite), OCR/rapor hattı, masaüstü test/CI, dağıtım ve operasyon.
 > **Girdi:** [`improvement_recommendations_v1.md`](improvement_recommendations_v1.md), [`analysis_report_v4.md`](analysis_report_v4.md) (F1–F29), güncel kalite kapıları ve kod incelemesi.
 > **Amaç:** v1'deki R1–R18'in gerçek durumunu kapatmak; kalan işleri ve v2.1.1 ile ortaya çıkan üretim boşluklarını yeniden önceliklendirmek.
-> **Güncel durum:** [`analysis_report_v5.md`](analysis_report_v5.md) — F18–F29 kapandı; güncel ölçümler 289 pytest / %83 kapsam / 83 Vitest / 96 path / 744 masaüstü test. R19–R26 durumu §5'te işaretlendi.
+> **Güncel durum:** [`analysis_report_v6.md`](analysis_report_v6.md) — v2.6.0 kapanış raporu; güncel ölçümler 308 pytest / %84 kapsam / 96 Vitest / 99 path / 747 masaüstü test. R19–R26 durumu §5'te işaretlendi.
 
 ---
 
 ## 1. Yönetici Özeti
 
-> **Okuma notu:** Bu bölüm planın `b8fafe7` anındaki gerekçesini korur. `d99ff9d` sonrası güncel durum için §3 ve [`analysis_report_v5.md`](analysis_report_v5.md) esas alınmalıdır; R19–R26 uygulama durumu §5 tablosunda işaretlidir.
+> **Okuma notu:** Bu bölüm planın `b8fafe7` anındaki gerekçesini korur. `a8477e3` sonrası güncel durum için §3 ve [`analysis_report_v6.md`](analysis_report_v6.md) esas alınmalıdır; R19–R26 uygulama durumu §5 tablosunda işaretlidir.
 
 v2.1.1, v1 raporundaki 18 önerinin **4'ünü tamamen**, **14'ünü kısmen** uyguladı. Öne çıkanlar:
 
@@ -63,7 +63,7 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 > Not: Backend pytest ilk paralel koşuda `test_desktop_launcher_self_test_subprocess` ile bir kez düştü; tek başına ve ardışık tam koşuda **269 passed** verdi. Bu, testler arası port/süreç izolasyonu ihtiyacını gösteren bir flake'dir (bkz. R23), ürün regresyonu değildir.
 
-> **Güncel ölçümler (`792689f`, v2.6.0):** 308 pytest (1 skipped) / **%83** kapsam; 96 Vitest / 27 dosya; 89 OCR unittest; 747 masaüstü unittest; **99 path / 116 operation**; 155,2 kB ilk JS + 16,3 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota PASS; 5 kritik rotada gerçek tarayıcı axe serious/critical=0. Ayrıntı: [`analysis_report_v5.md`](analysis_report_v5.md) ve [`deep_analysis_v6.md`](deep_analysis_v6.md).
+> **Güncel ölçümler (`a8477e3`, v2.6.0):** 308 pytest (1 skipped) / **%84** kapsam; 96 Vitest / 27 dosya; 89 OCR unittest; 747 masaüstü unittest; **99 path / 116 operation**; 155,2 kB ilk JS + 16,3 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota PASS; 5 kritik rotada gerçek tarayıcı axe serious/critical=0. Ayrıntı: [`analysis_report_v6.md`](analysis_report_v6.md) ve [`deep_analysis_v6.md`](deep_analysis_v6.md).
 
 ---
 

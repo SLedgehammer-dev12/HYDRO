@@ -5,6 +5,7 @@
 > **Kapsam:** Web backend (FastAPI), web frontend (React/Vite), OCR/rapor hattı, masaüstü test/CI, dağıtım ve operasyon.
 > **Yöntem:** Kalite kapılarının HEAD'de yeniden çalıştırılması, kaynak kod okuma, gerçek tarayıcı smoke + 4 viewport matrisi, release gate ve doküman metrik kontrolü.
 > **Kanıt standardı:** Her sonuç komut çıktısı, `dosya:satır` veya commit ile desteklenir. Doğrulanamayanlar açıkça "doğrulanmadı" olarak işaretlenir.
+> **Sonraki rapor:** [`analysis_report_v6.md`](analysis_report_v6.md) v2.6.0 (`a8477e3`) durum ve kapanış raporudur; bu dosya v2.1.1 tarihsel kaydı olarak korunur.
 > **Önceki rapor:** [`analysis_report_v4.md`](analysis_report_v4.md) v2.1.0 (`1a379ee`) anlık görüntüsüdür ve tarihsel kayıt olarak korunur. Aktif plan [`improvement_recommendations_v2.md`](improvement_recommendations_v2.md)'dir.
 
 ---

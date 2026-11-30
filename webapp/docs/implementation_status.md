@@ -9,7 +9,7 @@ Dal: `main` (`v2.6.0`)
 
 | Alan | Durum | Kanit |
 | --- | --- | --- |
-| Backend API | Calisiyor | 99 OpenAPI path (116 operation, `openapi.json`), **308 pytest** (1 skipped: Postgres CI-only; `%83` kapsam, Alembic `0005`), 56 backend dosyada `mypy` temiz |
+| Backend API | Calisiyor | 99 OpenAPI path (116 operation, `openapi.json`), **308 pytest** (1 skipped: Postgres CI-only; `%84` kapsam, Alembic `0005`), 56 backend dosyada `mypy` temiz |
 | Frontend kabuk | Calisiyor | 9 sekme (Projeler & Kesitler, birlesik Geometri & Saha, son sekmede birlesik Katsayilar & Detay), responsive, tema |
 | Hesaplamalar | Parity | A/B, hava, basinc, profil, pig, pressurization, termal denge |
 | Proje & Kesit DB | Calisiyor | `projects` + `sessions.project_id` + `inputs.section_meta`, kesit siralama/acma/kopyalama/silme |
