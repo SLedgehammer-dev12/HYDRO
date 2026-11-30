@@ -7,6 +7,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -36,11 +37,20 @@ from ..models import (
 from . import audit
 from . import projects as project_service
 from . import sessions as session_service
+from .ocr_queue import OCR_QUEUE
 
 logger = logging.getLogger("hydro.web.db_admin")
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
 _RESTORE_LOCK = threading.RLock()
+_INTEGRITY_LOCK = threading.Lock()
+_INTEGRITY_TTL_S = 60.0
+_INTEGRITY_CACHE: dict[tuple[str, int, int], tuple[float, str]] = {}
+
+
+def _invalidate_integrity_cache() -> None:
+    with _INTEGRITY_LOCK:
+        _INTEGRITY_CACHE.clear()
 
 
 def list_workspaces(db: OrmSession, current_workspace_hash: str) -> dict[str, Any]:
@@ -113,18 +123,21 @@ def list_workspaces(db: OrmSession, current_workspace_hash: str) -> dict[str, An
             "_last_dt": None,
         }
 
+    ws_hashes = list(buckets.keys())
+    samples_by_ws: dict[str, list[str]] = {ws_hash: [] for ws_hash in ws_hashes}
+    if ws_hashes:
+        sample_rows = db.execute(
+            select(Project.workspace_id_hash, Project.name)
+            .where(Project.workspace_id_hash.in_(ws_hashes), Project.deleted_at.is_(None))
+            .order_by(Project.updated_at.desc())
+        ).all()
+        for ws_hash, name in sample_rows:
+            bucket = samples_by_ws.get(ws_hash)
+            if bucket is not None and len(bucket) < 4:
+                bucket.append(str(name))
+
     for ws_hash, item in buckets.items():
-        names = (
-            db.execute(
-                select(Project.name)
-                .where(Project.workspace_id_hash == ws_hash, Project.deleted_at.is_(None))
-                .order_by(Project.updated_at.desc())
-                .limit(4)
-            )
-            .scalars()
-            .all()
-        )
-        item["sample_projects"] = [str(name) for name in names]
+        item["sample_projects"] = samples_by_ws.get(ws_hash, [])
         item["last_updated_at"] = iso_z(item.pop("_last_dt", None))
 
     items = sorted(
@@ -279,7 +292,13 @@ def _dir_usage(root: Path) -> tuple[int, int]:
     return total_bytes, count
 
 
-def get_db_stats(db: OrmSession, settings: Settings, current_workspace_hash: str) -> dict[str, Any]:
+def get_db_stats(
+    db: OrmSession,
+    settings: Settings,
+    current_workspace_hash: str,
+    *,
+    force_integrity_check: bool = False,
+) -> dict[str, Any]:
     """Collect SQLite/DB engine health, schema version, table counts and local storage usage."""
 
     db_path = _sqlite_db_path(settings)
@@ -288,13 +307,17 @@ def get_db_stats(db: OrmSession, settings: Settings, current_workspace_hash: str
     schema_version = db_mod.current_schema_version() or "uninitialized"
 
     db_size = 0
+    db_mtime_ns = 0
     wal_size = 0
     shm_size = 0
     if db_path is not None and db_path.exists():
         try:
-            db_size = db_path.stat().st_size
+            st = db_path.stat()
+            db_size = st.st_size
+            db_mtime_ns = st.st_mtime_ns
         except OSError:
             db_size = 0
+            db_mtime_ns = 0
         wal_path = Path(f"{db_path}-wal")
         shm_path = Path(f"{db_path}-shm")
         if wal_path.exists():
@@ -316,11 +339,26 @@ def get_db_stats(db: OrmSession, settings: Settings, current_workspace_hash: str
             journal_mode = str(jm or "unknown")
         except Exception:
             journal_mode = "unknown"
-        try:
-            qc = db.execute(text("PRAGMA quick_check")).scalar()
-            integrity_status = str(qc or "unknown")
-        except Exception:
-            integrity_status = "error"
+        cache_key = (str(db_path or ":memory:"), db_mtime_ns, db_size)
+        now_mono = time.monotonic()
+        cached_status: str | None = None
+        if not force_integrity_check and db_path is not None:
+            with _INTEGRITY_LOCK:
+                entry = _INTEGRITY_CACHE.get(cache_key)
+                if entry is not None and (now_mono - entry[0]) < _INTEGRITY_TTL_S:
+                    cached_status = entry[1]
+        if cached_status is not None:
+            integrity_status = cached_status
+        else:
+            try:
+                qc = db.execute(text("PRAGMA quick_check")).scalar()
+                integrity_status = str(qc or "unknown")
+            except Exception:
+                integrity_status = "error"
+            if db_path is not None and integrity_status == "ok":
+                with _INTEGRITY_LOCK:
+                    _INTEGRITY_CACHE.clear()
+                    _INTEGRITY_CACHE[cache_key] = (now_mono, integrity_status)
     else:
         integrity_status = "ok"
 
@@ -649,6 +687,12 @@ def restore_db_backup(
 
             db_mod.begin_restore_swap()
             try:
+                if OCR_QUEUE.has_active_jobs():
+                    raise AppError(
+                        "ocr_jobs_active",
+                        "Aktif OCR analizi surerken veritabani geri yuklenemez; once aktif islerin bitmesini veya iptal edilmesini bekleyin.",
+                        status_code=409,
+                    )
                 db_mod.dispose_database()
                 try:
                     _unlink_sqlite_sidecars(db_path)
@@ -672,6 +716,7 @@ def restore_db_backup(
                     ) from exc
             finally:
                 db_mod.end_restore_swap()
+                _invalidate_integrity_cache()
 
             with db_mod.session_scope() as fresh_db:
                 if workspace_hash:
@@ -728,12 +773,18 @@ def list_trash(db: OrmSession, workspace_hash: str) -> dict[str, Any]:
         .all()
     )
 
+    deleted_proj_ids = [proj.id for proj in deleted_projects]
+    session_counts_by_proj: dict[str, int] = {}
+    if deleted_proj_ids:
+        count_rows = db.execute(
+            select(HydroSession.project_id, func.count(HydroSession.id))
+            .where(HydroSession.project_id.in_(deleted_proj_ids))
+            .group_by(HydroSession.project_id)
+        ).all()
+        session_counts_by_proj = {str(pid): int(cnt or 0) for pid, cnt in count_rows if pid}
+
     items: list[dict[str, Any]] = []
     for proj in deleted_projects:
-        cnt = int(
-            db.scalar(select(func.count(HydroSession.id)).where(HydroSession.project_id == proj.id))
-            or 0
-        )
         items.append(
             {
                 "entity_type": "project",
@@ -741,7 +792,7 @@ def list_trash(db: OrmSession, workspace_hash: str) -> dict[str, Any]:
                 "name": proj.name,
                 "code": proj.code or "",
                 "project_id": proj.id,
-                "section_count": cnt,
+                "section_count": session_counts_by_proj.get(proj.id, 0),
                 "deleted_at": iso_z(proj.deleted_at),
             }
         )
@@ -888,6 +939,13 @@ def run_db_maintenance(
     vacuumed = False
     is_sqlite = db_mod._is_sqlite(settings.database_url)
 
+    if is_sqlite and vacuum and OCR_QUEUE.has_active_jobs():
+        raise AppError(
+            "ocr_jobs_active",
+            "Aktif OCR analizi surerken SQLite VACUUM calistirilamaz.",
+            status_code=409,
+        )
+
     if is_sqlite:
         row = db.execute(text("PRAGMA integrity_check")).scalar()
         integrity = str(row or "unknown")
@@ -904,6 +962,7 @@ def run_db_maintenance(
             ):
                 conn.execute(text("VACUUM"))
             vacuumed = True
+        _invalidate_integrity_cache()
 
     removed_export_files = 0
     reclaimed_export_bytes = 0
@@ -981,6 +1040,65 @@ def run_db_maintenance(
     return result
 
 
+def run_db_maintenance_standalone(
+    settings: Settings,
+    workspace_hash: str,
+    *,
+    checkpoint_wal: bool = True,
+    vacuum: bool = False,
+    clean_exports: bool = True,
+    clean_orphan_uploads: bool = False,
+) -> dict[str, Any]:
+    """Run DB maintenance without keeping a request-scoped ORM session open across VACUUM."""
+
+    is_sqlite = db_mod._is_sqlite(settings.database_url)
+    if not (is_sqlite and vacuum):
+        with db_mod.session_scope() as db:
+            return run_db_maintenance(
+                db,
+                settings,
+                workspace_hash,
+                checkpoint_wal=checkpoint_wal,
+                vacuum=vacuum,
+                clean_exports=clean_exports,
+                clean_orphan_uploads=clean_orphan_uploads,
+            )
+
+    if OCR_QUEUE.has_active_jobs():
+        raise AppError(
+            "ocr_jobs_active",
+            "Aktif OCR analizi surerken SQLite VACUUM calistirilamaz.",
+            status_code=409,
+        )
+
+    with db_mod.session_scope() as db:
+        pre_result = run_db_maintenance(
+            db,
+            settings,
+            workspace_hash,
+            checkpoint_wal=checkpoint_wal,
+            vacuum=False,
+            clean_exports=clean_exports,
+            clean_orphan_uploads=clean_orphan_uploads,
+        )
+
+    with db_mod.get_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(text("VACUUM"))
+    _invalidate_integrity_cache()
+
+    pre_result["vacuumed"] = True
+    with db_mod.session_scope() as db:
+        audit.record(
+            db,
+            action="db.maintenance.vacuum",
+            entity_type="database",
+            entity_id="hydro.db",
+            workspace_hash=workspace_hash,
+            after={"vacuumed": True},
+        )
+    return pre_result
+
+
 def prune_stale_demo_projects(
     db: OrmSession,
     *,
@@ -1032,4 +1150,5 @@ __all__ = [
     "restore_db_backup",
     "restore_trash_item",
     "run_db_maintenance",
+    "run_db_maintenance_standalone",
 ]

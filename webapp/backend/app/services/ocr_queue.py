@@ -32,6 +32,16 @@ class OcrQueueManager:
         with self._lock:
             return self._max_concurrency
 
+    def active_count(self) -> int:
+        """Return count of currently registered or running inline OCR jobs."""
+        with self._lock:
+            return len(set(self._futures) | set(self._cancel_events))
+
+    def has_active_jobs(self) -> bool:
+        """Return True when any inline or synchronous OCR job is active."""
+        with self._lock:
+            return bool(self._futures or self._cancel_events)
+
     def configure(self, max_concurrency: int) -> None:
         target = max(1, min(int(max_concurrency), 4))
         with self._lock:

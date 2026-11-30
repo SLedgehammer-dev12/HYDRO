@@ -2001,6 +2001,34 @@ class DocumentReadingImprovementsTests(unittest.TestCase):
             self.assertEqual(len(progress_events), 3)
             self.assertEqual(progress_events[-1], (3, 3))
 
+            # 6) Vision sequential OCR streams lazily without materializing all pages at once
+            yielded_count = 0
+
+            def _lazy_stream():
+                nonlocal yielded_count
+                for idx in range(3):
+                    yielded_count += 1
+                    # At most 1 page should be yielded before the previous one finishes OCR
+                    self.assertEqual(yielded_count, idx + 1)
+                    yield Image.new("L", (40, 40), color=240)
+
+            with (
+                mock.patch.object(ocr, "_resolve_ocr_engine", return_value="vision"),
+                mock.patch.object(ocr, "_iter_rendered_pdf_pages", return_value=_lazy_stream()),
+                mock.patch.object(
+                    ocr, "_ocr_pdf_page_with_dpi_escalation", side_effect=_fake_page_ocr
+                ),
+            ):
+                vis_out = ocr._ocr_pdf_pages(Path("lazy.pdf"))
+            self.assertEqual([p.page_number for p in vis_out], [1, 2, 3])
+
+            # 7) Single-image OCR honors cancel_event
+            ev = threading.Event()
+            ev.set()
+            with self.assertRaises(ocr.ReportOcrError) as ctx:
+                ocr._ocr_image_page(Path("dummy.png"), cancel_event=ev)
+            self.assertEqual(ctx.exception.code, ocr.ERROR_CANCELLED)
+
 
 if __name__ == "__main__":
     unittest.main()

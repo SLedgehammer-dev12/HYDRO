@@ -438,7 +438,7 @@ export function ReportsPage() {
                         <Icon size={15} aria-hidden />
                       </span>
                       <span className="text-[11.5px] font-semibold">{FORMAT_META[format].label}</span>
-                      <span className="text-[9.5px] text-[var(--text-faint)]">
+                      <span className="text-[11px] text-[var(--text-faint)]">
                         {busy === format ? "Hazırlanıyor…" : officialDisabled ? "Çevrimdışı kapalı" : "İndir"}
                       </span>
                     </button>
@@ -491,7 +491,7 @@ export function ReportsPage() {
               </summary>
               <div className="disclosure-body space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--text-faint)]">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-faint)]">
                     <span className="chip">{new Blob([reportText]).size} bayt</span>
                     <span className="chip">{reportText.split("\n").length} satır</span>
                     <span>Oluşturma: {generatedAt.toLocaleTimeString("tr-TR")}</span>
@@ -532,7 +532,7 @@ export function ReportsPage() {
                     ["Şartname", meta.spec.code],
                   ].map(([label, value]) => (
                     <div key={label} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
-                      <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">{label}</p>
+                      <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">{label}</p>
                       <p className="mt-0.5 truncate font-mono text-[11px]">{value}</p>
                     </div>
                   ))}
@@ -673,7 +673,7 @@ export function ReportsPage() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[11px] font-medium">{entry.filename}</p>
-                        <p className="text-[9.5px] text-[var(--text-faint)]">
+                        <p className="text-[11px] text-[var(--text-faint)]">
                           {entry.format.toUpperCase()} · {fmt.bytes(entry.size)} · {relativeTime(entry.at)}
                         </p>
                       </div>

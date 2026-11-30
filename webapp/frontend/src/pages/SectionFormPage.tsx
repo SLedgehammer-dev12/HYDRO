@@ -555,7 +555,7 @@ export function SectionFormPage() {
                 type="button"
                 onClick={() => requestNavigate(item.code)}
                 title={`${item.shortCode} — ${item.title}`}
-                className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition-all ${dotCls} ${
+                className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold transition-all ${dotCls} ${
                   isActive ? "ring-2 ring-[var(--primary)] ring-offset-1 ring-offset-[var(--surface)]" : "opacity-85 hover:opacity-100"
                 }`}
               >
@@ -727,7 +727,7 @@ export function SectionFormPage() {
               </button>
             ) : null}
           </div>
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+          <span className="font-mono text-[11px] text-[var(--text-muted)]">
             Hızlı kaydet: Ctrl/Cmd+S
           </span>
         </div>
@@ -783,12 +783,12 @@ export function SectionFormPage() {
           <div className="grid border-b border-[var(--border-strong)] bg-[var(--surface-2)] md:grid-cols-[180px_minmax(0,1fr)_220px]">
             <div className="flex flex-col justify-center border-b border-[var(--border)] px-3.5 py-2.5 sm:border-b-0 sm:border-r">
               <span className="text-xs font-extrabold tracking-wide text-[var(--text)]">BOTAŞ</span>
-              <span className="text-[10px] text-[var(--text-muted)]">
+              <span className="text-[11px] text-[var(--text-muted)]">
                 Boru Hatları ile Petrol Taşıma A.Ş.
               </span>
             </div>
             <div className="flex flex-col justify-center px-3.5 py-2.5 text-center">
-              <span className="font-mono text-[10px] font-bold tracking-wider text-[var(--primary)]">
+              <span className="font-mono text-[11px] font-bold tracking-wider text-[var(--primary)]">
                 {spec.botasCode}
               </span>
               <span className="text-sm font-extrabold uppercase tracking-tight text-[var(--text)]">
@@ -799,7 +799,7 @@ export function SectionFormPage() {
               </span>
             </div>
             <div className="flex flex-col justify-center gap-1 border-t border-[var(--border)] px-3.5 py-2.5 sm:border-l sm:border-t-0">
-              <label className="text-[10px] text-[var(--text-muted)]">
+              <label className="text-[11px] text-[var(--text-muted)]">
                 Yüklenici Firma:
                 <input
                   type="text"
@@ -809,7 +809,7 @@ export function SectionFormPage() {
                   className="mt-0.5 h-6 w-full rounded border border-[var(--border)] bg-[var(--canvas)] px-2 text-[11px] text-[var(--text)]"
                 />
               </label>
-              <label className="text-[10px] text-[var(--text-muted)]" htmlFor={formDateInputId}>
+              <label className="text-[11px] text-[var(--text-muted)]" htmlFor={formDateInputId}>
                 Form Tarihi:
                 <input
                   id={formDateInputId}
@@ -857,7 +857,7 @@ export function SectionFormPage() {
                 const inherited = mergedHeader[k] !== undefined && mergedHeader[k] !== null ? String(mergedHeader[k]) : "";
                 return (
                   <label key={k} className="block rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1.5">
-                    <span className="block text-[9.5px] font-medium text-[var(--text-muted)]">{label}</span>
+                    <span className="block text-[11px] font-medium text-[var(--text-muted)]">{label}</span>
                     <CellInput
                       type={isNumeric ? "number" : "text"}
                       align={isNumeric ? "right" : "left"}
@@ -908,7 +908,7 @@ export function SectionFormPage() {
 
             <div className="grid gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2">
               <div className="block rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-2.5">
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase text-[var(--text-muted)]">
                   <label htmlFor={`${sigId}-contractor`}>Müteahhit / Yüklenici Adı-Soyadı</label>
                   <Badge tone={asStr(sig, "contractor_name") ? "pass" : "neutral"}>
                     {asStr(sig, "contractor_name") ? "İmzalı" : "Boş"}
@@ -935,7 +935,7 @@ export function SectionFormPage() {
               </div>
 
               <div className="block rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-2.5">
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase text-[var(--text-muted)]">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase text-[var(--text-muted)]">
                   <label htmlFor={`${sigId}-botas`}>BOTAŞ Kontrol Adı-Soyadı</label>
                   <Badge tone={asStr(sig, "botas_name") ? "pass" : "neutral"}>
                     {asStr(sig, "botas_name") ? "İmzalı" : "Boş"}
@@ -1014,12 +1014,12 @@ export function SectionFormPage() {
                         {fd.message}
                       </p>
                       {fd.expected || fd.actual ? (
-                        <div className="mt-2 flex flex-wrap gap-2 font-mono text-[10px] text-[var(--text-muted)]">
+                        <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-[var(--text-muted)]">
                           {fd.expected ? <span>Beklenen: {fd.expected}</span> : null}
                           {fd.actual ? <span>Gerçekleşen: {fd.actual}</span> : null}
                         </div>
                       ) : null}
-                      <span className="mt-1.5 block font-mono text-[9.5px] text-[var(--text-faint)]">
+                      <span className="mt-1.5 block font-mono text-[11px] text-[var(--text-faint)]">
                         {fd.ref}
                       </span>
                     </div>
@@ -1066,19 +1066,19 @@ export function SectionFormPage() {
           <SectionCard title="Kaynak Doküman & İzlenebilirlik" icon={FolderKanban}>
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2">
-                <span className="block text-[9.5px] uppercase text-[var(--text-faint)]">Kaynak Dosya</span>
+                <span className="block text-[11px] uppercase text-[var(--text-faint)]">Kaynak Dosya</span>
                 <span className="mt-0.5 block truncate font-medium text-[var(--text)]" title={formRecord?.source_filename || ""}>
                   {formRecord?.source_filename || "Elle / henüz taranmadı"}
                 </span>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2">
-                <span className="block text-[9.5px] uppercase text-[var(--text-faint)]">Sayfalar / Rev.</span>
+                <span className="block text-[11px] uppercase text-[var(--text-faint)]">Sayfalar / Rev.</span>
                 <span className="mt-0.5 block font-mono text-[var(--text)]">
                   {formRecord?.pages.length ? `s. ${formRecord.pages.join(", ")}` : "—"} · rev.{formRecord?.revision ?? 0}
                 </span>
               </div>
               <div className="col-span-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2">
-                <span className="block text-[9.5px] uppercase text-[var(--text-faint)]">Son Güncelleme</span>
+                <span className="block text-[11px] uppercase text-[var(--text-faint)]">Son Güncelleme</span>
                 <span className="mt-0.5 block font-mono text-[var(--text)]">
                   {formRecord?.updated_at ? dateTime(formRecord.updated_at) : "Henüz kaydedilmedi"}
                 </span>

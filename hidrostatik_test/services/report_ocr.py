@@ -42,7 +42,7 @@ from datetime import date as _date
 from datetime import datetime as _datetime
 from datetime import time as _time
 from pathlib import Path
-from typing import Any, Callable, Final, Iterator, Mapping, Sequence
+from typing import Any, Callable, Final, Iterable, Iterator, Mapping, Sequence
 
 from hidrostatik_test.domain.report_schema import (
     FIELD_ALIASES,
@@ -391,7 +391,9 @@ def extract_text(
             ]
             if sparse_indices and _ocr_prerequisites_available():
                 merged_pages = list(pages)
-                for idx in sparse_indices[: _max_ocr_pages()]:
+                sparse_batch = sparse_indices[: _max_ocr_pages()]
+                sparse_total = len(sparse_batch)
+                for done_idx, idx in enumerate(sparse_batch, start=1):
                     try:
                         ocr_page = _ocr_single_pdf_page(
                             resolved,
@@ -403,7 +405,11 @@ def extract_text(
                     except ReportOcrError as exc:
                         if exc.code in {ERROR_CANCELLED, ERROR_TIMEOUT}:
                             raise
+                        if progress_callback is not None:
+                            progress_callback(done_idx, sparse_total)
                         continue
+                    if progress_callback is not None:
+                        progress_callback(done_idx, sparse_total)
                     if ocr_page is None:
                         continue
                     old_non_ws = len(re.sub(r"\s+", "", merged_pages[idx].text))
@@ -460,7 +466,14 @@ def extract_text(
         return ocr_pages
 
     _check_ocr_abort(cancel_event, deadline_monotonic)
-    return [_ocr_image_page(resolved, language=language)]
+    return [
+        _ocr_image_page(
+            resolved,
+            language=language,
+            cancel_event=cancel_event,
+            deadline_monotonic=deadline_monotonic,
+        )
+    ]
 
 
 _EXCEL_MAX_ROWS: Final[int] = 2000
@@ -2598,17 +2611,41 @@ def _ocr_single_pdf_page(
     )
 
 
+def _safe_pdf_page_count(path: Path) -> int | None:
+    """Return PDF page count capped by ``_max_ocr_pages()``, or ``None`` if unavailable."""
+    cap = _max_ocr_pages()
+    if not path.is_file():
+        return None
+    if importlib.util.find_spec("fitz") is not None:
+        try:
+            fitz = importlib.import_module("fitz")
+            doc = fitz.open(str(path))
+            try:
+                return min(len(doc), cap)
+            finally:
+                doc.close()
+        except Exception:
+            pass
+    if importlib.util.find_spec("pypdf") is not None:
+        try:
+            pypdf = importlib.import_module("pypdf")
+            return min(len(pypdf.PdfReader(str(path)).pages), cap)
+        except Exception:
+            pass
+    return None
+
+
 def _run_sequential_pdf_ocr(
     path: Path,
-    rendered_pages: Sequence[Any],
+    rendered_pages: Iterable[Any],
     engine: str,
     *,
     language: str | None = None,
     cancel_event: threading.Event | None = None,
     deadline_monotonic: float | None = None,
     progress_callback: Callable[[int, int], None] | None = None,
+    total_pages: int | None = None,
 ) -> list[PageText]:
-    total = len(rendered_pages)
     results: list[PageText] = []
     for index, image in enumerate(rendered_pages):
         results.append(
@@ -2623,7 +2660,9 @@ def _run_sequential_pdf_ocr(
             )
         )
         if progress_callback is not None:
-            progress_callback(index + 1, total)
+            done = index + 1
+            reported_total = max(total_pages or done, done)
+            progress_callback(done, reported_total)
     return results
 
 
@@ -2659,51 +2698,83 @@ def _ocr_pdf_pages(
             ERROR_OCR_UNAVAILABLE,
         )
 
-    rendered_pages = list(_iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200))
-    total = len(rendered_pages)
-    if total <= 1:
+    total_pages = _safe_pdf_page_count(path)
+    page_iter = iter(_iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200))
+    if total_pages is not None and total_pages <= 1:
         return _run_sequential_pdf_ocr(
             path,
-            rendered_pages,
+            page_iter,
             "tesseract",
             language=language,
             cancel_event=cancel_event,
             deadline_monotonic=deadline_monotonic,
             progress_callback=progress_callback,
+            total_pages=total_pages,
         )
 
-    max_workers = min(4, total, max(1, os.cpu_count() or 2))
-    ordered: list[PageText | None] = [None] * total
+    max_workers = min(4, max(1, os.cpu_count() or 2))
+    if total_pages is not None:
+        max_workers = min(max_workers, max(1, total_pages))
+    ordered: dict[int, PageText] = {}
     completed = 0
+    seen_pages = 0
+    exhausted = False
+
+    def _submit_next(
+        pool: concurrent.futures.ThreadPoolExecutor,
+        in_flight: dict[concurrent.futures.Future[PageText], int],
+    ) -> bool:
+        nonlocal seen_pages, exhausted
+        if exhausted:
+            return False
+        _check_ocr_abort(cancel_event, deadline_monotonic)
+        try:
+            image = next(page_iter)
+        except StopIteration:
+            exhausted = True
+            return False
+        idx = seen_pages
+        seen_pages += 1
+        fut = pool.submit(
+            _ocr_pdf_page_with_dpi_escalation,
+            path,
+            idx,
+            image,
+            "tesseract",
+            language=language,
+            cancel_event=cancel_event,
+            deadline_monotonic=deadline_monotonic,
+        )
+        in_flight[fut] = idx
+        return True
+
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=max_workers, thread_name_prefix="ocr-page"
     ) as pool:
-        futures = {
-            pool.submit(
-                _ocr_pdf_page_with_dpi_escalation,
-                path,
-                index,
-                image,
-                "tesseract",
-                language=language,
-                cancel_event=cancel_event,
-                deadline_monotonic=deadline_monotonic,
-            ): index
-            for index, image in enumerate(rendered_pages)
-        }
+        in_flight: dict[concurrent.futures.Future[PageText], int] = {}
         try:
-            for fut in concurrent.futures.as_completed(futures):
-                _check_ocr_abort(cancel_event, deadline_monotonic)
-                idx = futures[fut]
-                ordered[idx] = fut.result()
-                completed += 1
-                if progress_callback is not None:
-                    progress_callback(completed, total)
+            while len(in_flight) < max_workers and _submit_next(pool, in_flight):
+                pass
+            while in_flight:
+                done_set, _ = concurrent.futures.wait(
+                    in_flight,
+                    return_when=concurrent.futures.FIRST_COMPLETED,
+                )
+                for fut in done_set:
+                    idx = in_flight.pop(fut)
+                    _check_ocr_abort(cancel_event, deadline_monotonic)
+                    ordered[idx] = fut.result()
+                    completed += 1
+                    if progress_callback is not None:
+                        reported_total = max(total_pages or seen_pages, completed)
+                        progress_callback(completed, reported_total)
+                    while len(in_flight) < max_workers and _submit_next(pool, in_flight):
+                        pass
         except Exception:
-            for pending in futures:
+            for pending in in_flight:
                 pending.cancel()
             raise
-    return [page for page in ordered if page is not None]
+    return [ordered[idx] for idx in sorted(ordered)]
 
 
 def _ocr_pdf_pages_with_vision(
@@ -2715,7 +2786,8 @@ def _ocr_pdf_pages_with_vision(
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> list[PageText]:
     """OCR PDF pages sequentially with the macOS Vision framework."""
-    rendered_pages = list(_iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200))
+    total_pages = _safe_pdf_page_count(path)
+    rendered_pages = _iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200)
     return _run_sequential_pdf_ocr(
         path,
         rendered_pages,
@@ -2724,6 +2796,7 @@ def _ocr_pdf_pages_with_vision(
         cancel_event=cancel_event,
         deadline_monotonic=deadline_monotonic,
         progress_callback=progress_callback,
+        total_pages=total_pages,
     )
 
 
@@ -2736,7 +2809,8 @@ def _ocr_pdf_pages_with_windows_ocr(
     progress_callback: Callable[[int, int], None] | None = None,
 ) -> list[PageText]:
     """OCR PDF pages sequentially in-process with Windows 10/11 WinRT OCR."""
-    rendered_pages = list(_iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200))
+    total_pages = _safe_pdf_page_count(path)
+    rendered_pages = _iter_rendered_pdf_pages(path, max_pages=_max_ocr_pages(), dpi=200)
     return _run_sequential_pdf_ocr(
         path,
         rendered_pages,
@@ -2745,6 +2819,7 @@ def _ocr_pdf_pages_with_windows_ocr(
         cancel_event=cancel_event,
         deadline_monotonic=deadline_monotonic,
         progress_callback=progress_callback,
+        total_pages=total_pages,
     )
 
 
@@ -2795,8 +2870,16 @@ def ocr_pdf_page_rotated(
     )
 
 
-def _ocr_image_page(path: Path, *, language: str | None = None) -> PageText:
+def _ocr_image_page(
+    path: Path,
+    *,
+    language: str | None = None,
+    cancel_event: threading.Event | None = None,
+    deadline_monotonic: float | None = None,
+) -> PageText:
+    _check_ocr_abort(cancel_event, deadline_monotonic)
     image = _load_image(path)
+    _check_ocr_abort(cancel_event, deadline_monotonic)
     engine = _resolve_ocr_engine()
     if engine in {"windows_ocr", "vision", "tesseract"}:
         text, confidence, warning = _ocr_image_with_orientation_retry(

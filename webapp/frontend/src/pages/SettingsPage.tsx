@@ -124,28 +124,28 @@ export function SettingsPage() {
           {health ? (
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Durum</p>
-                <p className="mt-0.5 font-mono text-[11px]">{health.status}</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Durum</p>
+                <p className="mt-0.5 font-mono text-[12px]">{health.status}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Sürüm</p>
-                <p className="mt-0.5 font-mono text-[11px]">{health.version}</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Sürüm</p>
+                <p className="mt-0.5 font-mono text-[12px]">{health.version}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Veritabanı</p>
-                <p className="mt-0.5 font-mono text-[11px]">
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Veritabanı</p>
+                <p className="mt-0.5 font-mono text-[12px]">
                   {health.db.ok ? "ok" : "bilinmiyor"} · {health.db.dialect} · {health.db.migration}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">OCR kuyruğu</p>
-                <p className="mt-0.5 font-mono text-[11px]">
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">OCR kuyruğu</p>
+                <p className="mt-0.5 font-mono text-[12px]">
                   {health.ocr.queue.queued} bekleyen · {health.ocr.queue.running} çalışan
                 </p>
               </div>
               <div className="col-span-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Çalışma süresi</p>
-                <p className="mt-0.5 font-mono text-[11px]">
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Çalışma süresi</p>
+                <p className="mt-0.5 font-mono text-[12px]">
                   {health.uptime_s > 0
                     ? `${Math.floor(health.uptime_s / 3600)} sa ${Math.floor((health.uptime_s % 3600) / 60)} dk`
                     : "bilinmiyor"}
@@ -158,23 +158,23 @@ export function SettingsPage() {
                 Sağlık ucu yanıt vermedi. Bağlantı sağlanana kadar hesaplamalar tarayıcı üzerinde
                 yerel olarak yürütülür.
               </InlineNotice>
-              <p className="text-[10.5px] leading-relaxed text-[var(--text-faint)]">
+              <p className="text-[11.5px] leading-relaxed text-[var(--text-faint)]">
                 Backend’i başlattıktan sonra “Bağlantıyı yenile” ile durum güncellenir.
               </p>
             </div>
           )}
 
           <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2.5">
-            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
               <KeyRound size={11} aria-hidden /> Workspace anahtarı (X-Session-ID)
             </p>
             <div className="mt-1 flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate text-[10.5px] text-[var(--text-muted)]">{workspace}</code>
+              <code className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--text-muted)]">{workspace}</code>
               <Button size="sm" variant="ghost" onClick={copyWorkspace}>
                 Kopyala
               </Button>
             </div>
-            <p className="mt-1 text-[9.5px] leading-relaxed text-[var(--text-faint)]">
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-faint)]">
               Oturum kimliği değildir; anonim çalışma alanı anahtarıdır.
             </p>
           </div>
@@ -231,13 +231,13 @@ export function SettingsPage() {
             />
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Su backend'i</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Su backend'i</p>
                 <p className="mt-0.5 truncate font-mono text-[10.5px]">
                   {inputs.water_backend || meta?.water_backends[0]?.key || "table_v1"}
                 </p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Çelik α</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Çelik α</p>
                 <p className="mt-0.5 font-mono text-[10.5px]">{fmt.a(inputs.helper.steel_alpha_micro_per_c)}</p>
               </div>
             </div>
@@ -270,7 +270,7 @@ export function SettingsPage() {
               </Button>
             </div>
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-              <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Birimler</p>
+              <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Birimler</p>
               <p className="mt-0.5 font-mono text-[10.5px] text-[var(--text-muted)]">
                 bar · °C · m · mm · m³ · m/s · km/sa · 10⁻⁶/bar · 10⁻⁶/°C · MPa
               </p>
@@ -288,23 +288,23 @@ export function SettingsPage() {
             <p>{ocr?.status_text ?? "OCR durumu alınamadı."}</p>
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Motor</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Motor</p>
                 <p className="mt-0.5 font-mono text-[10.5px]">{ocr?.engine ? `${ocr.engine.name} ${ocr.engine.version}` : "—"}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Dil</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Dil</p>
                 <p className="mt-0.5 font-mono text-[10.5px]">{ocr?.engine?.default_language ?? "—"}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Düşük güven</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Düşük güven</p>
                 <p className="mt-0.5 font-mono text-[10.5px]">{num(ocr?.thresholds.low_confidence, 2)}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <p className="text-[9.5px] uppercase tracking-wide text-[var(--text-faint)]">Kritik güven</p>
+                <p className="text-[11px] uppercase tracking-wide text-[var(--text-faint)]">Kritik güven</p>
                 <p className="mt-0.5 font-mono text-[10.5px]">{num(ocr?.thresholds.critical_confidence, 2)}</p>
               </div>
             </div>
-            <p className="text-[10px] leading-relaxed text-[var(--text-faint)]">
+            <p className="text-[11px] leading-relaxed text-[var(--text-faint)]">
               {ocr?.pdf_rasterizer.available
                 ? "Taranmış PDF desteği açık."
                 : ocr?.pdf_rasterizer.note ?? "Taranmış PDF desteği kapalı olabilir."}
@@ -323,7 +323,7 @@ export function SettingsPage() {
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-[var(--text-faint)]">Kimlik</dt>
-              <dd className="truncate font-mono text-[10px]">{sessionId ?? "yerel-oturum"}</dd>
+              <dd className="truncate font-mono text-[11px]">{sessionId ?? "yerel-oturum"}</dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-[var(--text-faint)]">Durum</dt>
@@ -354,7 +354,7 @@ export function SettingsPage() {
               Yerel verileri sil
             </Button>
           </div>
-          <p className="mt-2 text-[9.5px] leading-relaxed text-[var(--text-faint)]">
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-faint)]">
             Otomatik kayıt varsayılan olarak kapalıdır; üst bardaki “Kaydet” kullanılır. Yerel
             veriler yalnızca bu tarayıcıda saklanır.
           </p>
@@ -456,7 +456,7 @@ export function SettingsPage() {
           >
             Raporlar
           </Button>
-          <span className="text-[9.5px] text-[var(--text-faint)]">
+          <span className="text-[11px] text-[var(--text-faint)]">
             UI sürümü 0.1.0 · React 19 + TypeScript + Tailwind 4
           </span>
         </div>

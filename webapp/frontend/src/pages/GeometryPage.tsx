@@ -724,7 +724,7 @@ export function GeometryPage() {
                       </td>
                       <td className="num text-[var(--text-faint)]">{num(segment.start_station_m, 0)}</td>
                       <td className="num">{volume !== null ? num(volume, 3) : "—"}</td>
-                      <td className="num font-mono text-[10px]">
+                      <td className="num font-mono text-[11px]">
                         {row ? `${row.startKp} → ${row.endKp}` : "—"}
                       </td>
                       <td>
@@ -739,7 +739,7 @@ export function GeometryPage() {
                                 : "OK"}
                           </Badge>
                         ) : (
-                          <span className="text-[var(--text-faint)] text-[10px]">—</span>
+                          <span className="text-[var(--text-faint)] text-[11px]">—</span>
                         )}
                       </td>
                       <td>
@@ -812,7 +812,7 @@ export function GeometryPage() {
               title={`Segment Denetimi: ${segmentSummary.headline}`}
             >
             {segmentSummary.issues.map((issue, i) => (
-              <p key={`${issue}-${i}`} className="mt-1 text-[10.5px] leading-snug text-[var(--text-muted)]">
+              <p key={`${issue}-${i}`} className="mt-1 text-[11.5px] leading-snug text-[var(--text-muted)]">
                 {issue}
               </p>
             ))}

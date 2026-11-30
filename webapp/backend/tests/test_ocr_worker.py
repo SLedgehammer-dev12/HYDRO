@@ -685,3 +685,74 @@ def test_render_analysis_page_preview_image_bounds_and_errors(tmp_path: Path):
             assert err_xls.value.code == "preview_unsupported"
     finally:
         db.dispose_database()
+
+
+def test_sqlite_claim_next_job_atomic_and_path_guard(tmp_path: Path):
+    import pytest
+    from app.core.errors import AppError
+
+    db_file = tmp_path / "atomic_claim.db"
+    settings = Settings(
+        database_url=f"sqlite:///{db_file.as_posix()}",
+        data_dir=tmp_path / "data",
+        frontend_dist=tmp_path / "dist",
+    )
+    settings.ensure_directories()
+    db.dispose_database()
+    db.configure_database(settings.database_url)
+    db.init_db()
+    ws_hash = security.workspace_hash("atomic-ws")
+
+    try:
+        with db.session_scope() as s:
+            att = Attachment(
+                id="att-atomic-1",
+                workspace_id_hash=ws_hash,
+                session_id=None,
+                filename="report.pdf",
+                stored_path="report.pdf",
+                mime="application/pdf",
+                size_bytes=10,
+                sha256="abc123",
+                kind="report_pdf",
+            )
+            bad_att = Attachment(
+                id="att-trav-1",
+                workspace_id_hash=ws_hash,
+                session_id=None,
+                filename="escape.pdf",
+                stored_path="../../escape.pdf",
+                mime="application/pdf",
+                size_bytes=10,
+                sha256="def456",
+                kind="report_pdf",
+            )
+            job = OcrAnalysis(
+                id="job-atomic-1",
+                workspace_id_hash=ws_hash,
+                attachment_id=att.id,
+                status="queued",
+            )
+            s.add_all([att, bad_att, job])
+            s.commit()
+
+        factory = db.get_sessionmaker()
+        with factory() as s1, factory() as s2:
+            c1 = ocr_worker.claim_next_job(s1, worker_id="w1", lease_seconds=60)
+            c2 = ocr_worker.claim_next_job(s2, worker_id="w2", lease_seconds=60)
+            assert c1 is not None and c1.id == "job-atomic-1"
+            assert c2 is None
+
+        with factory() as s3:
+            bad_job = OcrAnalysis(
+                id="job-trav-1",
+                workspace_id_hash=ws_hash,
+                attachment_id="att-trav-1",
+                status="queued",
+            )
+            s3.add(bad_job)
+            s3.commit()
+            with pytest.raises(AppError):
+                ocr_worker.process_claimed_job(factory, settings, "job-trav-1", worker_id="w1")
+    finally:
+        db.dispose_database()

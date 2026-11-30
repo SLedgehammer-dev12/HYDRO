@@ -17,6 +17,7 @@
   --color-amber: #f5b544;
   --color-emerald: #34d399;
   --color-rose: #fb7185;
+  /* Sistem fontu öncelikli çevrimdışı uyumlu yığın; yerel olarak kuruluysa Inter / JetBrains Mono kullanılır. */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
 }
@@ -1416,6 +1417,14 @@ input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden) {
   input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden),
   .btn-icon {
     min-width: var(--target-size);
+  }
+  /* Yoğun veri tabloları içindeki satır içi kontrollerin yatay taşmasını önle */
+  table.data button,
+  table.data select,
+  table.data input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden),
+  table.data .btn-icon {
+    min-height: 32px;
+    min-width: 32px;
   }
 }
 

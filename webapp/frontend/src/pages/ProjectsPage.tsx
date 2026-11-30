@@ -1082,7 +1082,7 @@ export function ProjectsPage() {
 
                 {recentProjects.length >= 2 ? (
                   <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5">
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
+                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
                       Son açılanlar
                     </p>
                     <div className="flex flex-wrap gap-1">
@@ -1092,7 +1092,7 @@ export function ProjectsPage() {
                           type="button"
                           onClick={() => chooseProject(rp)}
                           title={rp.name}
-                          className={`max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                          className={`max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[11.5px] font-medium transition-colors ${
                             rp.id === selected?.id
                               ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
                               : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-soft)] hover:bg-[var(--surface-3)]"
@@ -1147,13 +1147,13 @@ export function ProjectsPage() {
                                   <span className="block truncate text-[12.5px] font-semibold text-[var(--text)]">
                                     {project.name}
                                   </span>
-                                  <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-faint)]">
+                                  <span className="mt-0.5 block truncate font-mono text-[11px] text-[var(--text-faint)]">
                                     {project.code || "kod yok"} · {project.client || "müşteri yok"}
                                   </span>
                                 </span>
                                 <Badge tone={active ? "info" : "neutral"}>{project.section_count}</Badge>
                               </div>
-                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[var(--text-faint)]">
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[var(--text-faint)]">
                                 <span>{relativeTime(project.updated_at)}</span>
                                 <ProjectHealthBadge project={project} compact />
                                 <span className="inline-flex items-center gap-1">
@@ -1405,7 +1405,7 @@ export function ProjectsPage() {
                               {meta.section_no ? `${meta.section_no} · ` : ""}
                               {meta.description || session.name}
                             </span>
-                            <span className="mt-0.5 block font-mono text-[9.5px] text-[var(--text-faint)]">
+                            <span className="mt-0.5 block font-mono text-[11px] text-[var(--text-faint)]">
                               {session.name} · {session.id.slice(0, 8)}
                             </span>
                           </td>
@@ -1419,7 +1419,7 @@ export function ProjectsPage() {
                             {check ? (
                               <div className="space-y-0.5">
                                 <Badge tone={check.tone}>{check.badgeLabel}</Badge>
-                                <span className="block max-w-[230px] text-[10px] leading-snug text-[var(--text-muted)]">
+                                <span className="block max-w-[230px] text-[11px] leading-snug text-[var(--text-muted)]">
                                   {check.prevCheck
                                     ? `Önceki (${check.prevCheck.prevLabel} bitiş ${check.prevCheck.prevEndKp}) → ${
                                         check.prevCheck.matched
@@ -1432,7 +1432,7 @@ export function ProjectsPage() {
                                 </span>
                               </div>
                             ) : (
-                              <span className="text-[10.5px] text-[var(--text-faint)]">—</span>
+                              <span className="text-[11px] text-[var(--text-faint)]">—</span>
                             )}
                           </td>
                           <td>
@@ -1454,7 +1454,7 @@ export function ProjectsPage() {
                                   fs.findings_counts.warning +
                                   fs.findings_counts.failed >
                                   0) ? (
-                                  <div className="flex flex-wrap gap-1 font-mono text-[9.5px]">
+                                  <div className="flex flex-wrap gap-1 font-mono text-[11px]">
                                     <span className="tone-pass">✓{fs.findings_counts.passed}</span>
                                     {fs.findings_counts.warning > 0 ? (
                                       <span className="tone-warning">!{fs.findings_counts.warning}</span>
@@ -1466,7 +1466,7 @@ export function ProjectsPage() {
                                 ) : null}
                                 {fs.key_metrics?.air_excess_pct !== undefined &&
                                 fs.key_metrics?.air_excess_pct !== null ? (
-                                  <span className="block font-mono text-[9.5px] text-[var(--text-muted)]">
+                                  <span className="block font-mono text-[11px] text-[var(--text-muted)]">
                                     Hava %{num(fs.key_metrics.air_excess_pct, 2)}
                                     {fs.key_metrics.pa_minus_pt_bar !== undefined &&
                                     fs.key_metrics.pa_minus_pt_bar !== null
@@ -1474,27 +1474,27 @@ export function ProjectsPage() {
                                       : ""}
                                   </span>
                                 ) : fs.failed_forms.length > 0 ? (
-                                  <span className="block text-[10px] font-medium text-[var(--danger)]">
+                                  <span className="block text-[11px] font-medium text-[var(--danger)]">
                                     {fs.failed_forms.length} form başarısız
                                   </span>
                                 ) : fs.missing_required > 0 ? (
-                                  <span className="block text-[10px] text-[var(--text-muted)]">
+                                  <span className="block text-[11px] text-[var(--text-muted)]">
                                     {fs.missing_required} zorunlu eksik
                                   </span>
                                 ) : (
-                                  <span className="block text-[10px] text-[var(--text-muted)]">
+                                  <span className="block text-[11px] text-[var(--text-muted)]">
                                     Tüm formlar tamam
                                   </span>
                                 )}
                               </div>
                             ) : (
-                              <span className="text-[10.5px] text-[var(--text-faint)]">0 / 11</span>
+                              <span className="text-[11px] text-[var(--text-faint)]">0 / 11</span>
                             )}
                           </td>
                           <td className="num">{session.revision}</td>
                           <td>
-                            <span className="block text-[11px] text-[var(--text-soft)]">{relativeTime(session.updated_at)}</span>
-                            <span className="block text-[9.5px] text-[var(--text-faint)]">{dateTime(session.updated_at)}</span>
+                            <span className="block text-[11.5px] text-[var(--text-soft)]">{relativeTime(session.updated_at)}</span>
+                            <span className="block text-[11px] text-[var(--text-faint)]">{dateTime(session.updated_at)}</span>
                           </td>
                           <td>
                             <div className="flex flex-wrap items-center gap-1">

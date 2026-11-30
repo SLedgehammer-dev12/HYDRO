@@ -161,7 +161,9 @@ describe("Accessibility (R8): critical components and focus management", () => {
       ["--text", "--canvas", 4.5],
       ["--text-soft", "--surface", 4.5],
       ["--text-muted", "--surface", 4.5],
+      ["--text-muted", "--surface-2", 4.5],
       ["--text-faint", "--surface", 4.5],
+      ["--text-faint", "--surface-2", 4.5],
       ["--text-faint", "--surface-3", 4.5],
       ["--primary-ink", "--primary", 4.5],
       ["--primary", "--surface", 4.5],
@@ -182,6 +184,20 @@ describe("Accessibility (R8): critical components and focus management", () => {
           `${theme.name} contrast ${fg} (${fgHex}) on ${bg} (${bgHex}) = ${ratio.toFixed(2)} < ${minRatio}`,
         ).toBeGreaterThanOrEqual(minRatio);
       }
+    }
+
+    const lightTokens = themes[1].tokens;
+    for (const [fg, bg] of [
+      ["--danger", "--danger-bg"],
+      ["--warning", "--warning-bg"],
+      ["--success", "--success-bg"],
+      ["--info", "--info-bg"],
+    ]) {
+      const ratio = contrastRatio(lightTokens[fg], lightTokens[bg]);
+      expect(
+        ratio,
+        `light contrast ${fg} (${lightTokens[fg]}) on ${bg} (${lightTokens[bg]}) = ${ratio.toFixed(2)} < 4.5`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 

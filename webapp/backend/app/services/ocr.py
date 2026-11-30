@@ -6,6 +6,7 @@ import copy
 import inspect
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -50,7 +51,9 @@ from . import audit
 from . import dossier as dossier_service
 from . import sessions as session_service
 from .ocr_queue import OCR_QUEUE
-from .storage import StoredUpload, kind_for_extension, store_upload
+from .storage import StoredUpload, kind_for_extension, resolve_stored_path, store_upload
+
+logger = logging.getLogger("hydro.web.ocr")
 
 LOW_CONFIDENCE = 0.6
 CRITICAL_CONFIDENCE = 0.4
@@ -538,6 +541,7 @@ def analyze_upload(
             db.commit()
             raise _http_error(exc, analysis_id=analysis.id) from exc
         except Exception as exc:  # unexpected domain failure
+            logger.exception("Unexpected synchronous OCR failure for analysis %s", analysis.id)
             analysis.status = "failed"
             analysis.error_code = "internal_error"
             analysis.error_message = "OCR analizi tamamlanamadi."
@@ -570,7 +574,7 @@ def update_job_progress(
     total: int,
 ) -> None:
     """Persist page-level OCR progress on job_payload without requiring a schema migration."""
-    if total <= 0:
+    if total <= 0 or db_module.is_restoring():
         return
     with session_factory() as pdb:
         row = pdb.get(OcrAnalysis, analysis_id)
@@ -664,6 +668,7 @@ def _submit_inline_ocr_job(
         except ReportOcrError as exc:
             caught_ocr_err = exc
         except Exception:  # unexpected domain failure
+            logger.exception("Unexpected inline OCR failure for analysis %s", analysis_id)
             caught_unexpected = True
 
         with session_factory() as wdb:
@@ -1084,7 +1089,7 @@ def retry_analysis(
             "Yuklenen dosya eki bulunamadi; dosyayi yeniden yukleyin.",
             status_code=404,
         )
-    stored_path = (settings.uploads_dir / att.stored_path).resolve()
+    stored_path = resolve_stored_path(settings.uploads_dir, att.stored_path)
     if not stored_path.is_file():
         raise AppError(
             "attachment_missing",
@@ -1613,7 +1618,10 @@ def cleanup_stale_failed_uploads(
         )
         if other_active is not None:
             continue
-        stored = (settings.uploads_dir / att.stored_path).resolve()
+        try:
+            stored = resolve_stored_path(settings.uploads_dir, att.stored_path)
+        except AppError:
+            continue
         if stored.is_file():
             stored.unlink(missing_ok=True)
             removed += 1

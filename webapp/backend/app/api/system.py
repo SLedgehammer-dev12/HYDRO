@@ -293,12 +293,20 @@ def claim_db_workspace(
 @router.get("/system/db-stats")
 def get_db_stats(
     request: Request,
+    check: bool = Query(default=False),
     db: OrmSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:
     _require_local_admin(request, settings)
-    return json_safe(db_admin_service.get_db_stats(db, settings, workspace.hash))
+    return json_safe(
+        db_admin_service.get_db_stats(
+            db,
+            settings,
+            workspace.hash,
+            force_integrity_check=bool(check),
+        )
+    )
 
 
 @router.get("/system/db-backups")
@@ -464,14 +472,12 @@ def purge_trash_item(
 def run_db_maintenance(
     request: Request,
     payload: schemas.DbMaintenanceRequest,
-    db: OrmSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:
     _require_local_admin(request, settings)
     return json_safe(
-        db_admin_service.run_db_maintenance(
-            db,
+        db_admin_service.run_db_maintenance_standalone(
             settings,
             workspace.hash,
             checkpoint_wal=payload.checkpoint_wal,

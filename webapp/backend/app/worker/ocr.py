@@ -13,7 +13,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 
@@ -30,6 +30,7 @@ from ..core.timeutil import utcnow
 from ..models import Attachment, OcrAnalysis, OcrMappingProfile
 from ..services import ocr as ocr_service
 from ..services.ocr_queue import OCR_QUEUE
+from ..services.storage import resolve_stored_path
 
 ensure_repo_on_path()
 
@@ -91,32 +92,63 @@ def claim_next_job(
 ) -> OcrAnalysis | None:
     """Reclaim stale leases and atomically claim the oldest queued OCR analysis."""
     reclaim_expired_leases(db)
-    now = utcnow()
-    stmt = (
-        select(OcrAnalysis)
-        .where(
-            OcrAnalysis.status == "queued",
-            OcrAnalysis.cancel_requested.is_(False),
-        )
-        .order_by(OcrAnalysis.created_at.asc())
-        .limit(1)
-    )
     bind = db.get_bind()
-    if bind is not None and bind.dialect.name == "postgresql":
-        stmt = stmt.with_for_update(skip_locked=True)
+    is_postgres = bind is not None and bind.dialect.name == "postgresql"
+    clean_worker_id = worker_id[:64]
 
-    row = db.execute(stmt).scalars().first()
-    if row is None:
-        return None
+    for _attempt in range(5):
+        now = utcnow()
+        lease_until = now + timedelta(seconds=max(10, int(lease_seconds)))
+        stmt = (
+            select(OcrAnalysis)
+            .where(
+                OcrAnalysis.status == "queued",
+                OcrAnalysis.cancel_requested.is_(False),
+            )
+            .order_by(OcrAnalysis.created_at.asc())
+            .limit(1)
+        )
+        if is_postgres:
+            stmt = stmt.with_for_update(skip_locked=True)
 
-    row.status = "running"
-    row.attempts = int(row.attempts or 0) + 1
-    row.worker_id = worker_id[:64]
-    row.started_at = row.started_at or now
-    row.lease_until = now + timedelta(seconds=max(10, int(lease_seconds)))
-    db.commit()
-    db.refresh(row)
-    return row
+        row = db.execute(stmt).scalars().first()
+        if row is None:
+            return None
+
+        if is_postgres:
+            row.status = "running"
+            row.attempts = int(row.attempts or 0) + 1
+            row.worker_id = clean_worker_id
+            row.started_at = row.started_at or now
+            row.lease_until = lease_until
+            db.commit()
+            db.refresh(row)
+            return row
+
+        # On SQLite (no SELECT ... FOR UPDATE SKIP LOCKED), claim via conditional UPDATE.
+        res = db.execute(
+            update(OcrAnalysis)
+            .where(
+                OcrAnalysis.id == row.id,
+                OcrAnalysis.status == "queued",
+                OcrAnalysis.cancel_requested.is_(False),
+            )
+            .values(
+                status="running",
+                attempts=int(row.attempts or 0) + 1,
+                worker_id=clean_worker_id,
+                started_at=row.started_at or now,
+                lease_until=lease_until,
+            )
+        )
+        db.commit()
+        if int(getattr(res, "rowcount", 0) or 0) == 1:
+            db.expire(row)
+            claimed = db.get(OcrAnalysis, row.id)
+            if claimed is not None:
+                return claimed
+        db.expire_all()
+    return None
 
 
 def process_claimed_job(
@@ -152,7 +184,7 @@ def process_claimed_job(
             db.commit()
             return "failed"
 
-        stored_path = (settings.uploads_dir / att.stored_path).resolve()
+        stored_path = resolve_stored_path(settings.uploads_dir, att.stored_path)
         stored_filename = att.filename
         workspace_hash = row.workspace_id_hash
         job_payload: dict[str, Any] = dict(row.job_payload or {})

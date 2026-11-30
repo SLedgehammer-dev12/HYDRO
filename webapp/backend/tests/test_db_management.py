@@ -730,3 +730,45 @@ def test_corrupt_backup_and_path_traversal_guards(tmp_path: Path):
     bad_file.write_bytes(b"THIS IS NOT A SQLITE FILE")
     with pytest.raises(AppError):
         db_admin._validate_sqlite_backup_file(bad_file)
+
+
+def test_restore_blocked_while_ocr_job_active(tmp_path: Path, headers):
+    from app.services.ocr_queue import OCR_QUEUE
+
+    data_dir = tmp_path / "ocr_guard_data"
+    app = create_app(
+        Settings(
+            data_dir=data_dir,
+            database_url=f"sqlite:///{(data_dir / 'hydro.db').as_posix()}",
+            frontend_dist=tmp_path / "dist",
+        )
+    )
+    try:
+        file_client = TestClient(app)
+        bkp = file_client.post(
+            "/api/system/db-backup", headers=headers, json={"reason": "pre_ocr_guard"}
+        )
+        assert bkp.status_code == 201
+        filename = bkp.json()["filename"]
+
+        OCR_QUEUE.register_sync("active-ocr-test-job")
+        try:
+            blocked = file_client.post(
+                "/api/system/db-restore",
+                headers=headers,
+                json={"backup_filename": filename},
+            )
+            assert blocked.status_code == 409
+            assert blocked.json()["code"] == "ocr_jobs_active"
+        finally:
+            OCR_QUEUE.unregister("active-ocr-test-job")
+
+        ok = file_client.post(
+            "/api/system/db-restore",
+            headers=headers,
+            json={"backup_filename": filename},
+        )
+        assert ok.status_code == 200
+        assert ok.json()["restored"] is True
+    finally:
+        db.dispose_database()

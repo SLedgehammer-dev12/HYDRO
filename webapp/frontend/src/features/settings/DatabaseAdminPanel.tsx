@@ -423,7 +423,7 @@ export function DatabaseAdminPanel() {
                         <td>
                           <span className="font-medium text-[var(--text)]">{item.name}</span>
                           {item.code ? (
-                            <span className="ml-2 font-mono text-[10.5px] text-[var(--text-faint)]">
+                            <span className="ml-2 font-mono text-[11.5px] text-[var(--text-faint)]">
                               {item.code}
                             </span>
                           ) : null}
@@ -614,11 +614,15 @@ export function DatabaseAdminPanel() {
         onConfirm={() => {
           if (confirmClaimHash) {
             const keyTrimmed = claimSourceKey.trim();
-            claimWorkspace.mutate({
-              sourceHash: confirmClaimHash,
-              sourceKey: keyTrimmed || undefined,
-            });
-            setClaimSourceKey("");
+            claimWorkspace.mutate(
+              {
+                sourceHash: confirmClaimHash,
+                sourceKey: keyTrimmed || undefined,
+              },
+              {
+                onSuccess: () => setClaimSourceKey(""),
+              },
+            );
           }
         }}
         onClose={() => {
