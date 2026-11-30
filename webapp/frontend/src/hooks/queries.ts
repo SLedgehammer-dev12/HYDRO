@@ -56,6 +56,7 @@ import type {
   Project,
   ProjectInput,
   ProjectSceneResponse,
+  ProjectStatus,
   ReferenceTableMeta,
   ResultBundle,
   SectionFormRecord,
@@ -346,8 +347,15 @@ export function useProjects() {
       const state = useAppStore.getState();
       if (state.backend === "demo") return demoProjects();
       try {
-        const response = await api.projects();
-        return response.items;
+        const pageLimit = 200;
+        const maxPages = 5;
+        const collected: Project[] = [];
+        for (let page = 0; page < maxPages; page += 1) {
+          const response = await api.projects({ limit: pageLimit, offset: page * pageLimit });
+          collected.push(...response.items);
+          if (collected.length >= response.total || response.items.length < pageLimit) break;
+        }
+        return collected;
       } catch (error) {
         if (isRecoverableError(error)) return demoProjects();
         throw error;
@@ -477,6 +485,53 @@ export function useDeleteProject() {
     },
     onError: (error) => {
       useAppStore.getState().pushToast("error", "Proje silinemedi", error.message);
+    },
+  });
+}
+
+export function useBulkUpdateProjectStatus() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { updated_count: number; status: ProjectStatus; project_ids: string[] },
+    Error,
+    { projectIds: string[]; status: ProjectStatus }
+  >({
+    mutationFn: async ({ projectIds, status }) => {
+      const state = useAppStore.getState();
+      if (state.backend !== "online") {
+        await sleep(220);
+        const now = new Date().toISOString();
+        queryClient.setQueryData<Project[]>(["projects"], (current) =>
+          (current ?? []).map((item) =>
+            projectIds.includes(item.id) ? { ...item, status, updated_at: now } : item,
+          ),
+        );
+        return { updated_count: projectIds.length, status, project_ids: projectIds };
+      }
+      return api.bulkUpdateProjectStatus(projectIds, status);
+    },
+    onSuccess: (res, vars) => {
+      const now = new Date().toISOString();
+      queryClient.setQueryData<Project[]>(["projects"], (current) =>
+        (current ?? []).map((item) =>
+          res.project_ids.includes(item.id)
+            ? { ...item, status: res.status, updated_at: now }
+            : item,
+        ),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      const label =
+        vars.status === "archived"
+          ? "arşivlendi"
+          : vars.status === "completed"
+            ? "tamamlandı olarak işaretlendi"
+            : "aktif yapıldı";
+      useAppStore
+        .getState()
+        .pushToast("success", `${res.updated_count} proje güncellendi`, `Seçili projeler ${label}.`);
+    },
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Toplu durum güncellemesi başarısız", error.message);
     },
   });
 }

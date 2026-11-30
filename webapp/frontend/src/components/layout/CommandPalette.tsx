@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Command, FileText, FolderOpen, LayoutGrid, Moon, Plus, Search, Sun, Zap } from "lucide-react";
+import { Building2, Command, FileText, FolderOpen, LayoutGrid, Moon, Plus, Search, Sun, Zap } from "lucide-react";
 import { BOTAS_FORM_NAV_ITEMS, VISIBLE_TABS } from "../../lib/constants";
 import type { BotasFormCode, TabKey } from "../../lib/types";
 import { api, apiErrorMessage } from "../../lib/api";
@@ -10,7 +10,7 @@ import { cn } from "../../lib/utils";
 
 interface PaletteItem {
   id: string;
-  group: "Sekmeler" | "BOTAŞ Formları" | "Test Bölümleri" | "Hızlı Eylemler";
+  group: "Sekmeler" | "Projeler" | "BOTAŞ Formları" | "Test Bölümleri" | "Hızlı Eylemler";
   title: string;
   subtitle: string;
   keywords: string;
@@ -136,35 +136,52 @@ export function CommandPalette({ open, onClose, onOpenHelp }: CommandPaletteProp
       run: () => openForm(f.code as BotasFormCode),
     }));
 
-    const sessionItems: PaletteItem[] = (sessions ?? []).slice(0, 12).map((sess) => ({
-      id: `sess:${sess.id}`,
-      group: "Test Bölümleri",
-      title: sess.name,
-      subtitle: `rev. ${sess.revision} · ${sess.status}`,
-      keywords: `${sess.name} ${sess.status}`.toLocaleLowerCase("tr-TR"),
-      run: async () => {
-        if (backend !== "online" || sess.id.startsWith("demo-")) {
-          setSessionMeta({ id: sess.id, name: sess.name, revision: sess.revision, status: sess.status });
-          return;
-        }
-        try {
-          const loaded = await api.session(sess.id);
-          applySessionInputs(loaded.inputs);
-          setSessionMeta({
-            id: loaded.id,
-            name: loaded.name,
-            revision: loaded.revision,
-            status: loaded.status,
-          });
-          markSaved(loaded.revision);
-          const proj = projects?.find((p) => p.id === loaded.project_id);
-          if (proj) setProject(proj);
-          pushToast("success", "Test Bölümü açıldı", loaded.name);
-        } catch (err) {
-          pushToast("error", "Test Bölümü açılamadı", apiErrorMessage(err));
-        }
+    const projectItems: PaletteItem[] = (projects ?? []).map((proj) => ({
+      id: `proj:${proj.id}`,
+      group: "Projeler",
+      title: proj.name,
+      subtitle: `${proj.code || "kod yok"} · ${proj.section_count} kesit${proj.client ? ` · ${proj.client}` : ""}`,
+      keywords: `${proj.name} ${proj.code ?? ""} ${proj.client ?? ""} ${proj.contractor ?? ""}`.toLocaleLowerCase("tr-TR"),
+      run: () => {
+        setProject(proj);
+        setTab("projects");
       },
     }));
+
+    const projectLookup = new Map((projects ?? []).map((p) => [p.id, p]));
+    const sessionItems: PaletteItem[] = (sessions ?? []).slice(0, 50).map((sess) => {
+      const parent = sess.project_id ? projectLookup.get(sess.project_id) : undefined;
+      const projLabel = parent ? `${parent.code || parent.name} · ` : "";
+      return {
+        id: `sess:${sess.id}`,
+        group: "Test Bölümleri",
+        title: sess.name,
+        subtitle: `${projLabel}rev. ${sess.revision} · ${sess.status}`,
+        keywords: `${sess.name} ${sess.status} ${parent?.name ?? ""} ${parent?.code ?? ""}`.toLocaleLowerCase("tr-TR"),
+        run: async () => {
+          if (backend !== "online" || sess.id.startsWith("demo-")) {
+            setSessionMeta({ id: sess.id, name: sess.name, revision: sess.revision, status: sess.status });
+            return;
+          }
+          try {
+            const loaded = await api.session(sess.id);
+            applySessionInputs(loaded.inputs);
+            setSessionMeta({
+              id: loaded.id,
+              name: loaded.name,
+              revision: loaded.revision,
+              status: loaded.status,
+            });
+            markSaved(loaded.revision);
+            const proj = projects?.find((p) => p.id === loaded.project_id);
+            if (proj) setProject(proj);
+            pushToast("success", "Test Bölümü açıldı", loaded.name);
+          } catch (err) {
+            pushToast("error", "Test Bölümü açılamadı", apiErrorMessage(err));
+          }
+        },
+      };
+    });
 
     const actions: PaletteItem[] = [
       {
@@ -201,7 +218,7 @@ export function CommandPalette({ open, onClose, onOpenHelp }: CommandPaletteProp
       },
     ];
 
-    return [...tabItems, ...actions, ...formItems, ...sessionItems];
+    return [...tabItems, ...projectItems, ...actions, ...formItems, ...sessionItems];
   }, [
     sessions,
     projects,
@@ -275,7 +292,7 @@ export function CommandPalette({ open, onClose, onOpenHelp }: CommandPaletteProp
                 execute(filtered[safeIndex]);
               }
             }}
-            placeholder="Sekme, BOTAŞ formu, test bölümü veya eylem ara..."
+            placeholder="Proje, sekme, BOTAŞ formu, test bölümü veya eylem ara..."
             aria-label="Komut ve sayfa arama"
             className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-faint)] focus:outline-none"
           />
@@ -300,7 +317,7 @@ export function CommandPalette({ open, onClose, onOpenHelp }: CommandPaletteProp
         <div className="max-h-[56vh] overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <p className="px-4 py-8 text-center text-xs text-[var(--text-faint)]">
-              Aramanızla eşleşen sayfa, form veya eylem bulunamadı.
+              Aramanızla eşleşen sayfa, proje, form veya eylem bulunamadı.
             </p>
           ) : (
             <ul role="listbox" aria-label="Komut sonuçları" className="space-y-0.5">
@@ -309,17 +326,19 @@ export function CommandPalette({ open, onClose, onOpenHelp }: CommandPaletteProp
                 const Icon =
                   item.group === "Sekmeler"
                     ? LayoutGrid
-                    : item.group === "BOTAŞ Formları"
-                      ? FileText
-                      : item.group === "Test Bölümleri"
-                        ? FolderOpen
-                        : item.id === "act:theme"
-                          ? theme === "dark"
-                            ? Sun
-                            : Moon
-                          : item.id === "act:projects"
-                            ? Plus
-                            : Zap;
+                    : item.group === "Projeler"
+                      ? Building2
+                      : item.group === "BOTAŞ Formları"
+                        ? FileText
+                        : item.group === "Test Bölümleri"
+                          ? FolderOpen
+                          : item.id === "act:theme"
+                            ? theme === "dark"
+                              ? Sun
+                              : Moon
+                            : item.id === "act:projects"
+                              ? Plus
+                              : Zap;
                 return (
                   <li key={item.id} role="option" aria-selected={active}>
                     <button

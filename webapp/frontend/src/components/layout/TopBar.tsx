@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpCircle,
   Check,
@@ -88,6 +88,7 @@ export function TopBar({
   const queryClient = useQueryClient();
 
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [sessionSearch, setSessionSearch] = useState("");
   const [confirmNew, setConfirmNew] = useState(false);
   const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState(sessionName);
@@ -96,12 +97,37 @@ export function TopBar({
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const listboxRef = useRef<HTMLDivElement>(null);
 
+  const projectsById = useMemo(
+    () => new Map((projects ?? []).map((p) => [p.id, p])),
+    [projects],
+  );
+
+  const groupedSessions = useMemo(() => {
+    const q = sessionSearch.trim().toLocaleLowerCase("tr-TR");
+    const filtered = (sessions ?? []).filter((session) => {
+      if (!q) return true;
+      const parent = session.project_id ? projectsById.get(session.project_id) : undefined;
+      const haystack = `${session.name} ${parent?.name ?? ""} ${parent?.code ?? ""}`.toLocaleLowerCase("tr-TR");
+      return haystack.includes(q);
+    });
+    const active: typeof filtered = [];
+    const others: typeof filtered = [];
+    for (const s of filtered) {
+      if (projectId && s.project_id === projectId) active.push(s);
+      else others.push(s);
+    }
+    return { filtered, active, others };
+  }, [sessions, sessionSearch, projectsById, projectId]);
+
   useEffect(() => {
     setDraftName(sessionName);
   }, [sessionName]);
 
   useEffect(() => {
-    if (!pickerOpen) return;
+    if (!pickerOpen) {
+      setSessionSearch("");
+      return;
+    }
     const onClick = (event: MouseEvent) => {
       if (!pickerRef.current?.contains(event.target as Node)) setPickerOpen(false);
     };
@@ -287,6 +313,33 @@ export function TopBar({
                     </Button>
                   </div>
                 </div>
+                <div className="border-b border-[var(--border)] px-2.5 py-2">
+                  <div className="relative">
+                    <Search
+                      size={13}
+                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]"
+                      aria-hidden
+                    />
+                    <input
+                      type="search"
+                      value={sessionSearch}
+                      onChange={(event) => setSessionSearch(event.target.value)}
+                      placeholder="Kesit veya proje ara…"
+                      aria-label="Test bölümü veya proje ara"
+                      className="input h-8 pl-8 pr-7 text-xs"
+                    />
+                    {sessionSearch ? (
+                      <button
+                        type="button"
+                        aria-label="Aramayı temizle"
+                        onClick={() => setSessionSearch("")}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-faint)] hover:text-[var(--text)]"
+                      >
+                        <X size={12} aria-hidden />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
                 <div
                   ref={listboxRef}
                   role="listbox"
@@ -308,38 +361,84 @@ export function TopBar({
                     options[nextIdx]?.focus();
                   }}
                 >
-                  {(sessions ?? []).map((session) => (
-                    <button
-                      key={session.id}
-                      type="button"
-                      role="option"
-                      aria-selected={session.id === sessionId}
-                      className={cn(
-                        "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-3)]",
-                        session.id === sessionId && "bg-[var(--primary-soft)]",
+                  {groupedSessions.filtered.length === 0 ? (
+                    <div className="px-2.5 py-4 text-center text-xs text-[var(--text-faint)]">
+                      <p>Eşleşen test bölümü yok.</p>
+                      {sessionSearch ? (
+                        <button
+                          type="button"
+                          onClick={() => setSessionSearch("")}
+                          className="mt-1.5 font-medium text-[var(--primary)] hover:underline"
+                        >
+                          Aramayı temizle
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <>
+                      {[
+                        { label: "Aktif Proje", items: groupedSessions.active },
+                        {
+                          label: groupedSessions.active.length > 0 ? "Diğer Projeler" : null,
+                          items: groupedSessions.others,
+                        },
+                      ].map((group) =>
+                        group.items.length === 0 ? null : (
+                          <div key={group.label ?? "all"} className="mb-1 last:mb-0">
+                            {group.label ? (
+                              <p className="px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
+                                {group.label}
+                              </p>
+                            ) : null}
+                            {group.items.map((session) => {
+                              const parent = session.project_id
+                                ? projectsById.get(session.project_id)
+                                : undefined;
+                              const parentTag = parent ? `${parent.code || parent.name} · ` : "";
+                              return (
+                                <button
+                                  key={session.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={session.id === sessionId}
+                                  className={cn(
+                                    "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-3)]",
+                                    session.id === sessionId && "bg-[var(--primary-soft)]",
+                                  )}
+                                  onClick={() => void selectSession(session.id)}
+                                >
+                                  <span
+                                    className={cn(
+                                      "mt-1 status-dot",
+                                      session.result_summary?.air?.status === "BASARILI"
+                                        ? "tone-pass"
+                                        : "tone-pending",
+                                    )}
+                                    aria-hidden
+                                  />
+                                  <span className="min-w-0 flex-1">
+                                    <span className="flex items-center justify-between gap-2">
+                                      <span className="truncate text-[12.5px] font-medium">
+                                        {session.name}
+                                      </span>
+                                      {session.id === sessionId ? (
+                                        <Check size={13} className="tone-pass" />
+                                      ) : null}
+                                    </span>
+                                    <span className="mt-0.5 block truncate text-[11px] text-[var(--text-faint)]">
+                                      {parentTag}
+                                      {session.status} · rev. {session.revision} ·{" "}
+                                      {relativeTime(session.updated_at)}
+                                    </span>
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ),
                       )}
-                      onClick={() => void selectSession(session.id)}
-                    >
-                      <span
-                        className={cn(
-                          "mt-1 status-dot",
-                          session.result_summary?.air?.status === "BASARILI"
-                            ? "tone-pass"
-                            : "tone-pending",
-                        )}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[12.5px] font-medium">{session.name}</span>
-                          {session.id === sessionId ? <Check size={13} className="tone-pass" /> : null}
-                        </span>
-                        <span className="mt-0.5 block text-[11px] text-[var(--text-faint)]">
-                          {session.status} · rev. {session.revision} · {relativeTime(session.updated_at)}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
+                    </>
+                  )}
                 </div>
                 <div className="border-t border-[var(--border)] p-1.5">
                   <button
@@ -364,7 +463,7 @@ export function TopBar({
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
-                aria-label="Hızlı geçiş (Ctrl+K)"
+                aria-keyshortcuts="Control+K Meta+K"
                 title="Hızlı Geçiş ve Komutlar (Ctrl+K / ⌘K)"
                 className="hidden items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text)] md:inline-flex"
               >

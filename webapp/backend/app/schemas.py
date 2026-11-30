@@ -369,6 +369,11 @@ class ProjectCloneRequest(StrictWriteModel):
     mode: Literal["template", "full"] = "template"
 
 
+class ProjectBulkStatusRequest(StrictWriteModel):
+    project_ids: list[str] = Field(min_length=1, max_length=200)
+    status: Literal["active", "completed", "archived"]
+
+
 class WorkspaceClaimRequest(StrictWriteModel):
     source_workspace_hash: str = Field(min_length=8, max_length=64)
     source_workspace_key: str | None = Field(default=None, min_length=1, max_length=256)

@@ -578,6 +578,13 @@ export interface ResultSummaryEntry {
 
 export type ProjectStatus = "active" | "completed" | "archived";
 
+export interface ProjectHealthSummary {
+  passed_sections: number;
+  failed_sections: number;
+  pending_sections: number;
+  completed_sections: number;
+}
+
 export interface ProjectDefaults {
   outside_diameter_mm?: number | null;
   wall_thickness_mm?: number | null;
@@ -602,6 +609,7 @@ export interface Project {
   defaults?: ProjectDefaults;
   description: string | null;
   section_count: number;
+  health?: ProjectHealthSummary;
   created_at: string;
   updated_at: string;
 }

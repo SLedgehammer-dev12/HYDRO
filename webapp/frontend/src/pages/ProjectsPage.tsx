@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -12,10 +12,15 @@ import {
   FolderOpen,
   GitCompareArrows,
   Layers,
+  LayoutGrid,
   Pencil,
+  Pin,
   Plus,
+  Search,
   Sparkles,
+  Table2,
   Trash2,
+  X,
 } from "lucide-react";
 import { PageHeader } from "../components/layout/PageHeader";
 import { SectionCard } from "../components/ui/Card";
@@ -26,11 +31,19 @@ import { FieldGrid, NumberField, SelectField, TextField } from "../components/ui
 import { EmptyState, InlineNotice } from "../components/ui/State";
 import { PlanProfileScanModal } from "../features/projects/PlanProfileScanModal";
 import { ProjectDataCenterModal } from "../features/projects/ProjectDataCenterModal";
+import {
+  ProjectHealthBadge,
+  ProjectPortfolioTable,
+  projectStatusLabel,
+  projectStatusTone,
+} from "../features/projects/ProjectPortfolioTable";
 import { ProjectImportModal, SampleProjectModal } from "../features/projects/SampleAndImportModals";
 import { SectionFormsModal } from "../features/projects/SectionFormsModal";
 const PipelineScene = lazy(() => import("../components/three/PipelineScene"));
 const SectionDetailModal = lazy(() => import("../components/three/SectionDetailModal"));
 import {
+  useBulkUpdateProjectStatus,
+  useCloneProject,
   useCreateProject,
   useCreateSession,
   useDeleteProject,
@@ -107,18 +120,6 @@ const EMPTY_FORM: ProjectForm = {
   description: "",
 };
 
-function projectStatusLabel(status?: ProjectStatus): string {
-  if (status === "completed") return "Tamamlandı";
-  if (status === "archived") return "Arşiv";
-  return "Aktif";
-}
-
-function projectStatusTone(status?: ProjectStatus): "pass" | "info" | "neutral" {
-  if (status === "completed") return "pass";
-  if (status === "archived") return "neutral";
-  return "info";
-}
-
 function statusTone(status: SessionStatus): "pass" | "info" | "pending" | "neutral" {
   if (status === "completed") return "pass";
   if (status === "active") return "info";
@@ -131,6 +132,67 @@ function statusLabel(status: SessionStatus): string {
   if (status === "active") return "Aktif";
   if (status === "draft") return "Taslak";
   return "Arşiv";
+}
+
+const PINNED_PROJECTS_KEY = "hydro:pinned-projects";
+const RECENT_PROJECTS_KEY = "hydro:recent-projects";
+const PROJECTS_VIEW_KEY = "hydro:projects-view-mode";
+const PROJECT_PAGE_SIZE = 25;
+
+type ProjectStatusFilter = "all" | "active" | "completed" | "archived";
+type ProjectSortKey = "updated" | "name" | "sections";
+type ProjectsViewMode = "split" | "table";
+
+function readProjectsHashParams(): {
+  view?: ProjectsViewMode;
+  status?: ProjectStatusFilter;
+  q?: string;
+  failed?: boolean;
+} {
+  if (typeof window === "undefined") return {};
+  const rawHash = window.location.hash || "";
+  const qIdx = rawHash.indexOf("?");
+  if (qIdx < 0) return {};
+  const base = rawHash.slice(0, qIdx).toLowerCase();
+  if (base !== "#/projects") return {};
+  const sp = new URLSearchParams(rawHash.slice(qIdx + 1));
+  const out: {
+    view?: ProjectsViewMode;
+    status?: ProjectStatusFilter;
+    q?: string;
+    failed?: boolean;
+  } = {};
+  const v = sp.get("view");
+  if (v === "table" || v === "split") out.view = v;
+  const st = sp.get("status");
+  if (st === "all" || st === "active" || st === "completed" || st === "archived") {
+    out.status = st;
+  }
+  const q = sp.get("q");
+  if (q) out.q = q;
+  if (sp.get("failed") === "1") out.failed = true;
+  return out;
+}
+
+function readStoredIds(key: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredIds(key: string, ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(ids));
+  } catch {
+    /* ignore storage quota/privacy restrictions */
+  }
 }
 
 function nextSectionNo(sections: SessionListItem[]): string {
@@ -153,17 +215,293 @@ export function ProjectsPage() {
 
   const createProject = useCreateProject();
   const updateProject = useUpdateProject();
+  const bulkUpdateProjectStatus = useBulkUpdateProjectStatus();
+  const cloneProject = useCloneProject();
   const deleteProject = useDeleteProject();
   const createSession = useCreateSession();
   const duplicateSession = useDuplicateSession();
   const deleteSession = useDeleteSection();
   const openSession = useOpenSession();
 
+  const [initialHash] = useState(readProjectsHashParams);
+  const [viewMode, setViewMode] = useState<ProjectsViewMode>(() => {
+    if (initialHash.view) return initialHash.view;
+    if (typeof window === "undefined") return "split";
+    return window.localStorage.getItem(PROJECTS_VIEW_KEY) === "table" ? "table" : "split";
+  });
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => readStoredIds(PINNED_PROJECTS_KEY));
+  const [recentIds, setRecentIds] = useState<string[]>(() => readStoredIds(RECENT_PROJECTS_KEY));
+  const [projectQuery, setProjectQuery] = useState(() => initialHash.q ?? "");
+  const [projectStatusFilter, setProjectStatusFilter] = useState<ProjectStatusFilter>(
+    () => initialHash.status ?? "all",
+  );
+  const [projectClientFilter, setProjectClientFilter] = useState<string>("all");
+  const [onlyFailedProjects, setOnlyFailedProjects] = useState(() => Boolean(initialHash.failed));
+  const [projectSort, setProjectSort] = useState<ProjectSortKey>("updated");
+  const [visibleProjectCount, setVisibleProjectCount] = useState(PROJECT_PAGE_SIZE);
+
+  const [cloneTarget, setCloneTarget] = useState<Project | null>(null);
+  const [cloneName, setCloneName] = useState("");
+  const [cloneCode, setCloneCode] = useState("");
+  const [cloneMode, setCloneMode] = useState<"template" | "full">("template");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!window.location.hash.toLowerCase().startsWith("#/projects")) return;
+    const sp = new URLSearchParams();
+    if (viewMode === "table") sp.set("view", "table");
+    if (projectStatusFilter !== "all") sp.set("status", projectStatusFilter);
+    if (projectQuery.trim()) sp.set("q", projectQuery.trim());
+    if (onlyFailedProjects) sp.set("failed", "1");
+    const qs = sp.toString();
+    const targetHash = qs ? `#/projects?${qs}` : "#/projects";
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(null, "", targetHash);
+    }
+  }, [viewMode, projectStatusFilter, projectQuery, onlyFailedProjects]);
+
   const [selectedId, setSelectedId] = useState<string | null>(projectId);
   const selected = useMemo(
     () => projects.find((project) => project.id === (selectedId ?? projectId)) ?? projects[0] ?? null,
     [projects, selectedId, projectId],
   );
+
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  const distinctClients = useMemo(() => {
+    const unique = new Set<string>();
+    for (const p of projects) {
+      const c = p.client?.trim();
+      if (c) unique.add(c);
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "tr"));
+  }, [projects]);
+
+  const filteredProjects = useMemo(() => {
+    const q = projectQuery.trim().toLocaleLowerCase("tr-TR");
+    const list = projects.filter((p) => {
+      if (projectStatusFilter !== "all" && (p.status || "active") !== projectStatusFilter) {
+        return false;
+      }
+      if (projectClientFilter !== "all" && (p.client || "").trim() !== projectClientFilter) {
+        return false;
+      }
+      if (onlyFailedProjects && (p.health?.failed_sections ?? 0) === 0) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = `${p.name} ${p.code ?? ""} ${p.client ?? ""} ${p.contractor ?? ""}`.toLocaleLowerCase("tr-TR");
+      return haystack.includes(q);
+    });
+    list.sort((a, b) => {
+      const pinDiff = (pinnedSet.has(b.id) ? 1 : 0) - (pinnedSet.has(a.id) ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      if (projectSort === "name") return a.name.localeCompare(b.name, "tr", { numeric: true });
+      if (projectSort === "sections") {
+        return b.section_count - a.section_count || b.updated_at.localeCompare(a.updated_at);
+      }
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+    return list;
+  }, [
+    projects,
+    projectQuery,
+    projectStatusFilter,
+    projectClientFilter,
+    onlyFailedProjects,
+    projectSort,
+    pinnedSet,
+  ]);
+
+  const visibleProjects = useMemo(
+    () => filteredProjects.slice(0, visibleProjectCount),
+    [filteredProjects, visibleProjectCount],
+  );
+
+  const recentProjects = useMemo(() => {
+    const byId = new Map(projects.map((p) => [p.id, p]));
+    return recentIds.map((id) => byId.get(id)).filter((p): p is Project => Boolean(p));
+  }, [projects, recentIds]);
+
+  const hasActiveProjectFilters =
+    projectQuery.trim() !== "" ||
+    projectStatusFilter !== "all" ||
+    projectClientFilter !== "all" ||
+    onlyFailedProjects;
+
+  function resetProjectFilters() {
+    setProjectQuery("");
+    setProjectStatusFilter("all");
+    setProjectClientFilter("all");
+    setOnlyFailedProjects(false);
+    setVisibleProjectCount(PROJECT_PAGE_SIZE);
+  }
+
+  function openCloneProject(project: Project) {
+    setCloneTarget(project);
+    setCloneName(`${project.name} (Kopya)`);
+    setCloneCode(project.code ? `${project.code}-K` : "");
+    setCloneMode("template");
+  }
+
+  function submitCloneProject() {
+    if (!cloneTarget) return;
+    if (!cloneName.trim()) {
+      pushToast("warning", "Proje adı gerekli", "Yeni proje adı boş olamaz.");
+      return;
+    }
+    cloneProject.mutate(
+      {
+        projectId: cloneTarget.id,
+        payload: {
+          name: cloneName.trim(),
+          code: cloneCode.trim() || undefined,
+          mode: cloneMode,
+        },
+      },
+      {
+        onSuccess: (data) => {
+          setCloneTarget(null);
+          chooseProject(data.project);
+        },
+      },
+    );
+  }
+
+  function changeViewMode(mode: ProjectsViewMode) {
+    setViewMode(mode);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(PROJECTS_VIEW_KEY, mode);
+      } catch {
+        /* ignore storage quota/privacy restrictions */
+      }
+    }
+  }
+
+  function renderProjectFilters(layout: "rail" | "bar") {
+    const statusOptions = [
+      { key: "all", label: "Tümü" },
+      { key: "active", label: "Aktif" },
+      { key: "completed", label: "Tamamlandı" },
+      { key: "archived", label: "Arşiv" },
+    ] as const;
+    return (
+      <div
+        className={
+          layout === "bar"
+            ? "flex flex-wrap items-center gap-2.5"
+            : "space-y-2.5"
+        }
+      >
+        <div className={layout === "bar" ? "relative min-w-[240px] flex-1" : "relative"}>
+          <Search
+            size={13}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]"
+            aria-hidden
+          />
+          <input
+            type="search"
+            value={projectQuery}
+            onChange={(event) => {
+              setProjectQuery(event.target.value);
+              setVisibleProjectCount(PROJECT_PAGE_SIZE);
+            }}
+            placeholder="Proje adı, kod, işveren ara…"
+            aria-label="Proje ara"
+            className="input h-8 pl-8 pr-7 text-xs"
+          />
+          {projectQuery ? (
+            <button
+              type="button"
+              aria-label="Proje aramasını temizle"
+              onClick={() => {
+                setProjectQuery("");
+                setVisibleProjectCount(PROJECT_PAGE_SIZE);
+              }}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--text-faint)] hover:text-[var(--text)]"
+            >
+              <X size={12} aria-hidden />
+            </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-1" role="group" aria-label="Proje durumu filtresi">
+          {statusOptions.map((opt) => {
+            const activeChip = projectStatusFilter === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={activeChip}
+                onClick={() => {
+                  setProjectStatusFilter(opt.key);
+                  setVisibleProjectCount(PROJECT_PAGE_SIZE);
+                }}
+                className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  activeChip
+                    ? "border-[color-mix(in_srgb,var(--primary)_45%,var(--border))] bg-[var(--primary-soft)] text-[var(--primary)]"
+                    : "border-[var(--border)] bg-[var(--surface-2)] text-[var(--text-soft)] hover:bg-[var(--surface-3)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          className={
+            layout === "bar"
+              ? "flex flex-wrap items-center gap-1.5"
+              : distinctClients.length >= 2
+                ? "grid grid-cols-2 gap-1.5"
+                : "grid grid-cols-1"
+          }
+        >
+          <select
+            aria-label="Proje sıralama"
+            className="input h-8 w-full min-w-0 py-0 text-[11px] leading-none"
+            value={projectSort}
+            onChange={(event) => {
+              setProjectSort(event.target.value as ProjectSortKey);
+              setVisibleProjectCount(PROJECT_PAGE_SIZE);
+            }}
+          >
+            <option value="updated">Son güncellenen</option>
+            <option value="name">Ad (A→Z)</option>
+            <option value="sections">Kesit sayısı</option>
+          </select>
+          {distinctClients.length >= 2 ? (
+            <select
+              aria-label="İşveren filtresi"
+              className="input h-8 w-full min-w-0 py-0 text-[11px] leading-none"
+              value={projectClientFilter}
+              onChange={(event) => {
+                setProjectClientFilter(event.target.value);
+                setVisibleProjectCount(PROJECT_PAGE_SIZE);
+              }}
+            >
+              <option value="all">Tüm işverenler</option>
+              {distinctClients.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  function togglePinProject(id: string) {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev];
+      writeStoredIds(PINNED_PROJECTS_KEY, next);
+      return next;
+    });
+  }
   const sectionsQuery = useSessions(selected?.id ?? null, { enabled: Boolean(selected) });
   const rawSections = useMemo(
     () => (selected ? (sectionsQuery.data ?? []) : []),
@@ -243,6 +581,11 @@ export function ProjectsPage() {
   function chooseProject(project: Project) {
     setSelectedId(project.id);
     setProject(project);
+    setRecentIds((prev) => {
+      const next = [project.id, ...prev.filter((id) => id !== project.id)].slice(0, 5);
+      writeStoredIds(RECENT_PROJECTS_KEY, next);
+      return next;
+    });
   }
 
   function openCreateProject() {
@@ -532,9 +875,76 @@ export function ProjectsPage() {
             ) : null}
           </>
         ) : null}
+        <div
+          className="ml-auto flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-0.5"
+          role="group"
+          aria-label="Görünüm modu"
+        >
+          <button
+            type="button"
+            aria-pressed={viewMode === "split"}
+            onClick={() => changeViewMode("split")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              viewMode === "split"
+                ? "bg-[var(--surface)] text-[var(--text)] shadow-sm"
+                : "text-[var(--text-faint)] hover:text-[var(--text)]"
+            }`}
+          >
+            <LayoutGrid size={12} aria-hidden />
+            Çalışma Alanı
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === "table"}
+            onClick={() => changeViewMode("table")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              viewMode === "table"
+                ? "bg-[var(--surface)] text-[var(--text)] shadow-sm"
+                : "text-[var(--text-faint)] hover:text-[var(--text)]"
+            }`}
+          >
+            <Table2 size={12} aria-hidden />
+            Portföy Tablosu
+          </button>
+        </div>
       </div>
 
-      {showProjectScene && selected ? (
+      {viewMode === "table" ? (
+        <div className="space-y-4">
+          <div className="panel p-3">{renderProjectFilters("bar")}</div>
+          <ProjectPortfolioTable
+            projects={filteredProjects}
+            allProjects={projects}
+            totalCount={projects.length}
+            selectedId={selected?.id ?? null}
+            pinnedSet={pinnedSet}
+            statusFilter={projectStatusFilter}
+            onlyFailed={onlyFailedProjects}
+            hasActiveFilters={hasActiveProjectFilters}
+            bulkPending={bulkUpdateProjectStatus.isPending}
+            onTogglePin={togglePinProject}
+            onOpenProject={(project) => {
+              chooseProject(project);
+              changeViewMode("split");
+            }}
+            onCloneProject={openCloneProject}
+            onStatusFilterChange={(nextStatus) => {
+              setProjectStatusFilter(nextStatus);
+              setVisibleProjectCount(PROJECT_PAGE_SIZE);
+            }}
+            onToggleOnlyFailed={() => {
+              setOnlyFailedProjects((prev) => !prev);
+              setVisibleProjectCount(PROJECT_PAGE_SIZE);
+            }}
+            onBulkStatus={(projectIds, status) =>
+              bulkUpdateProjectStatus.mutate({ projectIds, status })
+            }
+            onResetFilters={resetProjectFilters}
+          />
+        </div>
+      ) : (
+        <>
+          {showProjectScene && selected ? (
         <SectionCard
           title={`${selected.name} · Birleşik 3D Proje Görünümü`}
           description="Projedeki tüm test bölümleri (ayrı paftalardan yüklenenler dahil) KP ekseninde uç uca birleştirilerek görüntülenir. İstediğiniz segmente tıklayarak bölümü açabilirsiniz."
@@ -641,64 +1051,154 @@ export function ProjectsPage() {
         </SectionCard>
       ) : null}
 
-      <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
-        <SectionCard
-          title="Projeler"
-          description="Seçim kesit listesini filtreler."
-          icon={Building2}
-          action={<Badge tone="neutral">{projects.length}</Badge>}
-        >
-          {projects.length === 0 ? (
-            <EmptyState
-              title="Henüz proje yok"
-              description="İlk projeyi oluşturun; kesitler bu proje altında saklanır."
-              icon={Building2}
-              action={
-                <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={openCreateProject}>
-                  Yeni proje
-                </Button>
-              }
-            />
-          ) : (
-            <ul className="space-y-2">
-              {projects.map((project) => {
-                const active = project.id === selected?.id;
-                return (
-                  <li key={project.id}>
-                    <button
-                      type="button"
-                      aria-current={active ? "true" : undefined}
-                      className={`w-full rounded-xl border p-3 text-left transition-colors ${
-                        active
-                          ? "border-[color-mix(in_srgb,var(--primary)_45%,var(--border))] bg-[var(--primary-soft)]"
-                          : "border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
-                      }`}
-                      onClick={() => chooseProject(project)}
+      <div className="grid gap-4 xl:grid-cols-[340px_1fr]">
+        <div className="xl:sticky xl:top-16 self-start">
+          <SectionCard
+            title="Projeler"
+            description="Seçim kesit listesini filtreler."
+            icon={Building2}
+            action={
+              <Badge tone="neutral">
+                {filteredProjects.length === projects.length
+                  ? projects.length
+                  : `${filteredProjects.length} / ${projects.length}`}
+              </Badge>
+            }
+          >
+            {projects.length === 0 ? (
+              <EmptyState
+                title="Henüz proje yok"
+                description="İlk projeyi oluşturun; kesitler bu proje altında saklanır."
+                icon={Building2}
+                action={
+                  <Button variant="primary" size="sm" icon={<Plus size={13} />} onClick={openCreateProject}>
+                    Yeni proje
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {renderProjectFilters("rail")}
+
+                {recentProjects.length >= 2 ? (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2 py-1.5">
+                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-faint)]">
+                      Son açılanlar
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {recentProjects.map((rp) => (
+                        <button
+                          key={rp.id}
+                          type="button"
+                          onClick={() => chooseProject(rp)}
+                          title={rp.name}
+                          className={`max-w-[140px] truncate rounded border px-1.5 py-0.5 text-[10.5px] font-medium transition-colors ${
+                            rp.id === selected?.id
+                              ? "border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)]"
+                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-soft)] hover:bg-[var(--surface-3)]"
+                          }`}
+                        >
+                          {rp.code || rp.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {filteredProjects.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-2)] px-3 py-6 text-center">
+                    <p className="text-xs font-medium text-[var(--text-soft)]">
+                      {projectQuery.trim()
+                        ? `"${projectQuery.trim()}" için eşleşen proje yok.`
+                        : "Bu filtrelerle eşleşen proje yok."}
+                    </p>
+                    {hasActiveProjectFilters ? (
+                      <Button size="sm" variant="ghost" className="mt-2" onClick={resetProjectFilters}>
+                        Filtreleri temizle
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <>
+                    <ul
+                      aria-label="Kayıtlı projeler listesi"
+                      className="max-h-[calc(100vh-340px)] min-h-[240px] space-y-2 overflow-y-auto scroll-thin pr-1"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="min-w-0">
-                          <span className="block truncate text-[12.5px] font-semibold text-[var(--text)]">
-                            {project.name}
-                          </span>
-                          <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-faint)]">
-                            {project.code || "kod yok"} · {project.client || "müşteri yok"}
-                          </span>
-                        </span>
-                        <Badge tone={active ? "info" : "neutral"}>{project.section_count}</Badge>
-                      </div>
-                      <span className="mt-2 flex items-center justify-between text-[10px] text-[var(--text-faint)]">
-                        <span>{relativeTime(project.updated_at)}</span>
-                        <span className="inline-flex items-center gap-1">
-                          Aç <ArrowRight size={10} />
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </SectionCard>
+                      {visibleProjects.map((project) => {
+                        const active = project.id === selected?.id;
+                        const isPinned = pinnedSet.has(project.id);
+                        return (
+                          <li
+                            key={project.id}
+                            className={`flex items-stretch rounded-xl border transition-colors ${
+                              active
+                                ? "border-[color-mix(in_srgb,var(--primary)_45%,var(--border))] bg-[var(--primary-soft)]"
+                                : "border-[var(--border)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)]"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-current={active ? "true" : undefined}
+                              className="min-w-0 flex-1 p-3 text-left"
+                              onClick={() => chooseProject(project)}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="min-w-0">
+                                  <span className="block truncate text-[12.5px] font-semibold text-[var(--text)]">
+                                    {project.name}
+                                  </span>
+                                  <span className="mt-0.5 block truncate font-mono text-[10px] text-[var(--text-faint)]">
+                                    {project.code || "kod yok"} · {project.client || "müşteri yok"}
+                                  </span>
+                                </span>
+                                <Badge tone={active ? "info" : "neutral"}>{project.section_count}</Badge>
+                              </div>
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[var(--text-faint)]">
+                                <span>{relativeTime(project.updated_at)}</span>
+                                <ProjectHealthBadge project={project} compact />
+                                <span className="inline-flex items-center gap-1">
+                                  Aç <ArrowRight size={10} />
+                                </span>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={isPinned}
+                              aria-label={
+                                isPinned
+                                  ? `${project.name} sabitlemesini kaldır`
+                                  : `${project.name} projesini sabitle`
+                              }
+                              title={isPinned ? "Sabitlemeyi kaldır" : "Üste sabitle"}
+                              onClick={() => togglePinProject(project.id)}
+                              className={`flex shrink-0 items-start rounded-r-xl border-l border-[var(--border)] px-2 pt-3 transition-colors ${
+                                isPinned
+                                  ? "text-[var(--primary)]"
+                                  : "text-[var(--text-faint)] hover:text-[var(--text)]"
+                              }`}
+                            >
+                              <Pin size={13} className={isPinned ? "fill-current" : ""} aria-hidden />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {filteredProjects.length > visibleProjectCount ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="w-full"
+                        onClick={() => setVisibleProjectCount((prev) => prev + PROJECT_PAGE_SIZE)}
+                      >
+                        Daha fazla göster ({filteredProjects.length - visibleProjectCount} kaldı)
+                      </Button>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            )}
+          </SectionCard>
+        </div>
 
         <div className="space-y-4">
           <SectionCard
@@ -722,6 +1222,9 @@ export function ProjectsPage() {
                 </Button>
                 {selected ? (
                   <>
+                    <Button size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => openCloneProject(selected)}>
+                      Kopyala
+                    </Button>
                     <Button size="sm" variant="ghost" icon={<Pencil size={12} />} onClick={() => openEditProject(selected)}>
                       Düzenle
                     </Button>
@@ -763,10 +1266,10 @@ export function ProjectsPage() {
               </div>
             ) : null}
             {selected ? (
-              <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+              <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
                   <p className="eyebrow">Proje kodu &amp; durum</p>
-                  <div className="mt-1 flex items-center gap-1.5">
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
                     <span className="truncate font-mono text-[11.5px] text-[var(--text-soft)]">
                       {selected.code || "—"}
                     </span>
@@ -775,18 +1278,18 @@ export function ProjectsPage() {
                     </Badge>
                   </div>
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+                <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
                   <p className="eyebrow">Müşteri</p>
                   <p className="mt-1 truncate text-[11.5px] text-[var(--text-soft)]">{selected.client || "—"}</p>
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+                <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
                   <p className="eyebrow">Yüklenici / Müşavir</p>
                   <p className="mt-1 truncate text-[11.5px] text-[var(--text-soft)]">
                     {selected.contractor || "—"}
                     {selected.supervisor ? ` · ${selected.supervisor}` : ""}
                   </p>
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+                <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
                   <p className="eyebrow">Varsayılan Boru &amp; Basınç</p>
                   <p className="mt-1 truncate font-mono text-[11px] text-[var(--text-soft)]">
                     {selected.defaults?.outside_diameter_mm
@@ -797,7 +1300,7 @@ export function ProjectsPage() {
                       : ""}
                   </p>
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+                <div className="min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
                   <p className="eyebrow">Son güncelleme</p>
                   <p className="mt-1 truncate text-[11.5px] text-[var(--text-soft)]">{dateTime(selected.updated_at)}</p>
                 </div>
@@ -1028,6 +1531,8 @@ export function ProjectsPage() {
           </InlineNotice>
         </div>
       </div>
+        </>
+      )}
 
       <Modal
         open={dialogOpen}
@@ -1414,6 +1919,54 @@ export function ProjectsPage() {
           />
         </Suspense>
       ) : null}
+
+      <Modal
+        open={Boolean(cloneTarget)}
+        onClose={() => setCloneTarget(null)}
+        title="Projeyi kopyala"
+        description={
+          cloneTarget
+            ? `${cloneTarget.name} projesini şablon (yalnızca ayar ve kesit iskeleti) veya tüm verileriyle yeni proje olarak kopyalayın.`
+            : ""
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setCloneTarget(null)}>
+              Vazgeç
+            </Button>
+            <Button
+              variant="primary"
+              loading={cloneProject.isPending}
+              onClick={submitCloneProject}
+            >
+              Kopyayı oluştur
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <TextField
+            label="Yeni proje adı"
+            value={cloneName}
+            onChange={setCloneName}
+            required
+          />
+          <TextField
+            label="Yeni proje kodu"
+            value={cloneCode}
+            onChange={setCloneCode}
+          />
+          <SelectField
+            label="Kopyalama modu"
+            value={cloneMode}
+            onChange={(v) => setCloneMode(v === "full" ? "full" : "template")}
+            options={[
+              { value: "template", label: "Şablon (boru/KP yapısı, test verisi hariç)" },
+              { value: "full", label: "Tam kopya (kesitler ve ölçümler dahil)" },
+            ]}
+          />
+        </div>
+      </Modal>
     </div>
   );
 }

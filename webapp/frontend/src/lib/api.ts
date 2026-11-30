@@ -613,8 +613,26 @@ export const api = {
 
   session: (id: string, signal?: AbortSignal) => apiFetch<Session>(`/sessions/${id}`, { signal }),
 
-  projects: (signal?: AbortSignal) =>
-    apiFetch<ListResponse<Project>>("/projects?limit=200", { signal }),
+  projects: (
+    paramsOrSignal?:
+      | { limit?: number; offset?: number; q?: string; status?: string; sort?: string }
+      | AbortSignal,
+    signal?: AbortSignal,
+  ) => {
+    const isAbortSignal = (v: unknown): v is AbortSignal =>
+      typeof AbortSignal !== "undefined" && v instanceof AbortSignal;
+    const params = isAbortSignal(paramsOrSignal) ? undefined : paramsOrSignal;
+    const effectiveSignal = isAbortSignal(paramsOrSignal) ? paramsOrSignal : signal;
+    const query = new URLSearchParams();
+    query.set("limit", String(params?.limit ?? 200));
+    if (params?.offset && params.offset > 0) query.set("offset", String(params.offset));
+    if (params?.q?.trim()) query.set("q", params.q.trim());
+    if (params?.status && params.status !== "all") query.set("status", params.status);
+    if (params?.sort) query.set("sort", params.sort);
+    return apiFetch<ListResponse<Project>>(`/projects?${query.toString()}`, {
+      signal: effectiveSignal,
+    });
+  },
 
   project: (id: string, signal?: AbortSignal) => apiFetch<Project>(`/projects/${id}`, { signal }),
 
@@ -626,6 +644,16 @@ export const api = {
 
   updateProject: (id: string, body: Partial<ProjectInput>, signal?: AbortSignal) =>
     apiFetch<Project>(`/projects/${id}`, { method: "PUT", body, signal }),
+
+  bulkUpdateProjectStatus: (
+    project_ids: string[],
+    status: import("./types").ProjectStatus,
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<{ updated_count: number; status: import("./types").ProjectStatus; project_ids: string[] }>(
+      "/projects/bulk-status",
+      { method: "POST", body: { project_ids, status }, signal },
+    ),
 
   deleteProject: (id: string, signal?: AbortSignal) =>
     apiFetch<void>(`/projects/${id}`, { method: "DELETE", signal }),

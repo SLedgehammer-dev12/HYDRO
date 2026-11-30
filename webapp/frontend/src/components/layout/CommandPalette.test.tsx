@@ -107,4 +107,42 @@ describe("Phase 3 UI ergonomics", () => {
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect.mock.calls[0][0].name).toBe("pano-goruntusu.png");
   });
+
+  it("CommandPalette searches projects and navigates to ProjectsPage on selection", () => {
+    const onClose = vi.fn();
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    qc.setQueryData(["projects"], [
+      {
+        id: "proj-demo",
+        code: "DEMO-01",
+        name: "Demo Pipeline",
+        client: "BOTAŞ",
+        contractor: null,
+        supervisor: null,
+        pipeline_length_m: 12000,
+        status: "active",
+        defaults: {},
+        description: null,
+        section_count: 2,
+        created_at: "2026-10-01T10:00:00Z",
+        updated_at: "2026-10-01T10:00:00Z",
+      },
+    ]);
+    render(
+      <QueryClientProvider client={qc}>
+        <CommandPalette open onClose={onClose} onOpenHelp={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const input = screen.getByRole("searchbox", { name: /Komut ve sayfa arama/i });
+    fireEvent.change(input, { target: { value: "DEMO-01" } });
+
+    const projBtn = screen.getByRole("button", { name: /Demo Pipeline/i });
+    fireEvent.click(projBtn);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().tab).toBe("projects");
+  });
 });

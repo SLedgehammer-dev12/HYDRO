@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session as OrmSession
 
 from ..core.errors import not_found, validation_error
 from ..core.timeutil import as_float, iso_z, utcnow
-from ..models import Attachment, HydroSession, OcrAnalysis, Project, SectionForm, new_uuid
+from ..models import (
+    Attachment,
+    HydroSession,
+    OcrAnalysis,
+    Project,
+    SectionForm,
+    TestResult,
+    new_uuid,
+)
 from . import audit
 from .sessions import _unlink_stored_attachments
 
@@ -62,7 +70,96 @@ def _clean_length(value: Any) -> float | None:
     return round(num, 2)
 
 
-def serialize_project(project: Project, section_count: int = 0) -> dict[str, Any]:
+def _default_health(section_count: int = 0) -> dict[str, int]:
+    return {
+        "passed_sections": 0,
+        "failed_sections": 0,
+        "pending_sections": int(section_count or 0),
+        "completed_sections": 0,
+    }
+
+
+def _compute_health_map(db: OrmSession, project_ids: list[str]) -> dict[str, dict[str, int]]:
+    if not project_ids:
+        return {}
+    buckets: dict[str, dict[str, int]] = {pid: _default_health(0) for pid in project_ids}
+    rows = db.execute(
+        select(
+            HydroSession.id,
+            HydroSession.project_id,
+            HydroSession.status,
+            HydroSession.result_summary,
+        ).where(
+            HydroSession.project_id.in_(project_ids),
+            HydroSession.deleted_at.is_(None),
+        )
+    ).all()
+
+    session_ids = [sid for sid, _pid, _st, _sum in rows]
+    latest_decisions: dict[tuple[str, str], str] = {}
+    failed_form_sessions: set[str] = set()
+    if session_ids:
+        tr_rows = db.execute(
+            select(
+                TestResult.session_id,
+                TestResult.test_type,
+                TestResult.decision_status,
+            )
+            .where(
+                TestResult.session_id.in_(session_ids),
+                TestResult.test_type.in_(("air", "pressure")),
+            )
+            .order_by(TestResult.computed_at.asc())
+        ).all()
+        for sid, test_type, decision_status in tr_rows:
+            if sid and test_type:
+                latest_decisions[(sid, test_type)] = str(decision_status or "").upper()
+
+        ff_rows = db.execute(
+            select(SectionForm.session_id)
+            .where(
+                SectionForm.session_id.in_(session_ids),
+                SectionForm.status == "failed",
+            )
+            .distinct()
+        ).scalars().all()
+        failed_form_sessions = {sid for sid in ff_rows if sid}
+
+    for sid, pid, sess_status, summary in rows:
+        if not pid or pid not in buckets:
+            continue
+        b = buckets[pid]
+        summary_dict = summary if isinstance(summary, dict) else {}
+        air_status = latest_decisions.get((sid, "air")) or str(
+            (summary_dict.get("air") or {}).get("status") or ""
+        ).upper()
+        pressure_status = latest_decisions.get((sid, "pressure")) or str(
+            (summary_dict.get("pressure") or {}).get("status") or ""
+        ).upper()
+        if (
+            sid in failed_form_sessions
+            or air_status == "BASARISIZ"
+            or pressure_status == "BASARISIZ"
+        ):
+            b["failed_sections"] += 1
+        elif air_status == "BASARILI" or pressure_status == "BASARILI":
+            b["passed_sections"] += 1
+        else:
+            b["pending_sections"] += 1
+        if str(sess_status or "").strip().lower() == "completed":
+            b["completed_sections"] += 1
+    return buckets
+
+
+def project_health(db: OrmSession, project_id: str) -> dict[str, int]:
+    return _compute_health_map(db, [project_id]).get(project_id, _default_health(0))
+
+
+def serialize_project(
+    project: Project,
+    section_count: int = 0,
+    health: dict[str, int] | None = None,
+) -> dict[str, Any]:
     raw_status = (getattr(project, "status", None) or "active").strip().lower()
     status = raw_status if raw_status in _VALID_PROJECT_STATUSES else "active"
     return {
@@ -77,6 +174,7 @@ def serialize_project(project: Project, section_count: int = 0) -> dict[str, Any
         "defaults": normalize_project_defaults(getattr(project, "defaults", None)),
         "description": project.description,
         "section_count": int(section_count or 0),
+        "health": health if health is not None else _default_health(section_count),
         "created_at": iso_z(project.created_at),
         "updated_at": iso_z(project.updated_at),
     }
@@ -128,20 +226,25 @@ def list_projects(
     limit: int = 50,
     offset: int = 0,
     q: str | None = None,
+    status: str | None = None,
+    sort: str = "updated",
 ) -> dict[str, Any]:
     conditions = [
         Project.workspace_id_hash == workspace_hash,
         Project.deleted_at.is_(None),
     ]
-    if q:
+    if q and q.strip():
         like = f"%{q.strip()}%"
         conditions.append(
             or_(
                 Project.name.ilike(like),
                 Project.code.ilike(like),
                 Project.client.ilike(like),
+                Project.contractor.ilike(like),
             )
         )
+    if status and status.strip().lower() != "all":
+        conditions.append(Project.status == status.strip().lower())
 
     counts = (
         select(
@@ -156,19 +259,34 @@ def list_projects(
         .subquery()
     )
 
+    section_count_col = func.coalesce(counts.c.section_count, 0)
+    order_clauses: tuple[Any, ...]
+    if sort == "name":
+        order_clauses = (Project.name.asc(), Project.updated_at.desc())
+    elif sort == "sections":
+        order_clauses = (section_count_col.desc(), Project.updated_at.desc())
+    else:
+        order_clauses = (Project.updated_at.desc(),)
+
     total = db.scalar(select(func.count(Project.id)).where(*conditions)) or 0
     rows = db.execute(
-        select(Project, func.coalesce(counts.c.section_count, 0))
+        select(Project, section_count_col)
         .outerjoin(counts, counts.c.project_id == Project.id)
         .where(*conditions)
-        .order_by(Project.updated_at.desc())
+        .order_by(*order_clauses)
         .limit(limit)
         .offset(offset)
     ).all()
+    page_ids = [cast(Project, project).id for project, _ in rows]
+    health_map = _compute_health_map(db, page_ids)
 
     return {
         "items": [
-            serialize_project(cast(Project, project), int(cast(Any, count) or 0))
+            serialize_project(
+                cast(Project, project),
+                int(cast(Any, count) or 0),
+                health=health_map.get(cast(Project, project).id),
+            )
             for project, count in rows
         ],
         "total": int(total),
@@ -368,12 +486,60 @@ def delete_project(
         _unlink_stored_attachments(db, stored_paths, uploads_dir)
 
 
+def bulk_update_project_status(
+    db: OrmSession,
+    workspace_hash: str,
+    project_ids: list[str],
+    status: str,
+) -> dict[str, Any]:
+    raw_status = str(status or "").strip().lower()
+    if raw_status not in _VALID_PROJECT_STATUSES:
+        raise validation_error("Geçersiz proje durumu.", field="status")
+    unique_ids = list(dict.fromkeys(pid.strip() for pid in project_ids if pid and pid.strip()))
+    if not unique_ids:
+        raise validation_error("En az bir proje kimliği gereklidir.", field="project_ids")
+    projects = (
+        db.execute(
+            select(Project).where(
+                Project.id.in_(unique_ids),
+                Project.workspace_id_hash == workspace_hash,
+                Project.deleted_at.is_(None),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    now = utcnow()
+    updated_ids: list[str] = []
+    for project in projects:
+        project.status = raw_status
+        project.updated_at = now
+        updated_ids.append(project.id)
+    if updated_ids:
+        audit.record(
+            db,
+            action="project.bulk_status",
+            entity_type="project",
+            entity_id="bulk",
+            workspace_hash=workspace_hash,
+            after={"status": raw_status, "project_ids": updated_ids},
+        )
+    db.commit()
+    return {
+        "updated_count": len(updated_ids),
+        "status": raw_status,
+        "project_ids": updated_ids,
+    }
+
+
 __all__ = [
+    "bulk_update_project_status",
     "create_project",
     "delete_project",
     "get_project",
     "list_projects",
     "normalize_project_defaults",
+    "project_health",
     "section_count",
     "serialize_project",
     "update_project",

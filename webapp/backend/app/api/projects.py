@@ -29,13 +29,23 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 @router.get("")
 def list_projects(
     response: Response,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=200),
+    status: str | None = Query(default=None, max_length=32),
+    sort: str = Query(default="updated", pattern="^(updated|name|sections)$"),
     db: OrmSession = Depends(get_db),
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:
-    payload = project_service.list_projects(db, workspace.hash, limit=limit, offset=offset, q=q)
+    payload = project_service.list_projects(
+        db,
+        workspace.hash,
+        limit=limit,
+        offset=offset,
+        q=q,
+        status=status,
+        sort=sort,
+    )
     response.headers["X-Total-Count"] = str(payload["total"])
     return json_safe(payload)
 
@@ -110,6 +120,22 @@ async def import_project_archive(
         temp_archive.unlink(missing_ok=True)
 
 
+@router.post("/bulk-status")
+def bulk_update_project_status(
+    payload: schemas.ProjectBulkStatusRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    return json_safe(
+        project_service.bulk_update_project_status(
+            db,
+            workspace.hash,
+            project_ids=payload.project_ids,
+            status=payload.status,
+        )
+    )
+
+
 @router.get("/{project_id}")
 def get_project(
     project_id: str,
@@ -118,7 +144,8 @@ def get_project(
 ) -> dict:
     project = project_service.get_project(db, project_id, workspace.hash)
     count = project_service.section_count(db, project.id)
-    return json_safe(project_service.serialize_project(project, count))
+    health = project_service.project_health(db, project.id)
+    return json_safe(project_service.serialize_project(project, count, health=health))
 
 
 @router.get("/{project_id}/scene")
@@ -142,7 +169,8 @@ def update_project(
         db, project, changes=payload.model_dump(exclude_unset=True)
     )
     count = project_service.section_count(db, project.id)
-    return json_safe(project_service.serialize_project(project, count))
+    health = project_service.project_health(db, project.id)
+    return json_safe(project_service.serialize_project(project, count, health=health))
 
 
 @router.delete("/{project_id}", status_code=204)

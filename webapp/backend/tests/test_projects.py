@@ -1455,3 +1455,114 @@ def test_filter_cad_vertical_spikes_removes_isolated_needles_and_keeps_real_peak
     filtered = _filter_cad_vertical_spikes(pts)
     assert (7500.0, 2441.9) not in filtered
     assert (33829.0, 2441.9) in filtered
+
+
+def test_list_projects_pagination_over_50_status_contractor_and_sort(client, headers):
+    # 60 proje oluştur (eski default limit=50 ötesini doğrula)
+    for i in range(60):
+        status = "archived" if i < 5 else ("completed" if i < 15 else "active")
+        res = client.post(
+            "/api/projects",
+            json={
+                "name": f"Hat Projesi {i:03d}",
+                "code": f"HP-{i:03d}",
+                "client": "BOTAS" if i % 2 == 0 else "EPDK",
+                "contractor": "AnadoluBor" if i == 42 else "GenelMuhendislik",
+                "status": status,
+            },
+            headers=headers,
+        )
+        assert res.status_code == 201, res.text
+
+    all_res = client.get("/api/projects?limit=250", headers=headers)
+    assert all_res.status_code == 200
+    all_body = all_res.json()
+    assert all_body["total"] == 60
+    assert len(all_body["items"]) == 60
+
+    archived = client.get("/api/projects?status=archived&limit=100", headers=headers).json()
+    assert archived["total"] == 5
+    assert all(p["status"] == "archived" for p in archived["items"])
+
+    contractor_hit = client.get("/api/projects?q=AnadoluBor", headers=headers).json()
+    assert contractor_hit["total"] == 1
+    assert contractor_hit["items"][0]["code"] == "HP-042"
+
+    sorted_by_name = client.get("/api/projects?sort=name&limit=5", headers=headers).json()
+    names = [p["name"] for p in sorted_by_name["items"]]
+    assert names == sorted(names)
+
+
+def test_project_health_rollup_and_bulk_status(client, headers):
+    from sqlalchemy import select
+
+    from app import db
+    from app.models import HydroSession, SectionForm, TestResult
+
+    p1 = _create_project(client, headers, name="Saglik P1", code="SP-1")
+    p2 = _create_project(client, headers, name="Saglik P2", code="SP-2")
+
+    s_pass = _create_session(client, headers, name="K-01", project_id=p1["id"])
+    s_fail = _create_session(client, headers, name="K-02", project_id=p1["id"])
+    _create_session(client, headers, name="K-03", project_id=p1["id"])
+    s_p2 = _create_session(client, headers, name="K-01", project_id=p2["id"])
+    s_p2_form_fail = _create_session(client, headers, name="K-02", project_id=p2["id"])
+
+    with db.session_scope() as session:
+        row_pass = session.get(HydroSession, s_pass["id"])
+        row_fail = session.get(HydroSession, s_fail["id"])
+        row_p2 = session.get(HydroSession, s_p2["id"])
+        row_p2_ff = session.get(HydroSession, s_p2_form_fail["id"])
+        assert (
+            row_pass is not None
+            and row_fail is not None
+            and row_p2 is not None
+            and row_p2_ff is not None
+        )
+        row_pass.status = "completed"
+        row_pass.result_summary = {"pressure": {"status": "BASARILI"}}
+        row_fail.result_summary = {"pressure": {"status": "BASARISIZ"}}
+        session.add(
+            TestResult(
+                session_id=row_p2.id,
+                test_type="pressure",
+                decision_status="BASARILI",
+            )
+        )
+        form_row = session.scalar(
+            select(SectionForm).where(
+                SectionForm.session_id == row_p2_ff.id,
+                SectionForm.form_code == "pressure_acceptance",
+            )
+        )
+        assert form_row is not None
+        form_row.status = "failed"
+
+    detail = client.get(f"/api/projects/{p1['id']}", headers=headers).json()
+    assert detail["health"] == {
+        "passed_sections": 1,
+        "failed_sections": 1,
+        "pending_sections": 1,
+        "completed_sections": 1,
+    }
+
+    listed = client.get("/api/projects?limit=10", headers=headers).json()["items"]
+    by_id = {item["id"]: item for item in listed}
+    assert by_id[p1["id"]]["health"]["failed_sections"] == 1
+    assert by_id[p2["id"]]["health"]["passed_sections"] == 1
+    assert by_id[p2["id"]]["health"]["failed_sections"] == 1
+
+    bulk_res = client.post(
+        "/api/projects/bulk-status",
+        json={"project_ids": [p1["id"], p2["id"]], "status": "archived"},
+        headers=headers,
+    )
+    assert bulk_res.status_code == 200, bulk_res.text
+    bulk_body = bulk_res.json()
+    assert bulk_body["updated_count"] == 2
+    assert bulk_body["status"] == "archived"
+
+    archived = client.get("/api/projects?status=archived&limit=10", headers=headers).json()
+    assert archived["total"] == 2
+
+
