@@ -276,3 +276,145 @@ def test_bool_rejection_revision_bump_pt_vs_022_match_and_error_paths(client):
     assert pushed305.status_code == 200
     assert pushed305.json()["synced_count"] == 300
     assert pushed305.json()["skipped_rows"] == 5
+
+
+def test_pt_vs_022_uses_last_24h_window_for_longer_pressure_tests(client):
+    from app.services.form_details import resolve_monitoring_24h_window
+
+    # 32-hour test (01:15 -> next-day 09:15, Didim Section 6 pattern):
+    # Full span: 95.70 -> 97.00 (dP = -1.300 bar)
+    # Last 24h (09:15 -> 09:15): 94.80 -> 97.00 (dP = -2.200 bar, dT = 27.033 - 27.733 = -0.700 C)
+    rows_32h = []
+    for idx in range(33):
+        hour = (1 + idx) % 24
+        t_str = f"{hour:02d}:15:00"
+        if idx == 0:
+            p_val, t_val = 95.70, 23.80
+        elif idx == 8:  # 09:15 day 1 (exact 24h before end)
+            p_val, t_val = 94.80, 27.033333
+        elif idx == 32:  # 09:15 day 2 (end)
+            p_val, t_val = 97.00, 27.733333
+        else:
+            p_val, t_val = 95.10, None
+        rows_32h.append({"time_str": t_str, "pressure_bar": p_val, "avg_pipe_c": t_val})
+
+    win32 = resolve_monitoring_24h_window(rows_32h)
+    assert win32["window_used"] == "last_24h"
+    assert win32["window_hours"] == pytest.approx(24.0)
+    assert win32["start_time"] == "09:15:00"
+    assert win32["end_time"] == "09:15:00"
+    assert win32["p_start_bar"] == pytest.approx(94.80)
+    assert win32["p_end_bar"] == pytest.approx(97.00)
+    assert win32["pa_bar"] == pytest.approx(-2.200)
+    assert win32["delta_t_c"] == pytest.approx(-0.700)
+
+    # ISO timestamps > 24h (30h) also use the last 24h window
+    iso_30h = [
+        {
+            "timestamp": f"2026-07-{18 + (i // 24):02d}T{i % 24:02d}:00:00Z",
+            "pressure_bar": 95.5 if i == 0 else (94.8 if i == 6 else (97.0 if i == 30 else 95.0)),
+            "avg_pipe_c": 24.0 if i == 0 else (27.0 if i == 6 else (27.7 if i == 30 else 25.0)),
+        }
+        for i in range(31)
+    ]
+    win_iso = resolve_monitoring_24h_window(iso_30h)
+    assert win_iso["window_used"] == "last_24h"
+    assert win_iso["window_hours"] == pytest.approx(24.0)
+    assert win_iso["pa_bar"] == pytest.approx(-2.200)
+    assert win_iso["delta_t_c"] == pytest.approx(-0.700)
+
+    # Exactly 24h remains full span
+    win_24 = resolve_monitoring_24h_window(rows_32h[8:])
+    assert win_24["window_used"] == "full"
+    assert win_24["window_hours"] == pytest.approx(24.0)
+    assert win_24["pa_bar"] == pytest.approx(-2.200)
+
+    # End-to-end Form 021 vs Form 022 finding passes on 32h table
+    proj = client.post("/api/projects", json={"name": "Didim S6 Window", "code": "PRJ-S6W"}).json()
+    session = create_session(client, name="Section-6", project_id=proj["id"], inputs=full_inputs())
+    sid = session["id"]
+
+    client.put(
+        f"/api/sessions/{sid}/forms/pressure_acceptance",
+        json={
+            "extracted_data": {
+                "pressure_acceptance": {
+                    "pa_bar": -2.200,
+                    "delta_t_c": -0.700,
+                    "pt_bar": -2.398,
+                }
+            }
+        },
+    )
+    client.put(
+        f"/api/sessions/{sid}/forms/pressure_test",
+        json={"extracted_data": {"rows": rows_32h}},
+    )
+    forms = client.get(f"/api/sessions/{sid}/forms").json()["forms"]
+    pt_form = next(f for f in forms if f["form_code"] == "pressure_test")
+    pt_findings = pt_form.get("findings") or pt_form["extracted_data"]["findings"]
+    pt_vs_022 = next(f for f in pt_findings if f["code"] == "pt_vs_022")
+    assert pt_vs_022["status"] == "passed"
+    assert "son 24 saat" in pt_vs_022["message"]
+
+    # Water state for 022 A/B/Pt must also use last-24h window (27.033..27.733 °C, 94.80..97.00 bar),
+    # NOT full-span hour-0 (23.80 °C, 95.70 bar)
+    from app.services.dossier import _resolve_pressure_water_state
+
+    forms_by_code = {f["form_code"]: f for f in forms}
+    pr_mon = (forms_by_code["pressure_test"].get("extracted_data") or {}).get("monitoring") or {}
+    t_state, p_state = _resolve_pressure_water_state({}, forms_by_code, {}, pr_mon)
+    assert t_state == pytest.approx((27.033 + 27.733) / 2.0, abs=1e-2)
+    assert p_state == pytest.approx((94.80 + 97.00) / 2.0, abs=1e-2)
+
+
+def test_reconcile_four_hourly_thermal_balance_delta():
+    from app.services.form_details import reconcile_form_extracted_data
+
+    # 24h 7-reading 4-hourly table (Didim Section 6 DENGELEME T pattern):
+    # First=25.467, 20h=24.533, 24h=26.233 -> last two 4h delta = |26.233 - 24.533| = 1.700 (not 0.767)
+    temps_24h = {0: 25.467, 4: 25.233, 8: 25.033, 12: 25.967, 16: 25.567, 20: 24.533, 24: 26.233}
+    rows_24h = [
+        {
+            "time_str": f"{(17 + i) % 24:02d}:30:00",
+            "pressure_bar": 77.0,
+            "avg_pipe_c": temps_24h.get(i),
+        }
+        for i in range(25)
+    ]
+    rec_24h = reconcile_form_extracted_data("leak_stabilization", {"rows": rows_24h})
+    assert rec_24h["monitoring"]["last_4h_delta_c"] == pytest.approx(1.700)
+
+    # 32h 9-reading 4-hourly table (>7 readings): must still compare last two 4h measurements, not 16h blocks
+    temps_32h = {**temps_24h, 28: 26.500, 32: 26.850}
+    rows_32h = [
+        {
+            "time_str": f"{(17 + i) % 24:02d}:30:00",
+            "pressure_bar": 77.0,
+            "avg_pipe_c": temps_32h.get(i),
+        }
+        for i in range(33)
+    ]
+    rec_32h = reconcile_form_extracted_data("leak_stabilization", {"rows": rows_32h})
+    assert rec_32h["monitoring"]["last_4h_delta_c"] == pytest.approx(0.350)
+    assert rec_32h["monitoring"]["last_4h_delta_c"] <= 0.50
+
+
+def test_extract_drying_metrics_parses_turkish_and_parenthetical_dew_point():
+    from app.services.form_details import _extract_drying_metrics
+
+    txt1 = (
+        "NİHAİ KURUTMA KABUL RAPORU\n"
+        "İstenilen Çiğlenme Noktası Değeri (°C) : -20,0\n"
+        "Ulaşılan Çiğlenme Noktası (Dew Point) : -12,5 °C\n"
+    )
+    assert _extract_drying_metrics(txt1)["measured_dew_point_c"] == pytest.approx(-12.5)
+
+    txt2 = "ULAŞILAN ÇİĞLENME NOKTASI DEĞERİ : -24,8 °C"
+    assert _extract_drying_metrics(txt2)["measured_dew_point_c"] == pytest.approx(-24.8)
+
+    txt3 = "Dew Point: -21.0"
+    assert _extract_drying_metrics(txt3)["measured_dew_point_c"] == pytest.approx(-21.0)
+
+
+

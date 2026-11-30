@@ -649,14 +649,35 @@ def _extract_drying_metrics(text: str) -> dict[str, Any]:
     """Extract Pre-Drying (`KUR-001`) / Final Drying (`KUR-002`) dew point & drying parameters."""
     folded = _fold(text)
     dew_c: float | None = None
-    m_dp = re.search(
-        r"(?:dew\s*point|cig\s*noktasi|ciy\s*noktasi|nem\s*noktasi|c[iı]g)\s*[:=)]*\s*(-?\d+(?:[.,]\d+)?)",
-        folded,
+    dp_pat = re.compile(
+        r"(?P<prefix>[^\n]*?)"
+        r"(?:dew\s*point|c[iı]g(?:lenme)?\s*noktas[iı]|ciy\s*noktas[iı]|nem\s*noktas[iı]|c[iı]g)"
+        r"(?:\s*degeri)?"
+        r"(?:\s*\([^)]*\))?"
+        r"[\s:=)]*"
+        r"(?P<num>-?\d+(?:[.,]\d+)?)"
     )
-    if m_dp:
-        val = _finite(parse_number(m_dp.group(1)))
-        if val is not None and -90.0 <= val <= 40.0:
-            dew_c = round(val, 2)
+    measured_candidates: list[float] = []
+    fallback_candidates: list[float] = []
+    for m_dp in dp_pat.finditer(folded):
+        val = _finite(parse_number(m_dp.group("num")))
+        if val is None or not (-90.0 <= val <= 40.0):
+            continue
+        rounded = round(val, 2)
+        prefix = str(m_dp.group("prefix") or "")
+        if any(
+            tok in prefix for tok in ("ulasilan", "olculen", "measured", "achieved", "final", "son")
+        ):
+            measured_candidates.append(rounded)
+        elif not any(
+            tok in prefix for tok in ("istenilen", "hedef", "target", "required", "limit")
+        ):
+            fallback_candidates.append(rounded)
+
+    if measured_candidates:
+        dew_c = measured_candidates[-1]
+    elif fallback_candidates:
+        dew_c = fallback_candidates[0]
 
     dur_h: float | None = None
     m_dur = re.search(
@@ -1078,6 +1099,218 @@ def _compute_time_stats(times: Sequence[str]) -> dict[str, Any]:
     }
 
 
+def resolve_monitoring_24h_window(
+    rows: Sequence[dict[str, Any]] | None,
+    *,
+    fallback_mon: dict[str, Any] | None = None,
+    window_hours: float = 24.0,
+) -> dict[str, Any]:
+    """Return start/end readings over the last 24h window when monitoring exceeds 24 hours."""
+    fb: dict[str, Any] = fallback_mon if isinstance(fallback_mon, dict) else {}
+    row_list = [r for r in (rows or []) if isinstance(r, dict)]
+
+    parsed_ts: list[datetime | None] = []
+    has_untimed_with_time_str = False
+    for r in row_list:
+        ts = _try_parse_iso_utc(r.get("timestamp"))
+        parsed_ts.append(ts)
+        if ts is None and _parse_hhmm_to_min(str(r.get("time_str") or "")) is not None:
+            has_untimed_with_time_str = True
+
+    valid_ts = [ts for ts in parsed_ts if ts is not None]
+    use_iso = len(valid_ts) >= 2 and not has_untimed_with_time_str
+
+    pressure_pts: list[tuple[float, str, float]] = []
+    temp_pts: list[tuple[float, str, float]] = []
+
+    if use_iso:
+        first_ts = min(valid_ts)
+        for r, ts in zip(row_list, parsed_ts, strict=False):
+            if ts is None:
+                continue
+            abs_min_iso = (ts - first_ts).total_seconds() / 60.0
+            ts_utc = ensure_utc(ts)
+            label = str(r.get("time_str") or "").strip() or (
+                ts_utc.strftime("%H:%M") if ts_utc is not None else ""
+            )
+            p_val = _finite(r.get("pressure_bar"))
+            if p_val is not None:
+                pressure_pts.append((abs_min_iso, label, p_val))
+            t_val = _monitoring_row_pipe_temp(r)
+            if t_val is not None:
+                temp_pts.append((abs_min_iso, label, t_val))
+        pressure_pts.sort(key=lambda pt: pt[0])
+        temp_pts.sort(key=lambda pt: pt[0])
+    else:
+        day_offset = 0.0
+        prev_abs: float | None = None
+        for r in row_list:
+            raw_t = str(r.get("time_str") or "").strip()
+            base = _parse_hhmm_to_min(raw_t)
+            if base is None:
+                continue
+            if prev_abs is not None and (base + day_offset) < prev_abs - 30.0:
+                day_offset += 24 * 60.0
+            abs_min = base + day_offset
+            prev_abs = abs_min
+            p_val = _finite(r.get("pressure_bar"))
+            if p_val is not None:
+                pressure_pts.append((abs_min, raw_t, p_val))
+            t_val = _monitoring_row_pipe_temp(r)
+            if t_val is not None:
+                temp_pts.append((abs_min, raw_t, t_val))
+
+    pipe_start: float | None
+    pipe_end: float | None
+    p_start: float | None
+    p_end: float | None
+    if len(pressure_pts) >= 2:
+        total_hours = (pressure_pts[-1][0] - pressure_pts[0][0]) / 60.0
+        if total_hours > window_hours + 1e-6:
+            target_min = pressure_pts[-1][0] - window_hours * 60.0
+            start_p = min(pressure_pts[:-1], key=lambda pt: (abs(pt[0] - target_min), pt[0]))
+            window_used = "last_24h"
+            p_start = start_p[2]
+            p_end = pressure_pts[-1][2]
+            start_time: str | None = start_p[1] or None
+            end_time: str | None = pressure_pts[-1][1] or None
+            actual_hours: float | None = round((pressure_pts[-1][0] - start_p[0]) / 60.0, 2)
+            if len(temp_pts) >= 2:
+                t_target_min = temp_pts[-1][0] - window_hours * 60.0
+                start_t = min(temp_pts[:-1], key=lambda pt: (abs(pt[0] - t_target_min), pt[0]))
+                pipe_start = round(start_t[2], 3)
+                pipe_end = round(temp_pts[-1][2], 3)
+            else:
+                pipe_start = _finite(fb.get("pipe_24h_start_c"))
+                if pipe_start is None:
+                    pipe_start = _finite(fb.get("pipe_start_c"))
+                pipe_end = _finite(fb.get("pipe_24h_end_c"))
+                if pipe_end is None:
+                    pipe_end = _finite(fb.get("pipe_end_c"))
+        else:
+            window_used = "full"
+            p_start = pressure_pts[0][2]
+            p_end = pressure_pts[-1][2]
+            start_time = pressure_pts[0][1] or None
+            end_time = pressure_pts[-1][1] or None
+            actual_hours = round(total_hours, 2)
+            if len(temp_pts) >= 2:
+                pipe_start = round(temp_pts[0][2], 3)
+                pipe_end = round(temp_pts[-1][2], 3)
+            elif len(temp_pts) == 1:
+                pipe_start = round(temp_pts[0][2], 3)
+                pipe_end = round(temp_pts[0][2], 3)
+            else:
+                pipe_start = _finite(fb.get("pipe_24h_start_c"))
+                if pipe_start is None:
+                    pipe_start = _finite(fb.get("pipe_start_c"))
+                pipe_end = _finite(fb.get("pipe_24h_end_c"))
+                if pipe_end is None:
+                    pipe_end = _finite(fb.get("pipe_end_c"))
+    else:
+        p_start = _finite(fb.get("p_24h_start_bar"))
+        if p_start is None:
+            p_start = _finite(fb.get("p_start_bar"))
+        p_end = _finite(fb.get("p_24h_end_bar"))
+        if p_end is None:
+            p_end = _finite(fb.get("p_end_bar"))
+        pipe_start = _finite(fb.get("pipe_24h_start_c"))
+        if pipe_start is None:
+            pipe_start = _finite(fb.get("pipe_start_c"))
+        pipe_end = _finite(fb.get("pipe_24h_end_c"))
+        if pipe_end is None:
+            pipe_end = _finite(fb.get("pipe_end_c"))
+        window_used = str(fb.get("window_24h_mode") or "full")
+        start_time = fb.get("window_24h_start_time")
+        end_time = fb.get("window_24h_end_time")
+        actual_hours = _finite(fb.get("window_24h_hours"))
+
+    pa_bar = round(p_start - p_end, 4) if (p_start is not None and p_end is not None) else None
+    delta_t_c = (
+        round(pipe_start - pipe_end, 3)
+        if (pipe_start is not None and pipe_end is not None)
+        else None
+    )
+    return {
+        "window_used": window_used,
+        "window_hours": actual_hours,
+        "start_time": start_time,
+        "end_time": end_time,
+        "p_start_bar": p_start,
+        "p_end_bar": p_end,
+        "pipe_start_c": pipe_start,
+        "pipe_end_c": pipe_end,
+        "pa_bar": pa_bar,
+        "delta_t_c": delta_t_c,
+    }
+
+
+def compute_last_4h_temp_delta(rows: Sequence[dict[str, Any]] | None) -> float | None:
+    """Compute thermal balance ΔT from the last two 4-hour temperature measurements (or 4h windows)."""
+    row_list = [r for r in (rows or []) if isinstance(r, dict)]
+    if not row_list:
+        return None
+
+    parsed_ts: list[datetime | None] = []
+    has_untimed_with_time_str = False
+    for r in row_list:
+        ts = _try_parse_iso_utc(r.get("timestamp"))
+        parsed_ts.append(ts)
+        if ts is None and _parse_hhmm_to_min(str(r.get("time_str") or "")) is not None:
+            has_untimed_with_time_str = True
+
+    valid_ts = [ts for ts in parsed_ts if ts is not None]
+    use_iso = len(valid_ts) >= 2 and not has_untimed_with_time_str
+
+    timed_temps: list[tuple[float, float]] = []
+    untimed_temps: list[float] = []
+
+    if use_iso:
+        first_ts = min(valid_ts)
+        for r, ts in zip(row_list, parsed_ts, strict=False):
+            t_val = _monitoring_row_pipe_temp(r)
+            if t_val is None:
+                continue
+            untimed_temps.append(t_val)
+            if ts is not None:
+                abs_min_iso = (ts - first_ts).total_seconds() / 60.0
+                timed_temps.append((abs_min_iso, t_val))
+        timed_temps.sort(key=lambda pt: pt[0])
+    else:
+        day_offset = 0.0
+        prev_abs: float | None = None
+        for r in row_list:
+            raw_t = str(r.get("time_str") or "").strip()
+            base = _parse_hhmm_to_min(raw_t)
+            abs_min: float | None = None
+            if base is not None:
+                if prev_abs is not None and (base + day_offset) < prev_abs - 30.0:
+                    day_offset += 24 * 60.0
+                abs_min = base + day_offset
+                prev_abs = abs_min
+            t_val = _monitoring_row_pipe_temp(r)
+            if t_val is None:
+                continue
+            untimed_temps.append(t_val)
+            if abs_min is not None:
+                timed_temps.append((abs_min, t_val))
+
+    if len(timed_temps) >= 2:
+        last_gap_h = (timed_temps[-1][0] - timed_temps[-2][0]) / 60.0
+        if last_gap_h >= 2.5:
+            return round(abs(timed_temps[-1][1] - timed_temps[-2][1]), 3)
+        end_min = timed_temps[-1][0]
+        recent = [t for m, t in timed_temps if end_min - 240.0 <= m <= end_min]
+        prev = [t for m, t in timed_temps if end_min - 480.0 <= m < end_min - 240.0]
+        if recent and prev:
+            return round(abs(sum(recent) / len(recent) - sum(prev) / len(prev)), 3)
+        return round(abs(timed_temps[-1][1] - timed_temps[-2][1]), 3)
+
+    if len(untimed_temps) >= 2:
+        return round(abs(untimed_temps[-1] - untimed_temps[-2]), 3)
+    return None
+
+
 def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> dict[str, Any]:
     """Recompute form summaries & time-log stats after manual edits to rows or inputs."""
     data = copy.deepcopy(raw_data or {})
@@ -1166,14 +1399,7 @@ def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> d
                     row_ts is None and _parse_hhmm_to_min(str(r.get("time_str") or "")) is not None
                 ):
                     has_untimed_with_time_str = True
-            last_4h: float | None = None
-            if len(pipe_avgs) >= 2:
-                if len(pipe_avgs) >= 8:
-                    prev4 = sum(pipe_avgs[-8:-4]) / 4.0
-                    last4 = sum(pipe_avgs[-4:]) / 4.0
-                    last_4h = round(abs(last4 - prev4), 3)
-                else:
-                    last_4h = round(abs(pipe_avgs[-1] - pipe_avgs[0]), 3)
+            last_4h = compute_last_4h_temp_delta(rows)
 
             if len(ts_domain_rows) >= 2 and not has_untimed_with_time_str:
                 ts_eval = evaluate_time_series(ts_domain_rows)
@@ -1197,7 +1423,7 @@ def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> d
 
             raw_prev_mon = data.get("monitoring")
             prev_mon: dict[str, Any] = raw_prev_mon if isinstance(raw_prev_mon, dict) else {}
-            data["monitoring"] = {
+            next_mon: dict[str, Any] = {
                 **prev_mon,
                 "min_temp_c": round(min(mon_temps), 2) if mon_temps else prev_mon.get("min_temp_c"),
                 "max_temp_c": round(max(mon_temps), 2) if mon_temps else prev_mon.get("max_temp_c"),
@@ -1213,6 +1439,20 @@ def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> d
                 "p_start_bar": press[0] if press else prev_mon.get("p_start_bar"),
                 "p_end_bar": press[-1] if press else prev_mon.get("p_end_bar"),
             }
+            win24 = resolve_monitoring_24h_window(rows, fallback_mon=next_mon)
+            next_mon.update(
+                {
+                    "p_24h_start_bar": win24.get("p_start_bar"),
+                    "p_24h_end_bar": win24.get("p_end_bar"),
+                    "pipe_24h_start_c": win24.get("pipe_start_c"),
+                    "pipe_24h_end_c": win24.get("pipe_end_c"),
+                    "window_24h_hours": win24.get("window_hours"),
+                    "window_24h_start_time": win24.get("start_time"),
+                    "window_24h_end_time": win24.get("end_time"),
+                    "window_24h_mode": win24.get("window_used"),
+                }
+            )
+            data["monitoring"] = next_mon
         else:
             raw_prev_mon = data.get("monitoring")
             prev_mon = raw_prev_mon if isinstance(raw_prev_mon, dict) else {}
@@ -1227,6 +1467,14 @@ def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> d
                 "pipe_end_c": None,
                 "p_start_bar": None,
                 "p_end_bar": None,
+                "p_24h_start_bar": None,
+                "p_24h_end_bar": None,
+                "pipe_24h_start_c": None,
+                "pipe_24h_end_c": None,
+                "window_24h_hours": None,
+                "window_24h_start_time": None,
+                "window_24h_end_time": None,
+                "window_24h_mode": None,
             }
 
     elif form_code in {"strength", "pressurization"} and isinstance(data.get("rows"), list):
@@ -1731,17 +1979,29 @@ def evaluate_all_form_findings(
             )
             items.append(_from_check("temp_probes", "pt_probes", "Toprak & Boru Prob Okumaları"))
             mon = ext.get("monitoring") or {}
-            p0, p1 = _finite(mon.get("p_start_bar")), _finite(mon.get("p_end_bar"))
+            win24 = resolve_monitoring_24h_window(ext.get("rows"), fallback_mon=mon)
+            p0, p1 = _finite(win24.get("p_start_bar")), _finite(win24.get("p_end_bar"))
             pa_022 = _finite(pres_calc.get("pa_bar"))
             if p0 is not None and p1 is not None and pa_022 is not None:
                 obs_pa = p0 - p1
                 ok_pa = abs(obs_pa - pa_022) <= 0.15
+                if win24.get("window_used") == "last_24h":
+                    detail_txt = (
+                        f"021 tablosu son 24 saat ΔP={obs_pa:+.3f} bar "
+                        f"({win24.get('start_time') or '?'}→{win24.get('end_time') or '?'}, "
+                        f"P={p0:.2f}→{p1:.2f}), 022 Kabul formunda PA={pa_022:+.3f} bar."
+                    )
+                else:
+                    detail_txt = (
+                        f"021 tablosu ΔP={obs_pa:+.3f} bar (P={p0:.2f}→{p1:.2f}), "
+                        f"022 Kabul formunda PA={pa_022:+.3f} bar."
+                    )
                 items.append(
                     _mk_finding(
                         "pt_vs_022",
                         "021 Basınç Farkı ile 022 PA Tutarı",
                         "passed" if ok_pa else "warning",
-                        f"021 tablosu ΔP={obs_pa:+.3f} bar (P={p0:.2f}→{p1:.2f}), 022 Kabul formunda PA={pa_022:+.3f} bar.",
+                        detail_txt,
                         "BOT-FRM-021 / 022 Çapraz Kontrol",
                         expected=f"{pa_022:+.3f} bar",
                         actual=f"{obs_pa:+.3f} bar",
@@ -2048,11 +2308,13 @@ __all__ = [
     "build_effective_dewatering_payloads",
     "build_form_structured_payload",
     "compute_extended_summary",
+    "compute_last_4h_temp_delta",
     "evaluate_all_form_findings",
     "evaluate_dewatering_operations",
     "extract_common_header_extras",
     "monitoring_rows_to_time_series",
     "parse_base_date",
     "reconcile_form_extracted_data",
+    "resolve_monitoring_24h_window",
     "time_series_to_monitoring_rows",
 ]

@@ -268,23 +268,42 @@ class TimeSeriesStore:
             )
 
         end = _comparable_ts(ordered[-1].timestamp)
-        recent_start = end - timedelta(hours=THERMAL_BALANCE_WINDOW_HOURS)
-        previous_start = end - timedelta(hours=2 * THERMAL_BALANCE_WINDOW_HOURS)
-        recent_records = [r for r in ordered if recent_start <= _comparable_ts(r.timestamp) <= end]
-        previous_records = [
-            r for r in ordered if previous_start <= _comparable_ts(r.timestamp) < recent_start
+        tail_gaps_h = [
+            (
+                _comparable_ts(ordered[idx].timestamp) - _comparable_ts(ordered[idx - 1].timestamp)
+            ).total_seconds()
+            / 3600.0
+            for idx in (-1, -2)
+            if count >= 3
         ]
+        is_four_hourly_cadence = bool(tail_gaps_h) and all(
+            THERMAL_BALANCE_WINDOW_HOURS - 0.5 <= gap <= THERMAL_BALANCE_WINDOW_HOURS + 0.5
+            for gap in tail_gaps_h
+        )
+        if is_four_hourly_cadence:
+            # 4-hourly measurement cadence (e.g. BOTAS Form 018/021): compare last two 4h readings directly.
+            recent_4h_avg: float | None = ordered[-1].temperature_c
+            previous_4h_avg: float | None = ordered[-2].temperature_c
+        else:
+            recent_start = end - timedelta(hours=THERMAL_BALANCE_WINDOW_HOURS)
+            previous_start = end - timedelta(hours=2 * THERMAL_BALANCE_WINDOW_HOURS)
+            recent_records = [
+                r for r in ordered if recent_start <= _comparable_ts(r.timestamp) <= end
+            ]
+            previous_records = [
+                r for r in ordered if previous_start <= _comparable_ts(r.timestamp) < recent_start
+            ]
 
-        recent_4h_avg = (
-            sum(r.temperature_c for r in recent_records) / len(recent_records)
-            if recent_records
-            else None
-        )
-        previous_4h_avg = (
-            sum(r.temperature_c for r in previous_records) / len(previous_records)
-            if previous_records
-            else None
-        )
+            recent_4h_avg = (
+                sum(r.temperature_c for r in recent_records) / len(recent_records)
+                if recent_records
+                else None
+            )
+            previous_4h_avg = (
+                sum(r.temperature_c for r in previous_records) / len(previous_records)
+                if previous_records
+                else None
+            )
 
         thermal_duration_ok = count >= 2 and duration_hours >= THERMAL_BALANCE_MIN_HOURS - 1e-9
         thermal_temp_diff: float | None = None

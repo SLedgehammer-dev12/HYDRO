@@ -66,6 +66,7 @@ from .form_details import (
     monitoring_rows_to_time_series,
     parse_base_date,
     reconcile_form_extracted_data,
+    resolve_monitoring_24h_window,
     time_series_to_monitoring_rows,
 )
 
@@ -2565,6 +2566,27 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         if opt_key in struct_ext and struct_ext[opt_key] is not None:
             payload[opt_key] = struct_ext[opt_key]
 
+    if (
+        form_code in {"leak_stabilization", "pressure_test"}
+        and isinstance(payload.get("rows"), list)
+        and isinstance(payload.get("monitoring"), dict)
+    ):
+        win24 = resolve_monitoring_24h_window(
+            payload["rows"], fallback_mon=payload["monitoring"]
+        )
+        payload["monitoring"].update(
+            {
+                "p_24h_start_bar": win24.get("p_start_bar"),
+                "p_24h_end_bar": win24.get("p_end_bar"),
+                "pipe_24h_start_c": win24.get("pipe_start_c"),
+                "pipe_24h_end_c": win24.get("pipe_end_c"),
+                "window_24h_hours": win24.get("window_hours"),
+                "window_24h_start_time": win24.get("start_time"),
+                "window_24h_end_time": win24.get("end_time"),
+                "window_24h_mode": win24.get("window_used"),
+            }
+        )
+
     # On Form 015 (test_data), recover start/end elevations from 3.Test Olcumleri rows when not in header
     if form_code == "test_data" and (
         "start_elevation_m" not in header or "end_elevation_m" not in header
@@ -2641,8 +2663,11 @@ def _resolve_pressure_water_state(
         "filling"
     ) or {}
 
-    t_start = _finite_float(pr_mon.get("pipe_start_c"))
-    t_end = _finite_float(pr_mon.get("pipe_end_c"))
+    pt_ext = (forms_by_code.get("pressure_test") or {}).get("extracted_data") or {}
+    pt_win24 = resolve_monitoring_24h_window(pt_ext.get("rows"), fallback_mon=pr_mon)
+
+    t_start = _finite_float(pt_win24.get("pipe_start_c"))
+    t_end = _finite_float(pt_win24.get("pipe_end_c"))
     t_mean = (t_start + t_end) / 2.0 if t_start is not None and t_end is not None else None
     temp_c = _first_finite(
         pr_acc.get("temperature_c"),
@@ -2652,8 +2677,8 @@ def _resolve_pressure_water_state(
         fill_ext.get("max_temp_c"),
     )
 
-    p_start = _first_positive(pr_mon.get("p_start_bar"))
-    p_end = _first_positive(pr_mon.get("p_end_bar"))
+    p_start = _first_positive(pt_win24.get("p_start_bar"))
+    p_end = _first_positive(pt_win24.get("p_end_bar"))
     p_mean = (p_start + p_end) / 2.0 if p_start is not None and p_end is not None else None
     pressure_bar = _first_positive(
         pr_acc.get("pressure_bar"),
@@ -2890,12 +2915,10 @@ def evaluate_section_calculations(
         else ("form_fallback" if (a_pres_form is not None and b_pres_form is not None) else None)
     )
 
-    p0_mon = _finite_float(pr_mon.get("p_start_bar"))
-    p1_mon = _finite_float(pr_mon.get("p_end_bar"))
-    pa_from_021 = round(p0_mon - p1_mon, 4) if p0_mon is not None and p1_mon is not None else None
-    t0_mon = _finite_float(pr_mon.get("pipe_start_c"))
-    t1_mon = _finite_float(pr_mon.get("pipe_end_c"))
-    dt_from_021 = round(t0_mon - t1_mon, 3) if t0_mon is not None and t1_mon is not None else None
+    pt_ext = (forms_by_code.get("pressure_test") or {}).get("extracted_data") or {}
+    pt_win24 = resolve_monitoring_24h_window(pt_ext.get("rows"), fallback_mon=pr_mon)
+    pa_from_021 = pt_win24.get("pa_bar")
+    dt_from_021 = pt_win24.get("delta_t_c")
 
     pt_rep = pr_acc.get("pt_bar")
     pl_bar = float(PRESSURE_VARIATION_ACCEPTANCE_BAR)
@@ -4930,15 +4953,24 @@ def _cumulative_recompute_section(
     pa_v = pres_calc.get("pa_bar") if pres_calc.get("pa_bar") is not None else pr_raw.get("pa_bar")
     _set_if_needed(pr_inp, "actual_pressure_change_bar", pa_v, overwrite_values)
     pr_p_val = _first_finite(
+        pt_mon.get("p_24h_start_bar"),
         pt_mon.get("p_start_bar"),
         merged_header.get("test_pressure_bar"),
         merged_header.get("monitored_pressure_bar"),
     )
     _set_if_needed(pr_inp, "pressure_bar", pr_p_val, overwrite_values)
     _set_if_needed(
-        pr_inp, "t_initial_c", _finite_float(pt_mon.get("pipe_start_c")), overwrite_values
+        pr_inp,
+        "t_initial_c",
+        _first_finite(pt_mon.get("pipe_24h_start_c"), pt_mon.get("pipe_start_c")),
+        overwrite_values,
     )
-    _set_if_needed(pr_inp, "t_final_c", _finite_float(pt_mon.get("pipe_end_c")), overwrite_values)
+    _set_if_needed(
+        pr_inp,
+        "t_final_c",
+        _first_finite(pt_mon.get("pipe_24h_end_c"), pt_mon.get("pipe_end_c")),
+        overwrite_values,
+    )
     inputs["pressure"] = pr_inp
 
     pig_calc = calcs.get("pig") or {}

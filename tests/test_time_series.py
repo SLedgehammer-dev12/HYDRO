@@ -489,6 +489,34 @@ class TimeSeriesEvaluationTests(unittest.TestCase):
         self.assertFalse(ev_over.recording_interval_ok)
         self.assertFalse(ev_over.recording_passed)
 
+    def test_four_hourly_cadence_compares_last_two_readings(self) -> None:
+        t0 = datetime(2026, 7, 16, 17, 30, tzinfo=timezone.utc)
+        # 4-hourly temperature measurements (0h..24h): T(16h)=20.0, T(20h)=25.0, T(24h)=25.4
+        temps_pass = [23.0, 27.0, 26.0, 21.0, 20.0, 25.0, 25.4]
+        records_pass = [
+            TimeSeriesRecord(
+                timestamp=t0 + timedelta(hours=idx * 4),
+                pressure_bar=77.0,
+                temperature_c=temp,
+            )
+            for idx, temp in enumerate(temps_pass)
+        ]
+        ev_pass = evaluate_time_series(records_pass)
+        self.assertTrue(ev_pass.thermal_duration_ok)
+        self.assertAlmostEqual(ev_pass.thermal_temp_diff_c or 0.0, 0.4, places=6)
+        self.assertTrue(ev_pass.thermal_balanced)
+
+        records_fail = records_pass[:-1] + [
+            TimeSeriesRecord(
+                timestamp=t0 + timedelta(hours=24),
+                pressure_bar=77.0,
+                temperature_c=25.7,
+            )
+        ]
+        ev_fail = evaluate_time_series(records_fail)
+        self.assertAlmostEqual(ev_fail.thermal_temp_diff_c or 0.0, 0.7, places=6)
+        self.assertFalse(ev_fail.thermal_balanced)
+
 
 if __name__ == "__main__":
     unittest.main()
