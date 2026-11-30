@@ -2241,7 +2241,7 @@ export interface ApiError {
 ## 16. Otomatik Üretilen OpenAPI Uç Envanteri
 
 <!-- generated:openapi-inventory:start -->
-> OpenAPI `info.version=2.5.2` · **98** path / **113** operasyon (`sync_api_inventory` ile üretildi).
+> OpenAPI `info.version=2.6.0` · **98** path / **113** operasyon (`sync_api_inventory` ile üretildi).
 
 | Metot | Yol | Özet / Operation ID |
 | --- | --- | --- |

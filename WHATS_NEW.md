@@ -1,7 +1,15 @@
-# Neler Yeni — HYDRO v2.5.2 (What's New)
+# Neler Yeni — HYDRO v2.6.0 (What's New)
 
-**Sürüm:** `v2.5.2` (`hidrostatik-test-v2.5.2`)  
+**Sürüm:** `v2.6.0` (`hidrostatik-test-v2.6.0`)  
 **Tarih:** 2026-11-30
+
+---
+
+### v2.6.0 Öne Çıkanlar
+- **Veritabanı Geri Yükleme & Bakım Kilit Güvenliği:** Aktif OCR işi çalışırken `db-restore` ve `VACUUM` işlemleri `409 ocr_jobs_active` ile korunuyor; `VACUUM` artık açık istek oturumu tutmadan çalışıyor, `db-stats` 60 sn bütünlük önbelleği kullanıyor ve `list_workspaces` / `list_trash` N+1 sorguları kaldırıldı.
+- **OCR Bellek Akışı & Atomik İşçi Koruması:** Çok sayfalı taranmış PDF'ler tüm sayfaları RAM'e yüklemeden akışla işleniyor; tekil görsel OCR iptal/zaman aşımı ve SQLite harici işçi atomik iş alma (`UPDATE ... WHERE status='queued'`) eklendi.
+- **Web Arayüzü Okunabilirlik & E2E Doğrulama:** `9.5px–10.5px` mikro metinler `11px–12px` düzeyine çıkarıldı, dokunmatik tabloların yatay taşması engellendi ve `48/48` tarayıcı E2E matrisi + `40` QA/saha raporu doğrulaması tamamlandı.
+- **Antigravity & OpenCode Beceri Paketi:** `skills/` altında 55 beceri (Superpowers, UI/UX Pro Max, Graphify, Humanizer, Engineering) ve OpenCode komutları projeye eklendi.
 
 ---
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.6.0 - 2026-11-30
+
+### Added & Changed
+
+- **Antigravity & OpenCode Ortak Beceri Paketi (`skills/`, `.agents/skills`, `.opencode/skills`, `AGENTS.md`)**:
+  - `mattpocock/skills`, `obra/superpowers`, `nextlevelbuilder/ui-ux-pro-max-skill`, `Graphify-Labs/graphify` ve `blader/humanizer` becerileri tek merkez `skills/` altında kuruldu; OpenCode komut şablonları (`.opencode/command/`) ve [AGENTS.md](AGENTS.md) güncellendi.
+  - `skills/graphify/scripts/graphify.py` içinde `skills/` / `.agents/` dizinleri ve `CREATE TABLE IF NOT EXISTS` `IF` sözcüğü false-positive eşleşmeleri dışlandı (`3.439` düğüm, `38.665` kenar, `16` tablo).
+- **Veritabanı Yönetimi Kilit Güvenliği & Performans (`db_admin.py`, `api/system.py`, `ocr_queue.py`)**:
+  - `OcrQueueManager.active_count()` / `has_active_jobs()` eklendi; `restore_db_backup()` ve `VACUUM` işlemi aktif OCR işi varken `409 ocr_jobs_active` ile korunuyor ve `update_job_progress()` geri yükleme sırasında erken çıkıyor.
+  - `run_db_maintenance_standalone()` ile `VACUUM` açık `Depends(get_db)` oturumu tutmadan çalışıyor; `get_db_stats(..., force_integrity_check=False)` için 60 sn TTL önbelleği (`?check=true` isteğe bağlı) eklendi; `list_workspaces` ve `list_trash` N+1 döngü sorguları toplu sorgulara indirildi.
+- **OCR Akış Bellek Tavanı, Atomik İşçi Kilidi & İzlenebilirlik (`report_ocr.py`, `services/ocr.py`, `worker/ocr.py`)**:
+  - `_ocr_pdf_pages`, `_ocr_pdf_pages_with_vision` ve `_ocr_pdf_pages_with_windows_ocr` tüm sayfaları `list(...)` ile RAM'e almak yerine akış (generator) ve sınırlı kayan pencereyle işliyor; `_ocr_image_page` `cancel_event`/`deadline_monotonic` kontrolü ve hibrit `sparse_indices` yolu `progress_callback` bildirimi kazandı.
+  - Harici OCR işçisi (`worker/ocr.py`) SQLite üzerinde koşullu `UPDATE ... WHERE status='queued'` atomik claim ve `resolve_stored_path(...)` yol korumasına geçti; inline/senkron OCR beklenmedik hataları `logger.exception` ile loglanıyor.
+- **Web Arayüzü Tipografi, Dokunmatik Tablo Ergonomisi & Kontrast Doğrulaması**:
+  - `styles.css` içinde `@media (pointer: coarse)` altında yoğun `table.data` içi kontroller `32px` korundu; `SettingsPage`, `ReportsPage`, `SectionFormPage`, `ProjectsPage`, `GeometryPage` ve `DatabaseAdminPanel` genelindeki `9.5px–10.5px` mikro metinler `11px–12px` seviyesine yükseltildi.
+  - `a11y.test.tsx` token kontrast matrisi `--text-muted` / `--text-faint` yüzeyleri ve açık tema durum rozetlerini kapsayacak şekilde genişletildi.
+- **Kapsamlı Doğrulama (`docs/deep_analysis_v6.md`)**:
+  - `305 passed` backend pytest, `96 passed / 27 files` Vitest, `5 passed` masaüstü E2E, `48/48` tarayıcı E2E matrisi (`375x812`–`1440x900` × 12 rota + happy-path), `40` QA + gerçek saha raporu korpus doğrulaması ve `10/10` release gate PASS.
+
 ## 2.5.2 - 2026-11-30
 
 ### Fixed
