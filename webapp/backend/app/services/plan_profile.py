@@ -356,6 +356,28 @@ def _filter_station_outliers(stations: list[float]) -> list[float]:
     return kept or stations
 
 
+def _trim_neighbor_sheet_kp_overflow(
+    sorted_stations: list[float],
+    profile_points: list[tuple[float, float]],
+) -> list[float]:
+    """Standart ~4 km paftalarda kot profili disina tasan komsu pafta KP etiketlerini kirpar."""
+    if len(profile_points) < 10 or len(sorted_stations) < 2:
+        return sorted_stations
+    elev_min = profile_points[0][0]
+    elev_max = profile_points[-1][0]
+    elev_span = elev_max - elev_min
+    station_span = sorted_stations[-1] - sorted_stations[0]
+    if (
+        2500.0 <= elev_span <= 4250.0
+        and station_span > 4200.0
+        and (elev_min - sorted_stations[0] > 50.0 or sorted_stations[-1] - elev_max > 50.0)
+    ):
+        trimmed = [st for st in sorted_stations if elev_min - 25.0 <= st <= elev_max + 25.0]
+        if len(trimmed) >= 2:
+            return trimmed
+    return sorted_stations
+
+
 def _extract_pipe_meta(text: str) -> dict[str, Any]:
     """Metinden boru dış çapı, et kalınlığı, tasarım basıncı ve çelik kalitesini çıkarır."""
     no_typical_lines = [ln for ln in text.splitlines() if "typical drawing" not in ln.lower()]
@@ -821,6 +843,7 @@ def parse_plan_profile_text(
             sorted_stations = filtered_stations
             s_min, s_max = sorted_stations[0] - 0.5, sorted_stations[-1] + 0.5
             profile_points = [(st, el) for st, el in profile_points if s_min <= st <= s_max]
+        sorted_stations = _trim_neighbor_sheet_kp_overflow(sorted_stations, profile_points)
     explicit_sections: list[tuple[str, float, float]] = []
     seen_spans: set[tuple[float, float]] = set()
     if proc_rows:
@@ -2554,18 +2577,39 @@ def _extract_pdf_text_fitz(pdf_path: str) -> list[str] | None:
     return pages_text
 
 
-def scan_plan_profile_upload(
+_MISSING_DP_WARNING = "Paftada tasarım basıncı (DP) bulunamadı; kesit kaydı öncesi tasarım basıncını manuel olarak girin."
+
+
+def _warn_missing_design_pressure(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Append an explicit warning when draft sections lack a parsed design pressure."""
+    drafts = parsed.get("draft_sections") or []
+    pipe_meta = parsed.get("pipe_meta") or {}
+    if (
+        drafts
+        and pipe_meta.get("design_pressure_bar") is None
+        and all(ds.get("design_pressure_bar") is None for ds in drafts)
+    ):
+        warnings = parsed.setdefault("warnings", [])
+        if _MISSING_DP_WARNING not in warnings:
+            warnings.append(_MISSING_DP_WARNING)
+    return parsed
+
+
+def stage_plan_profile_upload(
     *,
     file_name: str | None,
     stream: BinaryIO,
-    max_section_length_m: float = 12_000.0,
-    max_elevation_diff_m: float | None = None,
-    language: str | None = None,
     max_bytes: int | None = None,
-) -> dict[str, Any]:
-    """Yüklenen Plan-Profil PDF/CAD/görsel dosyasını okur ve taslak kesitleri üretir."""
+) -> tuple[str, str, str]:
+    """Validate extension/size/magic bytes and spool an upload to a temporary file."""
     safe_name = os.path.basename(file_name or "plan_profile.pdf")
     ext = Path(safe_name).suffix.lower()
+    if ext == ".dgn":
+        raise AppError(
+            "unsupported_format",
+            "MicroStation (.dgn) paftaları doğrudan desteklenmiyor; lütfen paftayı PDF veya DWG/DXF olarak dışa aktarıp yükleyin.",
+            status_code=415,
+        )
     if ext not in _SUPPORTED_PLAN_PROFILE_EXTENSIONS:
         raise AppError(
             "unsupported_format",
@@ -2609,6 +2653,24 @@ def scan_plan_profile_upload(
             except OSError:
                 pass
         raise
+    return safe_name, ext, tmp_path
+
+
+def scan_plan_profile_upload(
+    *,
+    file_name: str | None,
+    stream: BinaryIO,
+    max_section_length_m: float = 12_000.0,
+    max_elevation_diff_m: float | None = None,
+    language: str | None = None,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Yüklenen Plan-Profil PDF/CAD/görsel dosyasını okur ve taslak kesitleri üretir."""
+    safe_name, ext, tmp_path = stage_plan_profile_upload(
+        file_name=file_name,
+        stream=stream,
+        max_bytes=max_bytes,
+    )
 
     if ext in _SUPPORTED_CAD_EXTENSIONS:
         dxf_tmp_path: str | None = None
@@ -2662,7 +2724,7 @@ def scan_plan_profile_upload(
             parsed["file_name"] = safe_name
             parsed["page_count"] = 1
             parsed["extraction_method"] = method
-            return parsed
+            return _warn_missing_design_pressure(parsed)
         finally:
             for p in (tmp_path, dxf_tmp_path):
                 if p:
@@ -2682,7 +2744,7 @@ def scan_plan_profile_upload(
                 max_elevation_diff_m=max_elevation_diff_m,
             )
             if sideways_parsed is not None:
-                return sideways_parsed
+                return _warn_missing_design_pressure(sideways_parsed)
 
         fitz_pages = (
             _extract_pdf_text_fitz(tmp_path)
@@ -2787,7 +2849,7 @@ def scan_plan_profile_upload(
         parsed["detected_project_name"] = dossier_service.extract_project_name_from_text(
             full_text, max_lines=None
         )
-    return parsed
+    return _warn_missing_design_pressure(parsed)
 
 
 def create_sections_from_drafts(
@@ -2970,7 +3032,7 @@ def create_sections_from_drafts(
             "lowest_elevation_m": draft.get("lowest_elevation_m"),
             "start_elevation_m": draft.get("start_elevation_m"),
             "end_elevation_m": draft.get("end_elevation_m"),
-            "design_pressure_bar": draft.get("design_pressure_bar") or 80.0,
+            "design_pressure_bar": draft.get("design_pressure_bar"),
             "smys_mpa": draft.get("smys_mpa") or 450.0,
         }
         inputs["segments"] = []

@@ -6,13 +6,16 @@ import io
 
 import ezdxf
 import pytest
+from app.core.errors import AppError
 from app.services.plan_profile import (
+    _MISSING_DP_WARNING,
     _extract_pipe_meta,
     _filter_elevation_outliers,
     _filter_station_outliers,
     parse_plan_profile_text,
     scan_plan_profile_upload,
 )
+from fastapi.testclient import TestClient
 
 
 def test_dxf_zero_handle_recovery_and_anahtar_plan_warning() -> None:
@@ -335,3 +338,100 @@ def test_numbered_note_exclusion_zemin_interp_and_unitless_wt_row() -> None:
     ds0 = res["draft_sections"][0]
     assert ds0["lowest_elevation_m"] == pytest.approx(320.0)
     assert ds0["highest_elevation_m"] == pytest.approx(331.0)
+
+
+def test_missing_design_pressure_warns_on_scan_and_stays_none_on_commit(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ÇAP : 16'' API 5L X52", dxfattribs={"insert": (-200, 200)})
+    for idx in range(4):
+        msp.add_text(f"{idx}+000", dxfattribs={"insert": (idx * 500.0, 0.0)})
+        msp.add_text(f"{100.0 + idx:.2f}", dxfattribs={"insert": (idx * 500.0, -100.0)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    res_no_dp = scan_plan_profile_upload(
+        file_name="no_dp.dxf",
+        stream=io.BytesIO(buf.getvalue().encode("utf-8")),
+    )
+    assert res_no_dp["pipe_meta"]["design_pressure_bar"] is None
+    assert _MISSING_DP_WARNING in res_no_dp["warnings"]
+
+    msp.add_text("TASARIM BASINCI : 67.5 bar", dxfattribs={"insert": (-200, 150)})
+    buf_dp = io.StringIO()
+    doc.write(buf_dp)
+    res_with_dp = scan_plan_profile_upload(
+        file_name="with_dp.dxf",
+        stream=io.BytesIO(buf_dp.getvalue().encode("utf-8")),
+    )
+    assert res_with_dp["pipe_meta"]["design_pressure_bar"] == pytest.approx(67.5)
+    assert _MISSING_DP_WARNING not in res_with_dp["warnings"]
+
+    commit_resp = client.post(
+        "/api/projects/plan-profile/commit",
+        json={
+            "project_name": "DP Guard Test DGBH",
+            "project_code": "DPG-01",
+            "sections": [
+                {
+                    "section_no": "Bölüm 1",
+                    "start_kp": "0+000",
+                    "end_kp": "3+000",
+                    "length_m": 3000.0,
+                },
+                {
+                    "section_no": "Bölüm 2",
+                    "start_kp": "3+000",
+                    "end_kp": "6+000",
+                    "length_m": 3000.0,
+                    "design_pressure_bar": 67.5,
+                },
+            ],
+        },
+        headers=headers,
+    )
+    assert commit_resp.status_code == 201, commit_resp.text
+    items = commit_resp.json()["items"]
+    s1 = client.get(f"/api/sessions/{items[0]['id']}", headers=headers).json()
+    s2 = client.get(f"/api/sessions/{items[1]['id']}", headers=headers).json()
+    assert s1["inputs"]["section_profile"]["design_pressure_bar"] is None
+    assert s2["inputs"]["section_profile"]["design_pressure_bar"] == pytest.approx(67.5)
+
+
+def test_dgn_upload_returns_explicit_conversion_guidance() -> None:
+    with pytest.raises(AppError) as exc_info:
+        scan_plan_profile_upload(
+            file_name="BTE-TMK-KGZ-PL-MEC-DGN-0001.dgn",
+            stream=io.BytesIO(b"dummy"),
+        )
+    assert exc_info.value.status_code == 415
+    assert exc_info.value.code == "unsupported_format"
+    assert ".dgn" in exc_info.value.message
+    assert "PDF veya DWG/DXF" in exc_info.value.message
+
+
+def test_neighbor_sheet_kp_overflow_trimmed_to_elevation_profile() -> None:
+    lines = ["ÇAP : 10'' API 5L X46", "5.2 mm"]
+    for idx in range(21):
+        km_m = 40_000 + idx * 200
+        elev = 2125.0 + idx * 4.45
+        lines.append(f"KP {km_m // 1000}+{km_m % 1000:03d}   Kot: {elev:.2f} m")
+    lines.extend(["KP 39+800", "KP 39+900", "KP 44+300", "KP 44+700"])
+
+    res = parse_plan_profile_text("\n".join(lines))
+    assert res["min_kp"] == "40+000"
+    assert res["max_kp"] == "44+000"
+    assert res["draft_sections"][0]["length_m"] == pytest.approx(4000.0)
+
+    long_lines = ["ÇAP : 10'' API 5L X46", "5.2 mm"]
+    for idx in range(21):
+        km_m = idx * 500
+        elev = 100.0 + idx * 5.0
+        long_lines.append(f"KP {km_m // 1000}+{km_m % 1000:03d}   Kot: {elev:.2f} m")
+    long_lines.append("KP 10+100")
+
+    res_long = parse_plan_profile_text("\n".join(long_lines))
+    assert res_long["min_kp"] == "0+000"
+    assert res_long["max_kp"] == "10+100"
