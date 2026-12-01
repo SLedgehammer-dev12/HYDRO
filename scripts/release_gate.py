@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
 
     py_backend_env = {"PYTHONPATH": f"{ROOT / 'webapp' / 'backend'}:{ROOT}"}
     quick_steps: list[tuple[str, list[str], Path, dict[str, str] | None]] = [
-        ("ruff-check", [sys.executable, "-m", "ruff", "check", "."], ROOT, None),
+        ("ruff-check", [sys.executable, "-m", "ruff", "check", "--no-cache", "."], ROOT, None),
         ("ruff-format", [sys.executable, "-m", "ruff", "format", "--check", "."], ROOT, None),
         ("mypy-domain", [sys.executable, "-m", "mypy", "hidrostatik_test/domain/"], ROOT, None),
         (

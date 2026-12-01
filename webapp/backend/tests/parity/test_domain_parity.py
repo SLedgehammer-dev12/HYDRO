@@ -10,7 +10,6 @@ from __future__ import annotations
 import math
 
 from conftest import air_payload, pressure_payload, profile_payload
-
 from hidrostatik_test.domain import (
     AirContentInputs,
     PipeGeometry,
