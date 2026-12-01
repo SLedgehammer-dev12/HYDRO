@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.7.0 - 2026-12-01
+
+### Added & Changed
+
+- **Taranmış PDF BOTAŞ Form OCR & Tablo Doğruluğu (`report_ocr.py`, `dossier.py`, `form_details.py`)**:
+  - Yan taranmış yatay `018 Dengeleme` ve `021 Basınç Testi` sayfaları macOS Vision dikey kutu oranından (`_vision_blocks_look_sideways`, `_vision_upright_header_score`) otomatik algılanıp `-90°` / `-270°` doğrultularak başlık ve prob serileriyle eksiksiz okunuyor.
+  - `_vision_blocks_to_text`, zaman serisi tablolarını (`017`, `018`, `019`, `021`) X-koordinatlarına göre kümeleyip (`tol=0.018`) boş hücre yuvalarını koruyan `|` ayraçlı satırlara dönüştürüyor; pig atılış/alış satırlarını (`016`, `023`, `KUR-001`) tek koşuda eşleştiriyor.
+  - Kiril/glifi OCR düzeltmeleri (`ДР`→`dP`, `Дт`→`dT`, `РА`→`PA`, `1÷8,996`→`148,996`), `020`/`022` parantez içi hal bilgisinin katsayı `A` yerine okunmasının önlenmesi, `019` sıcaklık-hacim sızıntı koruması, `017` ilk satır sıcaklık eşlemesi, `018`/`021` `6–11` sütunlu değişken slot desteği ve boş saat `0,00 | 0,00` sıfırlarının `min_temp_c` hesabından ayıklanması, `015_1` `Test Başlığı` segmenti + ölçüm noktası notları ve 3 haneli kırpılmış tarih yılı reddi eklendi.
+  - Gerçek PDF doğrulaması (`Malatya` 25 sayfa + `ERCİŞ` 15 sayfa) ve birim testleri (`tests/test_report_ocr.py` 748 passed; `webapp/backend/tests` 324 passed).
+- **Plan-Profil Pafta Çıkarım Denetimi & İyileştirmeleri (`plan_profile.py`, `dossier.py`, `docs/plan_profile_drive_audit.md`)**:
+  - Google Drive `iş/Plan Profil` 74-paftalık saha arşivi denetimi sonrasında Dalga 1–3 çıkarım iyileştirmeleri ve `test_plan_profile_improvements.py` regresyon testleri eklendi.
+- **Yönetici Oturum Güvenliği, E2E Erişilebilirlik & Test Ayrımı (`a8477e3`)**:
+  - Admin oturum sertleştirmesi, E2E `axe` erişilebilirlik doğrulaması ve `pytest` marker ayrımı uygulandı.
+
 ## 2.6.0 - 2026-11-30
 
 ### Added & Changed

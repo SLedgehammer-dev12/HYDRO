@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.6.0 (What's New)
+# Neler Yeni — HYDRO v2.7.0 (What's New)
 
-**Sürüm:** `v2.6.0` (`hidrostatik-test-v2.6.0`)  
-**Tarih:** 2026-11-30
+**Sürüm:** `v2.7.0` (`hidrostatik-test-v2.7.0`)  
+**Tarih:** 2026-12-01
+
+---
+
+### v2.7.0 Öne Çıkanlar
+- **Taranmış PDF Form OCR & Tablo Doğruluğu:** Yan taranmış yatay `018`/`021` sayfalarının otomatik dikeyleştirilmesi, zaman serisi ve pig tablolarının X-hizalı sütun yuvalarıyla okunması, Kiril/karakter OCR onarımları (`B : 148,996`), ve `015_1`–`023` formlarında boş hücre / `0,00` formül sıfırı korumaları eklendi (`Malatya` & `ERCİŞ` PDF'leri doğrulandı).
+- **Plan-Profil Pafta Okuma İyileştirmeleri:** Google Drive 74-paftalık arşiv denetimiyle pafta kilometraj, kot ve başlık çıkarım doğruluğu artırıldı.
+- **Güvenlik & Erişilebilirlik:** Admin oturum sertleştirmesi ve E2E `axe` erişilebilirlik kontrolleri eklendi.
 
 ---
 

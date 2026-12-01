@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-11-30
-> **Dal:** `main` (`v2.6.0` — DB/OCR Stabilite Sertleştirmesi, Web UI Ergonomisi & Ortak Beceri Paketi)
-> **Son commit:** `hidrostatik-test-v2.6.0` (`v2.6.0` — DB Restore/VACUUM Kilit Koruması, OCR Bellek Akışı, SQLite Atomik İşçi & 40-Rapor Korpus + E2E Doğrulaması)
+> **Son güncelleme:** 2026-12-01
+> **Dal:** `main` (`v2.7.0` — Taranmış PDF OCR Doğruluğu, Plan-Profil Pafta İyileştirmesi & Güvenlik Sertleştirmesi)
+> **Son commit:** `hidrostatik-test-v2.7.0` (`v2.7.0` — Yatay `018`/`021` Otomatik Döndürme, X-Hizalı Tablo Slotları, BOTAŞ Form Onarımları & 74-Pafta Plan-Profil Denetimi)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.6.0` / `2.6.0` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.7.0` / `2.7.0` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `99` path / `116` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
