@@ -716,6 +716,26 @@ def extract_project_name_from_text(text: str, *, max_lines: int | None = 100) ->
 
         if "bot-typ-" in folded or re.match(r"^(?:kgm|tcdd|dsi|botas\s+tip)\s+projesi\b", folded):
             continue
+        if re.match(r"^mevcut\b", folded) or any(
+            kw in folded
+            for kw in ("boru hatti isaretleri", "boru hatti guzergahi", "guzergahi ve some")
+        ):
+            continue
+        if (
+            re.match(r"^\d{1,2}\.\s+", folded)
+            or len(line) > 130
+            or any(
+                tok in folded
+                for tok in (
+                    "belirtilmistir",
+                    "sayili yazisinda",
+                    "sorumludur",
+                    "tesis edilmesi",
+                    "olmak uzere",
+                )
+            )
+        ):
+            continue
 
         # Explicit "Proje Adı : <value>"
         if re.match(r"^proje\s*(?:adi|name)\s*[:=]?", folded):
@@ -1170,6 +1190,17 @@ def _parse_num_after_label(
     return None
 
 
+def _is_valid_form_date(candidate: str) -> bool:
+    """Reject OCR-truncated 3-digit years like '13.10.206' while accepting 2- or 4-digit years."""
+    parts = [p for p in re.split(r"[./-]", candidate.strip()) if p]
+    if not parts:
+        return False
+    last_year = re.sub(r"\D", "", parts[-1])
+    if len(last_year) == 4:
+        return last_year.startswith(("19", "20"))
+    return len(last_year) == 2
+
+
 def _extract_form_date(text: str) -> str:
     lines = text.splitlines()[:45]
     # Priority 1: explicit "Tarih" line (or adjacent lines on rotated scans)
@@ -1180,13 +1211,13 @@ def _extract_form_date(text: str) -> str:
             for probe in lines[max(0, idx - 2) : min(len(lines), idx + 2)]:
                 if _is_revision_line(probe):
                     continue
-                if m := _DATE_RE.search(probe):
+                if (m := _DATE_RE.search(probe)) and _is_valid_form_date(m.group(1)):
                     return m.group(1).strip()
     # Priority 2: any non-template date on the page
     for line in lines:
         if _is_revision_line(line):
             continue
-        if m := _DATE_RE.search(line):
+        if (m := _DATE_RE.search(line)) and _is_valid_form_date(m.group(1)):
             return m.group(1).strip()
     return ""
 
@@ -1703,31 +1734,64 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
 
     for ent in entries:
         slots = ent.get("slots")
-        if isinstance(slots, list) and len(slots) >= 12:
+        if isinstance(slots, list) and len(slots) >= 6:
             amb = _finite_float(slots[1])
-            if amb is not None and -10.0 <= amb <= 55.0:
-                all_temps.append(amb)
-            has_pair = False
-            for idx_p in range(2, 10, 2):
-                sv = _finite_float(slots[idx_p])
-                pv = _finite_float(slots[idx_p + 1])
-                if sv is not None and pv is not None:
-                    has_pair = True
-                if sv is not None and -10.0 <= sv <= 55.0:
-                    all_temps.append(sv)
-                if pv is not None and -10.0 <= pv <= 55.0:
-                    all_temps.append(pv)
-            if has_pair:
-                toprak_readings.append(_finite_float(slots[2]) or 0.0)
-                boru_readings.append(_finite_float(slots[3]) or 0.0)
-            avg_soil = _finite_float(slots[10])
-            avg_pipe = _finite_float(slots[11])
-            if avg_soil is not None and -10.0 <= avg_soil <= 55.0:
-                all_temps.append(avg_soil)
-                block_soil_avgs.append(avg_soil)
-            if avg_pipe is not None and -10.0 <= avg_pipe <= 55.0:
-                all_temps.append(avg_pipe)
-                block_pipe_avgs.append(avg_pipe)
+            if len(slots) >= 12:
+                avg_soil = _finite_float(slots[10])
+                avg_pipe = _finite_float(slots[11])
+                is_zero_formula = (
+                    avg_soil is not None
+                    and abs(avg_soil) < 1e-6
+                    and avg_pipe is not None
+                    and abs(avg_pipe) < 1e-6
+                )
+                if is_zero_formula:
+                    avg_soil = None
+                    avg_pipe = None
+                if (
+                    amb is not None
+                    and -10.0 <= amb <= 55.0
+                    and (abs(amb) > 1e-6 or not is_zero_formula)
+                ):
+                    all_temps.append(amb)
+                has_pair = False
+                for idx_p in range(2, 10, 2):
+                    sv = _finite_float(slots[idx_p])
+                    pv = _finite_float(slots[idx_p + 1])
+                    if sv is not None and pv is not None and (abs(sv) > 1e-6 or abs(pv) > 1e-6):
+                        has_pair = True
+                    if sv is not None and -10.0 <= sv <= 55.0 and abs(sv) > 1e-6:
+                        all_temps.append(sv)
+                    if pv is not None and -10.0 <= pv <= 55.0 and abs(pv) > 1e-6:
+                        all_temps.append(pv)
+                if has_pair:
+                    s0 = _finite_float(slots[2])
+                    p0 = _finite_float(slots[3])
+                    if s0 is not None and p0 is not None:
+                        toprak_readings.append(s0)
+                        boru_readings.append(p0)
+                if avg_soil is not None and 0.1 <= avg_soil <= 55.0:
+                    all_temps.append(avg_soil)
+                    block_soil_avgs.append(avg_soil)
+                if avg_pipe is not None and 0.1 <= avg_pipe <= 55.0:
+                    all_temps.append(avg_pipe)
+                    block_pipe_avgs.append(avg_pipe)
+            else:
+                if amb is not None and -10.0 <= amb <= 55.0 and abs(amb) > 1e-6:
+                    all_temps.append(amb)
+                probes = [
+                    v
+                    for s in slots[2:-1]
+                    if (v := _finite_float(s)) is not None and 0.1 <= v <= 55.0
+                ]
+                all_temps.extend(probes)
+                if len(probes) >= 2:
+                    toprak_readings.append(probes[0])
+                    boru_readings.append(probes[1])
+                avg_pipe = _finite_float(slots[-1])
+                if avg_pipe is not None and 0.1 <= avg_pipe <= 55.0:
+                    all_temps.append(avg_pipe)
+                    block_pipe_avgs.append(avg_pipe)
             continue
 
         raw_nums: list[float] = ent.get("nums") or []
@@ -1834,15 +1898,16 @@ def _slice_after_params_header(text: str) -> str:
 
 
 def _normalize_calc_text(text: str) -> str:
-    """Normalize spaced decimals (`5 . 2 -> 5.2`), Unicode dashes, and spaced units (`m m -> mm`)."""
-    out = fold_tr(text)
-    # Keep raw case for chainage/labels when needed? We use a non-lowercased version for KP/case-sensitive needs:
+    """Normalize spaced decimals, Unicode dashes, spaced units, and OCR glyph/Cyrillic lookalikes."""
     cleaned = text.translate(
         str.maketrans("\u00a0\u2010\u2011\u2012\u2013\u2014\u2212\xad", " -------")
     )
+    cleaned = re.sub(r"[Дд][PРpр]", "dP", cleaned)
+    cleaned = re.sub(r"[Дд][TТtтτ]", "dT", cleaned)
+    cleaned = cleaned.replace("РА", "PA").replace("Ра", "PA")
+    cleaned = re.sub(r"(\d)\s*÷\s*(\d)", r"\g<1>4\g<2>", cleaned)
     cleaned = re.sub(r"(\d)\s*\.\s*(\d)", r"\1.\2", cleaned)
     cleaned = re.sub(r"\bm\s+m\b", "mm", cleaned, flags=re.IGNORECASE)
-    _ = out
     return cleaned
 
 
@@ -2321,6 +2386,9 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
                         volumes.append(nums[2])
                     if -5.0 <= nums[3] <= 55.0:
                         temps.append(nums[3])
+            elif len(nums) == 2 and has_meter_col and nums[0] >= 100.0 and 0.0 < nums[1] <= 45.0:
+                meter_readings.append(nums[0])
+                temps.append(nums[1])
             elif len(nums) in {2, 3}:
                 if nums[0] >= 0:
                     meter_readings.append(nums[0])
@@ -2491,19 +2559,32 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         for ent in log["entries"]:
             slots = ent.get("slots")
             if isinstance(slots, list) and len(slots) >= 4:
-                if (m_val := slots[0]) is not None and m_val >= 0:
-                    meter_readings.append(m_val)
-                if (tot_val := slots[2]) is not None and tot_val >= 0:
-                    volumes.append(tot_val)
-                if (t_val := slots[3]) is not None and -5.0 <= t_val <= 55.0:
-                    temps.append(t_val)
-                if len(slots) >= 5 and (p_val := slots[4]) is not None and 0.0 <= p_val <= 300.0:
-                    pressures.append(p_val)
+                if (p0 := slots[0]) is not None and 0.0 <= p0 <= 500.0:
+                    pressures.append(p0)
+                if (p1 := slots[1]) is not None and 0.0 <= p1 <= 500.0:
+                    pressures.append(p1)
+                if (sv := slots[2]) is not None and sv >= 0.0:
+                    step_vols.append(sv)
+                if (cv := slots[3]) is not None and cv >= 0.0:
+                    cum_vols.append(cv)
+                if len(slots) >= 5 and (tv := slots[4]) is not None and -5.0 <= tv <= 55.0:
+                    pr_temps.append(tv)
                 continue
 
             nums = ent["nums"]
             p_cands = [v for v in nums[:3] if 5.0 <= v <= 450.0]
-            if len(nums) >= 4:
+            if (
+                len(nums) == 4
+                and nums[0] >= 5.0
+                and nums[1] < 5.0
+                and nums[2] < 10.0
+                and 5.0 <= nums[3] <= 55.0
+            ):
+                pressures.extend(p_cands if p_cands else [nums[0]])
+                step_vols.append(nums[1])
+                cum_vols.append(nums[2])
+                pr_temps.append(nums[3])
+            elif len(nums) >= 4:
                 pressures.extend(p_cands if p_cands else [nums[1]])
                 step_vols.append(nums[2])
                 cum_vols.append(nums[-2] if len(nums) >= 5 else nums[-1])
@@ -2526,7 +2607,10 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         }
 
     elif form_code == "air_acceptance":
-        param_text = _slice_after_params_header(text)
+        param_text = _slice_after_params_header(norm_text)
+        param_text_coeff = re.sub(
+            r"\([^)]*(?:bar|°?c\b)[^)]*\)", " ", param_text, flags=re.IGNORECASE
+        )
         vp = _parse_num_after_label(
             param_text,
             (r"\bVp\s*[:=]", r"gerekli\s*teorik\s*su\s*miktari", r"^vp$"),
@@ -2542,7 +2626,7 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             dot_decimal=dot_decimal,
         )
         a_val = _parse_num_after_label(
-            param_text,
+            param_text_coeff,
             (r"\bA\s*[:=]", r"^a$", r"suyun\s*izotermal\s*sikis(?:tiril)?abilirlik\s*katsayisi"),
             min_val=15.0,
             max_val=200.0,
@@ -2589,7 +2673,10 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         }
 
     elif form_code == "pressure_acceptance":
-        param_text = _slice_after_params_header(text)
+        param_text = _slice_after_params_header(norm_text)
+        param_text_coeff = re.sub(
+            r"\([^)]*(?:bar|°?c\b)[^)]*\)", " ", param_text, flags=re.IGNORECASE
+        )
         pa = _parse_num_after_label(
             param_text,
             (r"olculen\s*basinc\s*degisimi\s*[:=]?", r"\bpa\s*[:=]", r"^pa$"),
@@ -2619,14 +2706,14 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             dot_decimal=dot_decimal,
         )
         b_val = _parse_num_after_label(
-            param_text,
+            param_text_coeff,
             (r"\bB\s*[:=]", r"^b$", r"isil\s*genlesme\s*katsayilari\s*arasindaki\s*fark\s*[:=]?"),
             min_val=-200.0,
             max_val=500.0,
             dot_decimal=dot_decimal,
         )
         a_val = _parse_num_after_label(
-            param_text,
+            param_text_coeff,
             (r"\bA\s*[:=]", r"^a$", r"suyun\s*izotermal\s*sikis(?:tiril)?abilirlik\s*katsayisi"),
             min_val=15.0,
             max_val=200.0,

@@ -28,6 +28,8 @@ from hidrostatik_test.services.report_ocr import (
     ocr_pdf_page_rotated,
 )
 
+_DEFAULT_EXTRACT_TEXT = extract_text
+
 from ..core.errors import AppError
 from ..core.timeutil import utcnow
 from ..models import HydroSession
@@ -62,9 +64,9 @@ _KP_RANGE_RE = re.compile(
 # Aynı satırda KP + Kot eşleşmesi:
 # Ör: "KP 0+000   Kot: 215.4 m" veya "0+500   EL. 240,5" veya "0+000 | 210.0"
 _STATION_ELEV_RE = re.compile(
-    r"(?:KP\s*)?(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)"
+    r"(?:(?:\bKP\s*)|(?<![\d.,+-]))(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)\b"
     r"(?:[^\n\r\d+-]{1,35}?(?:kot|el\.?|elev(?:ation)?|rak[ıi]m|zemin)\s*[:=]?\s*|\s{2,}|\s*[|;]\s*)"
-    r"(-?\d{1,4}(?:[.,]\d+)?)(?!\s*\+\s*\d{3})\s*(?:m\b)?",
+    r"(-?\d{1,4}(?:[.,]\d+)?)(?![\d.,])(?!\s*\+\s*\d{3})\s*(?:m\b)?",
     re.IGNORECASE,
 )
 
@@ -74,7 +76,7 @@ _OD_RE = re.compile(
     re.IGNORECASE,
 )
 _PIPE_SPEC_INCH_RE = re.compile(
-    r"(?:BORU\s*[ÖO]L[ÇC][ÜU]LER[İI]|[ÖO]L[ÇC][ÜU]LER[İI]|BORU\s*[ÇC]API|KARAK?TER[İI]ST[İI]K)\s*[:=]?\s*"
+    r"(?:BORU\s*[ÖO]L[ÇC][ÜU]LER[İI]|[ÖO]L[ÇC][ÜU]LER[İI]|BORU\s*[ÇC]API|KARAK?TER[İI]ST[İI]K|(?<![A-ZÇĞİÖŞÜa-zçğıöşü])[ÇC]AP\s*[:=])\s*[:=]?\s*"
     r'(4|6|8|10|12|14|16|18|20|22|24|26|28|30|32|34|36|40|42|44|48)\s*(?:"|″|\'\'|\b(?:inch|in[çc])\b)',
     re.IGNORECASE,
 )
@@ -115,16 +117,37 @@ _WT_RE = re.compile(
     r"(?:et\s*kal[ıi]nl[ıi][gğ][ıi]|wall\s*thickness|\bWT\b)\s*[:=]?\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:mm)?",
     re.IGNORECASE,
 )
+_WT_VALUE_FIRST_RE = re.compile(
+    r"\b(\d{1,2}(?:[.,]\d{1,2})?)\s*mm\s*(?:et\s*kal[ıi]nl[ıi](?:[gğ][ıi]|k(?:l[ıi])?)|w\.t\.?)",
+    re.IGNORECASE,
+)
 _DESIGN_P_RE = re.compile(
     r"(?:(?:dizayn\s*bas[ıi]nc[ıi]|tasar[ıi]m\s*bas[ıi]nc[ıi]|design\s*pressure|\bDP\b)\s*[:=]?\s*(\d{1,3}(?:[.,]\d+)?)\s*(?:bar)?"
     r"|p[iı][sş]letme\s*=\s*\d+(?:[.,]\d+)?\s*[x×]\s*(\d{1,3}(?:[.,]\d+)?)\s*bar)",
     re.IGNORECASE,
 )
-_GRADE_RE = re.compile(r"\b(X\d{2}|L\d{3})\b", re.IGNORECASE)
+_GRADE_RE = re.compile(
+    r"\b(X\s*(?:42|46|52|56|60|65|70|80)|L\s*(?:245|290|320|360|390|415|450|485|555))M?\b",
+    re.IGNORECASE,
+)
+
+_TR_MOJIBAKE_TABLE = str.maketrans(
+    {"Ý": "İ", "Þ": "Ş", "Ð": "Ğ", "ý": "ı", "þ": "ş", "ð": "ğ"}
+)
+
+
+def _fix_turkish_mojibake(text: str | None) -> str | None:
+    """Windows-1254 -> Latin-1 CAD metin kodlama bozulmalarini duzeltir."""
+    if not text:
+        return text
+    return text.translate(_TR_MOJIBAKE_TABLE)
 
 _GRADE_SMYS_MAP: dict[str, tuple[str, float]] = {
+    "L245": ("API 5L PSL2 B / L245 - SMYS 245 MPa", 245.0),
     "X42": ("API 5L PSL2 X42 / L290 - SMYS 290 MPa", 290.0),
     "L290": ("API 5L PSL2 X42 / L290 - SMYS 290 MPa", 290.0),
+    "X46": ("API 5L PSL2 X46 / L320 - SMYS 320 MPa", 320.0),
+    "L320": ("API 5L PSL2 X46 / L320 - SMYS 320 MPa", 320.0),
     "X52": ("API 5L PSL2 X52 / L360 - SMYS 360 MPa", 360.0),
     "L360": ("API 5L PSL2 X52 / L360 - SMYS 360 MPa", 360.0),
     "X60": ("API 5L PSL2 X60 / L415 - SMYS 415 MPa", 415.0),
@@ -299,9 +322,51 @@ def _pick_dominant_inch_mm(tokens: list[str]) -> float | None:
     return max(counts, key=lambda mm: (counts[mm], mm))
 
 
+def _filter_elevation_outliers(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Medyan ve MAD esasiyla olcek/offset kaynakli sahte zemin kotlarini eler."""
+    if len(points) < 5:
+        return points
+    elevs = sorted(el for _, el in points)
+    med = statistics.median(elevs)
+    mad = statistics.median(abs(el - med) for el in elevs)
+    tol = max(250.0, min(600.0, 6.0 * max(mad, 15.0)))
+    filtered = [(st, el) for st, el in points if abs(el - med) <= tol]
+    if len(filtered) >= 3 and len(filtered) >= 0.6 * len(points):
+        return filtered
+    return points
+
+
+def _filter_station_outliers(stations: list[float]) -> list[float]:
+    """Baskin pafta KP kumesinden 1 km+ kopuk izole yabanci KP istasyonlarini eler."""
+    if len(stations) < 10 or (stations[-1] - stations[0]) <= 4000.0:
+        return stations
+    clusters: list[list[float]] = [[stations[0]]]
+    for st in stations[1:]:
+        if st - clusters[-1][-1] > 1000.0:
+            clusters.append([st])
+        else:
+            clusters[-1].append(st)
+    if len(clusters) <= 1:
+        return stations
+    largest = max(clusters, key=len)
+    if len(largest) < 0.85 * len(stations):
+        return stations
+    kept: list[float] = []
+    for cl in clusters:
+        if cl is largest or (len(cl) > 3 and len(cl) >= 0.05 * len(stations)):
+            kept.extend(cl)
+    return kept or stations
+
+
 def _extract_pipe_meta(text: str) -> dict[str, Any]:
     """Metinden boru dış çapı, et kalınlığı, tasarım basıncı ve çelik kalitesini çıkarır."""
-    non_ref_text = "\n".join(ln for ln in text.splitlines() if "typical drawing" not in ln.lower())
+    no_typical_lines = [
+        ln for ln in text.splitlines() if "typical drawing" not in ln.lower()
+    ]
+    non_crossing_lines = [
+        ln for ln in no_typical_lines if not re.search(r"\bmevcut\b", ln, re.IGNORECASE)
+    ]
+    non_ref_text = "\n".join(non_crossing_lines) if non_crossing_lines else "\n".join(no_typical_lines)
     od_match = _OD_RE.search(text)
     spec_inch_match = _PIPE_SPEC_INCH_RE.search(text) if not od_match else None
     mainline_tokens = (
@@ -316,7 +381,6 @@ def _extract_pipe_meta(text: str) -> dict[str, Any]:
     )
     wt_match = _WT_RE.search(text)
     dp_match = _DESIGN_P_RE.search(text)
-    grade_match = _GRADE_RE.search(text)
 
     if od_match:
         outside_diameter_mm = _parse_float(od_match.group(1) or od_match.group(2))
@@ -330,6 +394,24 @@ def _extract_pipe_meta(text: str) -> dict[str, Any]:
         outside_diameter_mm = None
 
     wall_thickness_mm = _parse_float(wt_match.group(1)) if wt_match else None
+    if wall_thickness_mm is None:
+        preferred_wt: list[float] = []
+        fallback_wt: list[float] = []
+        for ln in text.splitlines():
+            folded_ln = dossier_service.fold_tr(ln)
+            for m_vf in _WT_VALUE_FIRST_RE.finditer(ln):
+                val = _parse_float(m_vf.group(1))
+                if val is None or not (3.0 <= val <= 25.4):
+                    continue
+                if any(tok in folded_ln for tok in ("hat borusu", "line pipe")):
+                    preferred_wt.append(round(val, 2))
+                elif "gecis" not in folded_ln and "istayon" not in folded_ln and "istasyon" not in folded_ln:
+                    fallback_wt.append(round(val, 2))
+        if preferred_wt:
+            wall_thickness_mm = Counter(preferred_wt).most_common(1)[0][0]
+        elif fallback_wt:
+            wall_thickness_mm = Counter(fallback_wt).most_common(1)[0][0]
+
     if wall_thickness_mm is None:
         folded = dossier_service.fold_tr(text or "")
         if any(tok in folded for tok in ("profil", "hidrostatik test", "section", "kesit")):
@@ -376,10 +458,28 @@ def _extract_pipe_meta(text: str) -> dict[str, Any]:
     design_pressure_bar = _parse_float(dp_match.group(1) or dp_match.group(2)) if dp_match else None
     material_grade = ""
     smys_mpa: float | None = None
-    if grade_match:
-        key = grade_match.group(1).upper()
-        if key in _GRADE_SMYS_MAP:
-            material_grade, smys_mpa = _GRADE_SMYS_MAP[key]
+    grade_scores: dict[str, tuple[int, int, int]] = {}
+    occ_idx = 0
+    for ln in text.splitlines():
+        folded_ln = dossier_service.fold_tr(ln)
+        for m_gr in _GRADE_RE.finditer(ln):
+            key = re.sub(r"\s+", "", m_gr.group(1)).upper()
+            if key not in _GRADE_SMYS_MAP:
+                continue
+            prio = 2
+            if any(tok in folded_ln for tok in ("ozel gecis", "istasyon", "istayon", "dere")):
+                prio = 1
+            elif any(tok in folded_ln for tok in ("api", "5l", "cap", "hat borusu", "grade")):
+                prio = 3
+            prev = grade_scores.get(key)
+            if prev is None:
+                grade_scores[key] = (prio, 1, -occ_idx)
+            else:
+                grade_scores[key] = (max(prev[0], prio), prev[1] + 1, prev[2])
+            occ_idx += 1
+    if grade_scores:
+        best_key = max(grade_scores, key=lambda k: grade_scores[k])
+        material_grade, smys_mpa = _GRADE_SMYS_MAP[best_key]
 
     return {
         "outside_diameter_mm": outside_diameter_mm,
@@ -692,7 +792,9 @@ def parse_plan_profile_text(
         if kp_m is not None and elev is not None and -200.0 <= elev <= 5000.0:
             station_elev_map[round(kp_m, 1)] = elev
 
-    profile_points = sorted(station_elev_map.items(), key=lambda item: item[0])
+    profile_points = _filter_elevation_outliers(
+        sorted(station_elev_map.items(), key=lambda item: item[0])
+    )
 
     # 3) Tüm KP istasyonları
     all_stations: set[float] = {st for st, _ in profile_points}
@@ -711,6 +813,12 @@ def parse_plan_profile_text(
 
     # 4) Açıkça yazılmış kesitler var mı?
     proc_rows = _extract_procedure_section_tables(text)
+    if not proc_rows and sorted_stations:
+        filtered_stations = _filter_station_outliers(sorted_stations)
+        if len(filtered_stations) != len(sorted_stations):
+            sorted_stations = filtered_stations
+            s_min, s_max = sorted_stations[0] - 0.5, sorted_stations[-1] + 0.5
+            profile_points = [(st, el) for st, el in profile_points if s_min <= st <= s_max]
     explicit_sections: list[tuple[str, float, float]] = []
     seen_spans: set[tuple[float, float]] = set()
     if proc_rows:
@@ -1785,6 +1893,115 @@ def _find_dwg2dxf() -> str | None:
     return None
 
 
+def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
+    """LibreDWG cikisindaki handle=0 ile bozuk SORTENTSTABLE/{BLKREFS kayitlarini temizler."""
+    try:
+        lines = Path(dxf_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return None
+    next_h = 0xFE00000
+    changed = False
+    out: list[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        if i + 1 >= n:
+            out.append(lines[i])
+            break
+        code = lines[i].strip()
+        val = lines[i + 1].strip()
+        if code == "0" and val == "SORTENTSTABLE":
+            changed = True
+            i += 2
+            while i + 1 < n and lines[i].strip() != "0":
+                i += 2
+            continue
+        if code == "102" and val == "{BLKREFS":
+            changed = True
+            i += 2
+            while i + 1 < n and not (lines[i].strip() == "102" and lines[i + 1].strip() == "}"):
+                i += 2
+            if i + 1 < n:
+                i += 2
+            continue
+        if code == "5" and val == "0":
+            out.append(lines[i])
+            out.append(f"{next_h:X}")
+            next_h += 1
+            changed = True
+            i += 2
+            continue
+        out.append(lines[i])
+        out.append(lines[i + 1])
+        i += 2
+    if not changed:
+        return None
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".dxf", encoding="utf-8", delete=False) as tmp:
+        tmp.write("\n".join(out) + "\n")
+        return tmp.name
+
+
+def _read_dxf_document(dxf_path: str, file_name: str | None = None):
+    """DXF dosyasini once normal, basarisiz olursa ezdxf.recover ve yapisal temizlik ile acar."""
+    import ezdxf
+    from ezdxf import recover
+
+    try:
+        return ezdxf.readfile(dxf_path)
+    except Exception as first_exc:
+        try:
+            doc, _auditor = recover.readfile(dxf_path)
+            return doc
+        except Exception as rec_exc:
+            sanitized_path: str | None = None
+            try:
+                head_bytes = Path(dxf_path).read_bytes()[:4096]
+                err_low = str(rec_exc).lower()
+                looks_like_dxf = b"SECTION" in head_bytes or any(
+                    tok in err_low for tok in ("handle", "sort")
+                )
+                if looks_like_dxf:
+                    sanitized_path = _sanitize_dxf_for_recovery(dxf_path)
+                    if sanitized_path:
+                        doc, _auditor = recover.readfile(sanitized_path)
+                        return doc
+            except Exception as san_exc:
+                logger.warning("DXF recover parse failed (%s): %s", file_name, san_exc)
+            finally:
+                if sanitized_path:
+                    try:
+                        os.unlink(sanitized_path)
+                    except OSError:
+                        pass
+            logger.warning("DXF parse failed (%s): %s", file_name, first_exc)
+            raise AppError(
+                "cad_parse_error",
+                "CAD dosyasi okunamadi. Gecerli bir DXF/DWG dosyasi yukleyin.",
+                status_code=422,
+            ) from first_exc
+
+
+def _collect_layout_texts(layout) -> list[str]:
+    """Bir DXF duzeninden (Model/PaperSpace) veya bloktan metin ve blok niteliklerini toplar."""
+    texts: list[str] = []
+    for entity in layout:
+        etype = entity.dxftype()
+        if etype == "TEXT":
+            txt = str(entity.dxf.text or "").replace("\xa0", " ").strip()
+            if txt:
+                texts.append(txt)
+        elif etype == "MTEXT":
+            txt = str(getattr(entity, "plain_text")() or "").replace("\xa0", " ").strip()
+            if txt:
+                texts.append(txt)
+        elif etype == "INSERT":
+            for att in getattr(entity, "attribs", ()):
+                txt = str(att.dxf.text or "").replace("\xa0", " ").strip()
+                if txt:
+                    texts.append(txt)
+    return texts
+
+
 def _extract_dxf_plan_profile(
     dxf_path: str,
     *,
@@ -1794,7 +2011,7 @@ def _extract_dxf_plan_profile(
 ) -> dict[str, Any]:
     """DXF (veya dwg2dxf ile çevrilmiş DWG) paftasından KP, zemin kotu ve taslak kesitleri çıkarır."""
     try:
-        import ezdxf
+        import ezdxf  # noqa: F401
     except ImportError as exc:
         raise AppError(
             "cad_dependency_missing",
@@ -1802,15 +2019,7 @@ def _extract_dxf_plan_profile(
             status_code=503,
         ) from exc
 
-    try:
-        doc = ezdxf.readfile(dxf_path)
-    except Exception as exc:
-        logger.warning("DXF parse failed (%s): %s", file_name, exc)
-        raise AppError(
-            "cad_parse_error",
-            "CAD dosyasi okunamadi. Gecerli bir DXF/DWG dosyasi yukleyin.",
-            status_code=422,
-        ) from exc
+    doc = _read_dxf_document(dxf_path, file_name=file_name)
 
     msp = doc.modelspace()
     items: list[tuple[float, float, str, str]] = []
@@ -1846,7 +2055,23 @@ def _extract_dxf_plan_profile(
                 if abs(fx2 - fx1) < 2.0 and abs(fy2 - fy1) > 20.0:
                     dxf_vlines.append((0.5 * (fx1 + fx2), min(fy1, fy2), max(fy1, fy2)))
 
-    full_text = "\n".join(item[2] for item in items)
+    paperspace_texts: list[str] = []
+    for layout in getattr(doc, "layouts", ()):
+        if str(getattr(layout, "name", "")).lower() == "model":
+            continue
+        paperspace_texts.extend(_collect_layout_texts(layout))
+
+    block_texts: list[str] = []
+    for blk in getattr(doc, "blocks", ()):
+        if str(getattr(blk, "name", "")).startswith("*"):
+            continue
+        block_texts.extend(_collect_layout_texts(blk))
+
+    msp_text = "\n".join(item[2] for item in items)
+    ps_text = "\n".join(paperspace_texts)
+    blk_text = "\n".join(block_texts)
+    msp_and_blk_text = "\n".join(part for part in (msp_text, blk_text) if part)
+    full_text = "\n".join(part for part in (ps_text, msp_text, blk_text) if part)
     max_len = max(500.0, min(float(max_section_length_m or 12_000.0), 20_000.0))
     max_elev_diff = (
         float(max_elevation_diff_m)
@@ -1854,13 +2079,47 @@ def _extract_dxf_plan_profile(
         else None
     )
 
-    # 1) Boru hattı üst verileri
-    pipe_meta = _extract_pipe_meta(full_text)
+    # 1) Boru hattı üst verileri (PaperSpace antet metinleri öncelikli, eksikler ModelSpace+Blok ile tamamlanır)
+    msp_meta = _extract_pipe_meta(msp_and_blk_text)
+    if ps_text.strip():
+        ps_meta = _extract_pipe_meta(ps_text)
+        pipe_meta = {
+            key: (ps_meta[key] if ps_meta.get(key) not in (None, "") else msp_meta.get(key))
+            for key in (
+                "outside_diameter_mm",
+                "wall_thickness_mm",
+                "design_pressure_bar",
+                "material_grade",
+                "smys_mpa",
+            )
+        }
+    else:
+        pipe_meta = msp_meta
     outside_diameter_mm = pipe_meta["outside_diameter_mm"]
     wall_thickness_mm = pipe_meta["wall_thickness_mm"]
     design_pressure_bar = pipe_meta["design_pressure_bar"]
     material_grade = pipe_meta["material_grade"]
     smys_mpa = pipe_meta["smys_mpa"]
+
+    if wall_thickness_mm is None:
+        et_labels = [
+            (x, y)
+            for x, y, txt, _ in items
+            if "et kalinligi" in dossier_service.fold_tr(txt)
+        ]
+        if et_labels:
+            et_vals: list[float] = []
+            for lx, ly in et_labels:
+                for x, y, txt, _ in items:
+                    if x > lx and abs(y - ly) <= 40.0:
+                        m_wt = re.fullmatch(r"(\d{1,2}(?:[.,]\d{1,2}))", txt.strip())
+                        if not m_wt:
+                            continue
+                        val = _parse_float(m_wt.group(1))
+                        if val is not None and 3.0 <= val <= 35.0:
+                            et_vals.append(round(val, 2))
+            if et_vals:
+                wall_thickness_mm = Counter(et_vals).most_common(1)[0][0]
 
     # 2) KP ekseni bandı (en yoğun yatay KP satırı)
     kp_candidates: list[tuple[float, float, float]] = []
@@ -1905,11 +2164,39 @@ def _extract_dxf_plan_profile(
         by_y: dict[int, list[tuple[float, float, float]]] = defaultdict(list)
         for x, y, km_m in kp_candidates:
             by_y[round(y / 25.0) * 25].append((x, y, km_m))
-        kp_longest = max(by_y.values(), key=len)
-        kp_band = sorted(kp_longest, key=lambda entry: entry[0])
+        max_kp_band_len = max(len(b) for b in by_y.values())
+        candidate_bands = [b for b in by_y.values() if len(b) >= 0.9 * max_kp_band_len]
+        kp_longest = max(
+            candidate_bands,
+            key=lambda b: (
+                sum(1 for _, _, km_m in b if abs(km_m % 20.0) < 0.05),
+                len(b),
+            ),
+        )
+        l_min_kp = min(km_m for _, _, km_m in kp_longest)
+        l_max_kp = max(km_m for _, _, km_m in kp_longest)
+        disjoint_bands = sum(
+            1
+            for b in by_y.values()
+            if len(b) >= 4
+            and (
+                max(km_m for _, _, km_m in b) < l_min_kp - 100.0
+                or min(km_m for _, _, km_m in b) > l_max_kp + 100.0
+            )
+        )
+        if len(kp_longest) < 20 and len(kp_candidates) >= 25 and disjoint_bands >= 2:
+            kp_band = sorted(kp_candidates, key=lambda entry: (entry[2], entry[0]))
+        else:
+            kp_band = sorted(kp_longest, key=lambda entry: entry[0])
         kp_x_map = [(x, km_m) for x, _, km_m in kp_band]
         kp_band_y = statistics.median([y for _, y, _ in kp_band])
         sorted_stations = sorted({km_m for _, km_m in kp_x_map})
+        filtered_stations = _filter_station_outliers(sorted_stations)
+        if len(filtered_stations) != len(sorted_stations) and filtered_stations:
+            s_min, s_max = filtered_stations[0] - 0.5, filtered_stations[-1] + 0.5
+            kp_x_map = [(x, km_m) for x, km_m in kp_x_map if s_min <= km_m <= s_max]
+            kp_band = [(x, y, km_m) for x, y, km_m in kp_band if s_min <= km_m <= s_max]
+            sorted_stations = filtered_stations
 
         # 3) Zemin kotu bandı: x koordinatları KP bandıyla hizalı sayısal kot satırını bul
         # Öncelik: ZEMİN etiketine yakın bant veya en yüksek x-hizalamalı sayısal bant
@@ -1919,39 +2206,136 @@ def _extract_dxf_plan_profile(
             if txt.strip().upper() in {"ZEMİN", "ZEMIN", "ZEMİN KOTU", "GROUND"}
             and ("TABLO" in layer.upper() or x < kp_band[0][0])
         ]
+        excluded_y_hints = [
+            y
+            for _x, y, txt, _layer in items
+            if any(
+                bad in dossier_service.fold_tr(txt)
+                for bad in (
+                    "ara mesafe",
+                    "toplam mesafe",
+                    "yatay mesafe",
+                    "egik mesafe",
+                    "dusey mesafe",
+                    "kazi sinifi",
+                    "ozgul direnc",
+                )
+            )
+        ]
 
-        elev_bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
-        for x, y, txt, _ in items:
-            m_el = re.fullmatch(r"(-?\d{2,4}(?:[.,]\d{1,3})?)", txt.strip())
-            if not m_el:
-                continue
-            val = _parse_float(m_el.group(1))
-            if val is None or not (-200.0 <= val <= 5000.0):
-                continue
-            # KP bandındaki bir x ile hizalı mı?
-            if any(abs(x - kx) <= 5.0 for kx, _ in kp_x_map):
-                elev_bands[round(y / 20.0) * 20].append((x, val))
+        def _is_spacing_band(pts: list[tuple[float, float]]) -> bool:
+            if len(pts) < 10:
+                return False
+            vals = [v for _, v in pts]
+            small_cnt = sum(1 for v in vals if 0.5 <= v <= 25.0)
+            twenty_cnt = sum(1 for v in vals if abs(v - 20.0) < 0.05)
+            return small_cnt >= 0.8 * len(vals) and twenty_cnt >= 0.3 * len(vals)
+
+        def _collect_elev_bands(x_tol: float) -> dict[int, list[tuple[float, float]]]:
+            bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
+            for x, y, txt, _ in items:
+                m_el = re.fullmatch(r"(-?\d{2,4}(?:[.,]\d{1,3})?)", txt.strip())
+                if not m_el:
+                    continue
+                val = _parse_float(m_el.group(1))
+                if val is None or not (-200.0 <= val <= 5000.0):
+                    continue
+                if any(abs(x - kx) <= x_tol for kx, _ in kp_x_map):
+                    bands[round(y / 20.0) * 20].append((x, val))
+            return bands
 
         chosen_elev_band: list[tuple[float, float]] = []
-        if elev_bands:
-            if zemin_y_hints:
-                # ZEMİN etiketine dikey olarak en yakın (en az 10 nokta içeren) bandı seç
-                valid_bands = [(yb, pts) for yb, pts in elev_bands.items() if len(pts) >= 10]
-                if valid_bands:
-                    chosen_elev_band = min(
-                        valid_bands,
-                        key=lambda kv: min(abs(kv[0] - zy) for zy in zemin_y_hints),
-                    )[1]
-            if not chosen_elev_band:
-                chosen_elev_band = max(elev_bands.values(), key=len)
+        chosen_x_tol = 5.0
+        use_interp_kp = False
+
+        # Oncelik A: ZEMIN etiketinin tam satirindaki [kx_min-50..kx_max+50] kot metinleri
+        if zemin_y_hints and len(kp_x_map) >= 2:
+            kx_min = min(kx for kx, _ in kp_x_map)
+            kx_max = max(kx for kx, _ in kp_x_map)
+            zemin_row_bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
+            for x, y, txt, _ in items:
+                if not (kx_min - 50.0 <= x <= kx_max + 50.0):
+                    continue
+                if not any(abs(y - zy) <= 45.0 for zy in zemin_y_hints):
+                    continue
+                m_el = re.fullmatch(r"(-?\d{2,4}(?:[.,]\d{1,3})?)", txt.strip())
+                if not m_el:
+                    continue
+                val = _parse_float(m_el.group(1))
+                if val is None or not (-200.0 <= val <= 5000.0):
+                    continue
+                yb = round(y / 20.0) * 20
+                if any(abs(yb - ey) <= 30.0 for ey in excluded_y_hints):
+                    continue
+                zemin_row_bands[yb].append((x, val))
+            zemin_valid = [
+                (yb, pts)
+                for yb, pts in zemin_row_bands.items()
+                if len(pts) >= 10 and not _is_spacing_band(pts)
+            ]
+            if zemin_valid:
+                chosen_elev_band = max(zemin_valid, key=lambda kv: len(kv[1]))[1]
+                use_interp_kp = True
+
+        if not chosen_elev_band:
+            elev_bands = _collect_elev_bands(chosen_x_tol)
+            filtered_elev_bands = {
+                yb: pts
+                for yb, pts in elev_bands.items()
+                if not any(abs(yb - ey) <= 30.0 for ey in excluded_y_hints)
+                and not _is_spacing_band(pts)
+            }
+            if not any(len(pts) >= 10 for pts in filtered_elev_bands.values()):
+                wide_bands = _collect_elev_bands(15.0)
+                wide_filtered = {
+                    yb: pts
+                    for yb, pts in wide_bands.items()
+                    if not any(abs(yb - ey) <= 30.0 for ey in excluded_y_hints)
+                    and not _is_spacing_band(pts)
+                }
+                if any(len(pts) >= 10 for pts in wide_filtered.values()):
+                    filtered_elev_bands = wide_filtered
+                    chosen_x_tol = 15.0
+
+            active_elev_bands = filtered_elev_bands or elev_bands
+            if active_elev_bands:
+                if zemin_y_hints:
+                    valid_bands = [(yb, pts) for yb, pts in active_elev_bands.items() if len(pts) >= 10]
+                    if valid_bands:
+                        closest_band = min(
+                            valid_bands,
+                            key=lambda kv: min(abs(kv[0] - zy) for zy in zemin_y_hints),
+                        )
+                        if min(abs(closest_band[0] - zy) for zy in zemin_y_hints) <= 60.0:
+                            chosen_elev_band = closest_band[1]
+                        else:
+                            chosen_elev_band = max(valid_bands, key=lambda kv: len(kv[1]))[1]
+                if not chosen_elev_band:
+                    chosen_elev_band = max(active_elev_bands.values(), key=len)
 
         if chosen_elev_band:
             station_elev_map: dict[float, float] = {}
             for ex, el_val in chosen_elev_band:
                 nearest_kp = min(kp_x_map, key=lambda kp_entry: abs(kp_entry[0] - ex))
-                if abs(nearest_kp[0] - ex) <= 5.0:
+                if abs(nearest_kp[0] - ex) <= (15.0 if use_interp_kp else chosen_x_tol):
                     station_elev_map[round(nearest_kp[1], 1)] = round(el_val, 2)
-            profile_points = sorted(station_elev_map.items(), key=lambda entry: entry[0])
+                elif use_interp_kp:
+                    st_m = _interp_dxf_kp(ex)
+                    if sorted_stations[0] - 50.0 <= st_m <= sorted_stations[-1] + 50.0:
+                        station_elev_map[
+                            round(max(sorted_stations[0], min(sorted_stations[-1], st_m)), 1)
+                        ] = round(el_val, 2)
+            # Yogun KP ciziminde (50+ istasyon) salt 10 m eksen izgarasi (<6 nokta) gelmisse ele
+            if (
+                len(sorted_stations) >= 50
+                and len(station_elev_map) < 6
+                and station_elev_map
+                and all(abs(el % 10.0) < 0.01 for el in station_elev_map.values())
+            ):
+                station_elev_map = {}
+            profile_points = _filter_elevation_outliers(
+                sorted(station_elev_map.items(), key=lambda entry: entry[0])
+            )
 
     if len(kp_x_map) >= 2 and kp_band_y is not None:
         raw_dxf_landmarks: list[tuple[float, str, str]] = []
@@ -2086,9 +2470,38 @@ def _extract_dxf_plan_profile(
         warnings=warnings,
         landmarks=dxf_landmarks,
     )
-    res["detected_project_name"] = dossier_service.extract_project_name_from_text(
+    ps_proj = (
+        dossier_service.extract_project_name_from_text(ps_text, max_lines=None)
+        if ps_text.strip()
+        else None
+    )
+    raw_proj = ps_proj or dossier_service.extract_project_name_from_text(
         full_text, max_lines=None
     )
+    res["detected_project_name"] = _fix_turkish_mojibake(raw_proj)
+    if not sorted_stations:
+        unresolved_xrefs: list[str] = []
+        for entity in msp:
+            if entity.dxftype() != "INSERT":
+                continue
+            bname = str(getattr(entity.dxf, "name", "") or "")
+            if not bname or bname.startswith("*"):
+                continue
+            try:
+                has_children = any(True for _ in entity.virtual_entities())
+            except Exception:
+                has_children = False
+            if not has_children and bname not in unresolved_xrefs:
+                unresolved_xrefs.append(bname)
+        if unresolved_xrefs:
+            res["warnings"].append(
+                f"Paftada harici XREF/blok eksik ({', '.join(unresolved_xrefs[:3])}); "
+                "KP/kot verileri dis dosyada olabilir. Lutfen PDF paftasini yukleyin."
+            )
+    if not profile_points and "anahtar plan" in dossier_service.fold_tr(full_text):
+        res["warnings"].append(
+            "Pafta Anahtar Plan / İndeks paftası görünüyor; zemin profil kotları yer almıyor."
+        )
     return res
 
 
@@ -2118,6 +2531,25 @@ def _validate_plan_profile_magic_bytes(ext: str, data: bytes) -> None:
             f"Dosya içeriği {ext} başlığı ile uyuşmuyor.",
             status_code=415,
         )
+
+
+def _extract_pdf_text_fitz(pdf_path: str) -> list[str] | None:
+    """Vektorel CAD PDF'lerinde sutun duzenini korumak icin PyMuPDF (fitz) metnini dondurur."""
+    try:
+        import fitz
+    except ImportError:
+        return None
+    try:
+        doc = fitz.open(pdf_path)
+    except Exception:
+        return None
+    try:
+        pages_text = [str(page.get_text("text") or "") for page in doc]
+    finally:
+        doc.close()
+    if sum(len(chunk.strip()) for chunk in pages_text) < 40:
+        return None
+    return pages_text
 
 
 def scan_plan_profile_upload(
@@ -2189,11 +2621,13 @@ def scan_plan_profile_upload(
                     )
                 with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as dxf_out:
                     dxf_tmp_path = dxf_out.name
+                dwg_size_mb = os.path.getsize(tmp_path) // (1024 * 1024)
+                dwg_timeout = max(60, min(240, 60 + int(dwg_size_mb)))
                 proc = subprocess.run(
                     [dwg2dxf, "-y", "-o", dxf_tmp_path, tmp_path],
                     capture_output=True,
                     text=True,
-                    timeout=60,
+                    timeout=dwg_timeout,
                 )
                 if (
                     proc.returncode != 0
@@ -2248,18 +2682,88 @@ def scan_plan_profile_upload(
             if sideways_parsed is not None:
                 return sideways_parsed
 
-        try:
-            pages = extract_text(tmp_path)
-        except ReportOcrError as exc:
-            raise AppError(exc.code, str(exc), status_code=422) from exc
+        fitz_pages = (
+            _extract_pdf_text_fitz(tmp_path)
+            if ext == ".pdf" and extract_text is _DEFAULT_EXTRACT_TEXT
+            else None
+        )
+        if fitz_pages is not None:
+            pages = []
+            page_count = len(fitz_pages)
+            default_source = "text-layer"
+            full_text = "\n".join(fitz_pages)
+        else:
+            try:
+                pages = extract_text(tmp_path)
+            except ReportOcrError as exc:
+                raise AppError(exc.code, str(exc), status_code=422) from exc
+            page_count = len(pages)
+            default_source = pages[0].source if pages else "pdf-text-layer"
+            full_text = "\n".join(page.text for page in pages)
 
-        full_text = "\n".join(page.text for page in pages)
         text_parsed = parse_plan_profile_text(
             full_text,
             max_section_length_m=max_section_length_m,
             max_elevation_diff_m=max_elevation_diff_m,
             file_name=safe_name,
         )
+        if fitz_pages is not None and text_parsed.get("elevation_point_count", 0) < 2:
+            try:
+                pypdf_pages = extract_text(tmp_path)
+            except ReportOcrError:
+                pypdf_pages = []
+            if pypdf_pages:
+                pypdf_text = "\n".join(page.text for page in pypdf_pages)
+                pypdf_parsed = parse_plan_profile_text(
+                    pypdf_text,
+                    max_section_length_m=max_section_length_m,
+                    max_elevation_diff_m=max_elevation_diff_m,
+                    file_name=safe_name,
+                )
+                if pypdf_parsed.get("elevation_point_count", 0) > text_parsed.get(
+                    "elevation_point_count", 0
+                ):
+                    fitz_meta = text_parsed.get("pipe_meta") or {}
+                    pypdf_meta = pypdf_parsed.get("pipe_meta") or {}
+                    merged_meta = {
+                        k: (
+                            fitz_meta[k]
+                            if fitz_meta.get(k) not in (None, "")
+                            else pypdf_meta.get(k)
+                        )
+                        for k in (
+                            "outside_diameter_mm",
+                            "wall_thickness_mm",
+                            "design_pressure_bar",
+                            "material_grade",
+                            "smys_mpa",
+                        )
+                    }
+                    pypdf_parsed["pipe_meta"] = merged_meta
+                    for ds in pypdf_parsed.get("draft_sections") or []:
+                        for k, v in merged_meta.items():
+                            ds[k] = v
+                    fitz_proj = dossier_service.extract_project_name_from_text(
+                        full_text, max_lines=None
+                    )
+                    if fitz_proj:
+                        pypdf_parsed["detected_project_name"] = fitz_proj
+                    if (
+                        text_parsed.get("strategy") == "auto_split"
+                        and pypdf_parsed.get("strategy") == "explicit"
+                        and len(pypdf_parsed.get("draft_sections") or []) == 1
+                    ):
+                        ds0 = pypdf_parsed["draft_sections"][0]
+                        sec_no = str(ds0.get("section_no") or "").strip()
+                        if sec_no and sec_no.lower() not in full_text.lower():
+                            pypdf_parsed["strategy"] = "auto_split"
+                            ds0["section_no"] = "K-01"
+                            s_kp = str(ds0.get("start_kp") or "")
+                            e_kp = str(ds0.get("end_kp") or "")
+                            ds0["description"] = (
+                                f"Plan-Profil Taslak Kesit K-01 (KP {s_kp} – {e_kp})"
+                            )
+                    text_parsed = pypdf_parsed
         if ext == ".pdf":
             cad_parsed = _extract_cad_plan_profile(
                 tmp_path,
@@ -2275,12 +2779,8 @@ def scan_plan_profile_upload(
 
     parsed = cad_parsed if cad_parsed is not None else text_parsed
     parsed["file_name"] = safe_name
-    parsed["page_count"] = len(pages)
-    parsed["extraction_method"] = (
-        "pdf-cad-vector"
-        if cad_parsed is not None
-        else (pages[0].source if pages else "pdf-text-layer")
-    )
+    parsed["page_count"] = page_count
+    parsed["extraction_method"] = "pdf-cad-vector" if cad_parsed is not None else default_source
     if not parsed.get("detected_project_name"):
         parsed["detected_project_name"] = dossier_service.extract_project_name_from_text(
             full_text, max_lines=None

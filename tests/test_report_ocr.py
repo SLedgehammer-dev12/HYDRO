@@ -2030,5 +2030,71 @@ class DocumentReadingImprovementsTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, ocr.ERROR_CANCELLED)
 
 
+class ScannedFormTableLayoutTests(unittest.TestCase):
+    """Sideways landscape detection & X-aligned table row reconstruction tests."""
+
+    def test_sideways_block_detection_and_upright_header_score(self) -> None:
+        sideways_blocks = [
+            ('24" MALATYA BRANŞMAN-2 DGBH', 0.95, [0.148, 0.413, 0.020, 0.241]),
+            ("BORU HATLARI İLE PETROL", 0.95, [0.181, 0.182, 0.012, 0.105]),
+            ("Test Bölüm No", 0.94, [0.285, 0.176, 0.012, 0.055]),
+            ("Test Bölüm Boyu", 0.94, [0.302, 0.176, 0.010, 0.068]),
+            ("DENGELEME İÇİN KAÇAK TEST RAPORU", 0.95, [0.200, 0.350, 0.022, 0.190]),
+        ]
+        self.assertTrue(ocr._vision_blocks_look_sideways(sideways_blocks))
+
+        upright_ok = [
+            ('24" MALATYA BRANŞMAN-2 DGBH', 0.95, [0.35, 0.83, 0.24, 0.018]),
+            ("BORU HATLARI İLE PETROL", 0.95, [0.18, 0.80, 0.12, 0.012]),
+            ("DENGELEME İÇİN KAÇAK TEST RAPORU", 0.95, [0.35, 0.74, 0.20, 0.018]),
+            ("Test Bölüm No", 0.94, [0.17, 0.70, 0.08, 0.012]),
+            ("Zaman", 0.94, [0.15, 0.60, 0.05, 0.010]),
+            ("BOT-FRM-İNB-001-018", 0.92, [0.12, 0.04, 0.12, 0.010]),
+        ]
+        upright_upside_down = [
+            ('24" MALATYA BRANŞMAN-2 DGBH', 0.95, [0.35, 0.15, 0.24, 0.018]),
+            ("BORU HATLARI İLE PETROL", 0.95, [0.68, 0.18, 0.12, 0.012]),
+            ("DENGELEME İÇİN KAÇAK TEST RAPORU", 0.95, [0.35, 0.24, 0.20, 0.018]),
+            ("Test Bölüm No", 0.94, [0.70, 0.28, 0.08, 0.012]),
+            ("Zaman", 0.94, [0.75, 0.39, 0.05, 0.010]),
+            ("BOT-FRM-İNB-001-018", 0.92, [0.75, 0.94, 0.12, 0.010]),
+        ]
+        self.assertFalse(ocr._vision_blocks_look_sideways(upright_ok))
+        self.assertGreater(
+            ocr._vision_upright_header_score(upright_ok),
+            ocr._vision_upright_header_score(upright_upside_down),
+        )
+
+    def test_vision_blocks_to_text_aligns_time_rows_and_pig_runs(self) -> None:
+        blocks = [
+            # 016 Pig run row (all on same y-band)
+            ("ÇİFT YÖNLÜ FIRÇALI PİG", 0.95, [0.10, 0.72, 0.15, 0.010]),
+            ("22.05.2026", 0.95, [0.27, 0.721, 0.07, 0.010]),
+            ("07:30", 0.95, [0.36, 0.720, 0.04, 0.010]),
+            ("22.05.2026", 0.95, [0.43, 0.720, 0.07, 0.010]),
+            ("10:00", 0.95, [0.52, 0.721, 0.04, 0.010]),
+            ("SAĞLAM - TEMİZ", 0.94, [0.68, 0.721, 0.11, 0.010]),
+            # 017 sparse filling rows: row 0 misses Delta (0.40) and Total (0.47), only Meter + Temp + Note
+            ("08:00", 0.97, [0.215, 0.626, 0.037, 0.010]),
+            ("5.587", 0.96, [0.316, 0.626, 0.033, 0.009]),
+            ("13", 0.95, [0.590, 0.625, 0.020, 0.009]),
+            ("Dolum Başladı", 0.95, [0.725, 0.625, 0.080, 0.009]),
+            ("09:00", 0.97, [0.217, 0.614, 0.035, 0.009]),
+            ("5.657", 0.96, [0.315, 0.612, 0.035, 0.010]),
+            ("70", 0.96, [0.400, 0.613, 0.018, 0.009]),
+            ("70", 0.96, [0.466, 0.613, 0.018, 0.009]),
+            ("13", 0.95, [0.590, 0.613, 0.020, 0.009]),
+            ("1. Pig Gönderildi", 0.95, [0.721, 0.612, 0.092, 0.009]),
+        ]
+        text = ocr._vision_blocks_to_text(blocks)
+        lines = text.splitlines()
+        self.assertIn(
+            "ÇİFT YÖNLÜ FIRÇALI PİG | 22.05.2026 | 07:30 | 22.05.2026 | 10:00 | SAĞLAM - TEMİZ",
+            lines,
+        )
+        self.assertIn("08:00 | 5.587 |  |  | 13 | Dolum Başladı", lines)
+        self.assertIn("09:00 | 5.657 | 70 | 70 | 13 | 1. Pig Gönderildi", lines)
+
+
 if __name__ == "__main__":
     unittest.main()

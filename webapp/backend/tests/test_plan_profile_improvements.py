@@ -1,0 +1,341 @@
+"""Regression tests for P0/P1 plan-profile parser improvements."""
+
+from __future__ import annotations
+
+import io
+import re
+
+import ezdxf
+import pytest
+
+from app.services.plan_profile import (
+    _extract_pipe_meta,
+    _filter_elevation_outliers,
+    _filter_station_outliers,
+    parse_plan_profile_text,
+    scan_plan_profile_upload,
+)
+
+
+def test_dxf_zero_handle_recovery_and_anahtar_plan_warning() -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ANAHTAR PLAN - PAFTA INDEKSI", dxfattribs={"insert": (0, 200)})
+    msp.add_text("PAFTA 1: 0+000 - 4+000", dxfattribs={"insert": (0, 100)})
+    msp.add_text("PAFTA 2: 4+000 - 8+000", dxfattribs={"insert": (1000, 100)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    raw_lines = buf.getvalue().splitlines()
+    # Inject LibreDWG-style Invalid handle 0 on LAYER table entry
+    injected = False
+    for idx in range(0, len(raw_lines) - 1, 2):
+        if raw_lines[idx].strip() == "0" and raw_lines[idx + 1].strip() == "LAYER":
+            for j in range(idx + 2, min(len(raw_lines) - 1, idx + 12), 2):
+                if raw_lines[j].strip() == "5":
+                    raw_lines[j + 1] = "0"
+                    injected = True
+                    break
+        if injected:
+            break
+    assert injected
+
+    payload = ("\n".join(raw_lines) + "\n").encode("utf-8")
+    res = scan_plan_profile_upload(file_name="key_plan.dxf", stream=io.BytesIO(payload))
+    assert res["extraction_method"] == "dxf-ezdxf"
+    assert res["elevation_point_count"] == 0
+    assert any("Anahtar Plan" in w for w in res["warnings"])
+
+
+def test_dxf_paperspace_antet_overrides_modelspace_crossing() -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text('Mevcut 24" İskenderun DGBH', dxfattribs={"insert": (0, 300)})
+    for idx in range(5):
+        msp.add_text(f"{16 + idx}+000", dxfattribs={"insert": (idx * 1000.0, -455.0)})
+        msp.add_text(f"{120.0 + idx * 10:.2f}", dxfattribs={"insert": (idx * 1000.0, -604.0)})
+
+    ps = doc.layouts.new("PP-06")
+    ps.add_text('DÖRTYOL FSRU 30" DOĞAL GAZ BORU HATTI', dxfattribs={"insert": (10, 100)})
+    ps.add_text("ÇAP : 30'' API 5L X65", dxfattribs={"insert": (10, 80)})
+    ps.add_text("11.1 mm et kalınlığı", dxfattribs={"insert": (10, 60)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    res = scan_plan_profile_upload(
+        file_name="dortyol_pp06.dxf",
+        stream=io.BytesIO(buf.getvalue().encode("utf-8")),
+    )
+    meta = res["pipe_meta"]
+    assert meta["outside_diameter_mm"] == pytest.approx(762.0)
+    assert meta["wall_thickness_mm"] == pytest.approx(11.1)
+    assert "X65" in meta["material_grade"]
+    assert meta["smys_mpa"] == pytest.approx(450.0)
+    assert res["detected_project_name"] == 'DÖRTYOL FSRU 30" DOĞAL GAZ BORU HATTI'
+
+
+def test_adjacent_chainages_do_not_truncate_kp_or_emit_fake_elevations() -> None:
+    sample_lines = [
+        "39.33  12.49 21+060.00  21+097.22  2041.055  2039.669",
+        "21+120.00  2038.120",
+        "21+500.00  2045.400",
+        "22+000.00  2052.100",
+        "23+000.00  2060.200",
+        "24+000.00  2068.500",
+        ".764  20.00  56+090.70  56+443.68  1234.992  1231.383",
+    ]
+    res_kgz6 = parse_plan_profile_text("\n".join(sample_lines[:6]))
+    stations_m = [pt["station_m"] for pt in res_kgz6["profile_points"]]
+    assert 1097.2 not in stations_m
+    assert 21097.2 in stations_m
+    assert all(el >= 2000.0 for pt in res_kgz6["profile_points"] for el in [pt["elevation_m"]])
+    assert res_kgz6["min_kp"] == "21+060"
+    assert res_kgz6["max_kp"] == "24+000"
+
+    res_kgz15 = parse_plan_profile_text(sample_lines[-1])
+    pts_15 = res_kgz15["profile_points"]
+    assert all(pt["station_m"] != pytest.approx(6443.7, abs=0.2) for pt in pts_15)
+    assert any(
+        pt["station_m"] == pytest.approx(56443.7, abs=0.2)
+        and pt["elevation_m"] == pytest.approx(1234.992, abs=0.01)
+        for pt in pts_15
+    )
+
+
+def test_elevation_outlier_filter_strips_spikes_and_preserves_valid_climb() -> None:
+    # 1858-1898m profile with 0.7m and 5000.0m bogus captures
+    noisy = [
+        (4000.0, 1858.9),
+        (4500.0, 1862.4),
+        (5000.0, 1871.2),
+        (5500.0, 0.7),
+        (6000.0, 1882.0),
+        (6500.0, 5000.0),
+        (7000.0, 1891.5),
+        (7500.0, 1898.0),
+    ]
+    cleaned = _filter_elevation_outliers(noisy)
+    elevs = [el for _, el in cleaned]
+    assert 0.7 not in elevs
+    assert 5000.0 not in elevs
+    assert min(elevs) == pytest.approx(1858.9)
+    assert max(elevs) == pytest.approx(1898.0)
+
+    # Genuine climb 120m -> 700m over 20 stations must be preserved intact
+    climb = [(40000.0 + i * 200.0, 120.0 + i * 30.0) for i in range(20)]
+    climb_out = _filter_elevation_outliers(climb)
+    assert len(climb_out) == len(climb)
+
+
+def test_grade_and_wall_thickness_and_od_variants() -> None:
+    # Spaced API-5L X 42 + value-first "5.20 mm w.t." + ÇAP : 8 ''
+    text_dwg = "\n".join(
+        [
+            "ÇAP : 8 ''",
+            '8" Line pipe, 5.20 mm w.t. ,PSL 2',
+            "API-5L X 42",
+        ]
+    )
+    m_dwg = _extract_pipe_meta(text_dwg)
+    assert m_dwg["outside_diameter_mm"] == pytest.approx(219.1)
+    assert m_dwg["wall_thickness_mm"] == pytest.approx(5.2)
+    assert "X42" in m_dwg["material_grade"]
+    assert m_dwg["smys_mpa"] == pytest.approx(290.0)
+
+    # Ignore false 'x14', support X46 (320 MPa), prefer Hat borusu 5.2 mm over Aras Nehri 7.1 mm
+    text_kgz = "\n".join(
+        [
+            "Detay 15x14 mm",
+            "ÇAP: 10''",
+            "API-5L X46 PSL2 Özel geçiş bo. 5.6 mm et kalınlıklı",
+            "Aras Nehri , 7.1 mm et kalınlık.",
+            "Hat borusu,5.2 mm et kalınlıklı",
+            "DOĞAL GAZ BORU HATTI 24\"",
+            "API 5L X42",
+        ]
+    )
+    m_kgz = _extract_pipe_meta(text_kgz)
+    assert m_kgz["outside_diameter_mm"] == pytest.approx(273.1)
+    assert m_kgz["wall_thickness_mm"] == pytest.approx(5.2)
+    assert "X42" in m_kgz["material_grade"]
+
+    m_x46 = _extract_pipe_meta("x14 plaka\nAPI-5L X46 PSL2")
+    assert "X46" in m_x46["material_grade"]
+    assert m_x46["smys_mpa"] == pytest.approx(320.0)
+
+
+def test_isolated_outlier_station_cluster_trimmed() -> None:
+    stations = [0.0, 20.0] + [16000.0 + i * 20.0 for i in range(12)]
+    trimmed = _filter_station_outliers(stations)
+    assert trimmed[0] == pytest.approx(16000.0)
+    assert trimmed[-1] == pytest.approx(16220.0)
+    assert 0.0 not in trimmed
+
+    # Real 16000+16163.19-like text with stray 0+786.26 note
+    lines = ["0+786.26  46.84"] + [f"16+{i * 20:03d}  {13.0 + i:.2f}" for i in range(10)]
+    res = parse_plan_profile_text("\n".join(lines), max_section_length_m=4000.0)
+    assert res["min_kp"] == "16+000"
+    assert res["max_kp"] == "16+180"
+    assert len(res["draft_sections"]) == 1
+
+
+def test_dxf_sortentstable_blkreff_recovery_and_xref_warning() -> None:
+    doc = ezdxf.new("R2010")
+    doc.blocks.new("MISSING_XREF_DGN")
+    msp = doc.modelspace()
+    msp.add_blockref("MISSING_XREF_DGN", insert=(0, 0))
+    msp.add_text("KAĞIZMAN İLÇESİ DOĞAL GAZ BORU HATTI", dxfattribs={"insert": (0, 200)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    lines = buf.getvalue().splitlines()
+    # Inject corrupt {BLKREFS 331 group inside BLOCK_RECORD _Model_Space and broken SORTENTSTABLE
+    out_lines: list[str] = []
+    injected_blkref = False
+    for i in range(0, len(lines) - 1, 2):
+        code, val = lines[i].strip(), lines[i + 1].strip()
+        out_lines.extend([lines[i], lines[i + 1]])
+        if not injected_blkref and code == "2" and val == "*Model_Space":
+            out_lines.extend(["102", "{BLKREFS", "331", "190", "102", "}"])
+            injected_blkref = True
+    # Append invalid SORTENTSTABLE (two consecutive 331 codes) before final EOF
+    assert out_lines[-2].strip() == "0" and out_lines[-1].strip() == "EOF"
+    corrupt_sort = ["0", "SORTENTSTABLE", "5", "FFFF", "331", "10", "331", "20"]
+    final_lines = out_lines[:-2] + corrupt_sort + out_lines[-2:]
+
+    res = scan_plan_profile_upload(
+        file_name="corrupt_sort.dxf",
+        stream=io.BytesIO(("\n".join(final_lines) + "\n").encode("utf-8")),
+    )
+    assert res["extraction_method"] == "dxf-ezdxf"
+    assert any("XREF" in w for w in res["warnings"])
+
+
+def test_dxf_elev_excludes_ara_mesafe_and_picks_round_kp_band() -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ZEMİN", dxfattribs={"insert": (-500, 100)})
+    msp.add_text("ARA MESAFE", dxfattribs={"insert": (-500, 500)})
+
+    # Band 1: 12 round 20m KPs at y=1000
+    for idx in range(12):
+        x = idx * 100.0
+        msp.add_text(f"24+{idx * 20:03d}.000", dxfattribs={"insert": (x, 1000.0)})
+        # Spacing row near ARA MESAFE (y=500): all 20.00 / 12.50
+        msp.add_text("20.00" if idx % 3 else "12.50", dxfattribs={"insert": (x, 500.0)})
+        # True terrain elevation row at y=2800 (above ZEMIN hint by >60 units, slightly offset in x=x+8)
+        msp.add_text(f"{2025.0 + idx:.2f}", dxfattribs={"insert": (x + 8.0, 2800.0)})
+
+    # Band 2: 13 slanted KPs at y=850 (1 more item, not multiples of 20)
+    for idx in range(13):
+        msp.add_text(f"24+{648 + idx * 17:03d}.707", dxfattribs={"insert": (idx * 90.0, 850.0)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    res = scan_plan_profile_upload(
+        file_name="24_28_test.dxf",
+        stream=io.BytesIO(buf.getvalue().encode("utf-8")),
+    )
+    assert res["min_kp"] == "24+000"
+    assert res["max_kp"] == "24+220"
+    ds0 = res["draft_sections"][0]
+    assert ds0["lowest_elevation_m"] == pytest.approx(2025.0)
+    assert ds0["highest_elevation_m"] == pytest.approx(2036.0)
+
+
+def test_dxf_stepped_multi_y_kp_merging() -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ZEMİN", dxfattribs={"insert": (-200, -900)})
+    # Stepped KP bands: 3 bands with 9 stations each -> 27 total (0+000..4+000)
+    for step_idx in range(3):
+        y_kp = -1000.0 - step_idx * 300.0
+        y_el = y_kp - 100.0
+        for j in range(9):
+            km_m = step_idx * 1500.0 + j * 150.0
+            x = step_idx * 2000.0 + j * 150.0
+            km = int(km_m // 1000)
+            m_rem = km_m - km * 1000
+            msp.add_text(f"{km}+{m_rem:06.2f}", dxfattribs={"insert": (x, y_kp)})
+            msp.add_text(f"{110.0 + step_idx * 20 + j:.2f}", dxfattribs={"insert": (x, y_el)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    res = scan_plan_profile_upload(
+        file_name="stepped_0_4000.dxf",
+        stream=io.BytesIO(buf.getvalue().encode("utf-8")),
+    )
+    assert res["min_kp"] == "0+000"
+    assert res["max_kp"] == "4+200"
+    assert res["station_count"] == 27
+
+
+def test_x65m_grade_mojibake_fix_and_mevcut_project_filter() -> None:
+    from app.services import dossier as dossier_service
+    from app.services.plan_profile import _fix_turkish_mojibake
+
+    meta = _extract_pipe_meta("ÇAP : 40''  API X65M")
+    assert "X65" in meta["material_grade"]
+    assert meta["smys_mpa"] == pytest.approx(450.0)
+    assert meta["outside_diameter_mm"] == pytest.approx(1016.0)
+
+    assert _fix_turkish_mojibake("SÝLÝFKE ÝLÇESÝ") == "SİLİFKE İLÇESİ"
+
+    proj = dossier_service.extract_project_name_from_text(
+        "\n".join(
+            [
+                "MEVCUT DGBH",
+                'MEVCUT 8" PT1 DGBH',
+                "BORU HATTI İŞARETLERİ",
+                "ALİAĞA - ÜÇPINAR DOĞAL GAZ BORU HATTI",
+            ]
+        ),
+        max_lines=None,
+    )
+    assert proj == "ALİAĞA - ÜÇPINAR DOĞAL GAZ BORU HATTI"
+
+
+def test_numbered_note_exclusion_zemin_interp_and_unitless_wt_row() -> None:
+    from app.services import dossier as dossier_service
+
+    # Numbered DSİ/engineering notes must not be extracted as project title
+    note_only = "\n".join(
+        [
+            "2. DEVLET SU İŞLERİ 2. BÖLGE MÜDÜRLÜĞÜNÜN YAZISINDA BORU HATTININ TESİS EDİLMESİ BELİRTİLMİŞTİR.",
+            "EGE BÖLGESİ ALİAĞA DGBH PROJESİ",
+        ]
+    )
+    assert dossier_service.extract_project_name_from_text(note_only, max_lines=None) == (
+        "EGE BÖLGESİ ALİAĞA DGBH PROJESİ"
+    )
+
+    # DXF with unitless ET KALINLIĞI (mm) row and ZEMİN row whose x coordinates sit between KP ticks
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ÇAP : 40'' API X65M", dxfattribs={"insert": (-300, 300)})
+    msp.add_text("ET KALINLIĞI (mm)", dxfattribs={"insert": (-300, 100)})
+    msp.add_text("14.3", dxfattribs={"insert": (100, 108)})
+    msp.add_text("14.3", dxfattribs={"insert": (300, 108)})
+    msp.add_text("11.9", dxfattribs={"insert": (500, 108)})
+    msp.add_text("ZEMİN", dxfattribs={"insert": (-300, -200)})
+
+    # 12 KP stations at x = 0, 200, 400, ... (0+000 .. 2+200)
+    for idx in range(12):
+        km_m = idx * 200
+        msp.add_text(f"{km_m // 1000}+{km_m % 1000:03d}", dxfattribs={"insert": (idx * 200.0, 0.0)})
+        # Place terrain elevations at x shifted by +35 (outside x_tol=15) on ZEMIN row y=-215
+        msp.add_text(f"{320.0 + idx:.2f}", dxfattribs={"insert": (idx * 200.0 + 35.0, -215.0)})
+
+    buf = io.StringIO()
+    doc.write(buf)
+    res = scan_plan_profile_upload(
+        file_name="aliaga_unitless_wt.dxf",
+        stream=io.BytesIO(buf.getvalue().encode("utf-8")),
+    )
+    assert res["pipe_meta"]["wall_thickness_mm"] == pytest.approx(14.3)
+    assert res["elevation_point_count"] == 12
+    ds0 = res["draft_sections"][0]
+    assert ds0["lowest_elevation_m"] == pytest.approx(320.0)
+    assert ds0["highest_elevation_m"] == pytest.approx(331.0)
+
+

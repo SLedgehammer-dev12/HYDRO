@@ -429,13 +429,20 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
                         "volume_m3": nums_f[2],
                     }
                 )
-        elif re.match(r"^(?:boru\s*)?et\s*kalinligi\b", f) and ":" in line and idx + 2 < n_lines:
-            f1 = _fold(lines[idx + 1])
-            f2 = _fold(lines[idx + 2])
-            if "uzunluk" in f1 and "hacim" in f2:
-                wt_nums = re.findall(r"\d[\d.,]*", line.split(":", 1)[-1])
-                ln_nums = re.findall(r"\d[\d.,]*", lines[idx + 1].split(":", 1)[-1])
-                vl_nums = re.findall(r"\d[\d.,]*", lines[idx + 2].split(":", 1)[-1])
+        elif (
+            re.match(r"^(?:(?:boru\s*)?et\s*kalinligi|test\s*baslig[iı])\b", f)
+            and idx + 2 < n_lines
+        ):
+            step_offset = 0
+            if "test baslig" in f and not re.search(r"\d", line) and idx + 3 < n_lines:
+                step_offset = 1
+            wt_line = lines[idx + step_offset]
+            ln_line = lines[idx + step_offset + 1]
+            vl_line = lines[idx + step_offset + 2]
+            if (":" in wt_line or re.search(r"\d", wt_line)) and "uzunluk" in _fold(ln_line) and "hacim" in _fold(vl_line):
+                wt_nums = re.findall(r"\d[\d.,]*", wt_line.split(":", 1)[-1])
+                ln_nums = re.findall(r"\d[\d.,]*", ln_line.split(":", 1)[-1])
+                vl_nums = re.findall(r"\d[\d.,]*", vl_line.split(":", 1)[-1])
                 if wt_nums and ln_nums and vl_nums:
                     wt_v = _finite(parse_number(wt_nums[0], dot_decimal=use_dot))
                     ln_v = _finite(parse_number(ln_nums[0], dot_decimal=use_dot))
@@ -448,7 +455,7 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
                                 "volume_m3": vl_v,
                             }
                         )
-                    idx += 3
+                    idx += 3 + step_offset
                     continue
 
         if "test olcumleri" in f or ("boru ust" in f and "kot" in f):
@@ -472,6 +479,7 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
                 r"^(?:baslangic\s*nokta(?:s[iı])?|en\s*dusuk\s*nokta(?:s[iı])?|en\s*yuksek\s*nokta(?:s[iı])?|bitis\s*nokta(?:s[iı])?)\s*:"
             )
             if meas_point_rx.match(f):
+                point_label = _clean_text_value(line.split(":", 1)[0])
                 block_tokens: list[str] = [line.split(":", 1)[-1]]
                 look = idx + 1
                 while look < n_lines and look <= idx + 5:
@@ -506,7 +514,7 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
                             "max_smys_pct": nums_b[3] if len(nums_b) >= 4 else None,
                             "min_pressure_bar": nums_b[4] if len(nums_b) >= 5 else None,
                             "min_smys_pct": nums_b[5] if len(nums_b) >= 6 else None,
-                            "note": "",
+                            "note": point_label,
                         }
                     )
                 idx = look
@@ -733,6 +741,16 @@ def _map_filling_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, Any]]
                 "water_pressure_bar": None,
                 "note": str(ent.get("notes") or ""),
             }
+        elif has_meter_col and len(nums) == 2 and nums[0] >= 100.0 and 0.0 < nums[1] <= 45.0:
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "meter_reading_m3": nums[0],
+                "delta_volume_m3": None,
+                "total_volume_m3": None,
+                "water_inlet_temp_c": nums[1],
+                "water_pressure_bar": None,
+                "note": str(ent.get("notes") or ""),
+            }
         elif has_meter_col and len(nums) == 4 and nums[0] < 100.0:
             row = {
                 "time_str": str(ent.get("time_str") or ""),
@@ -774,6 +792,16 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
     for ent in list(entries)[:MAX_TABLE_ROWS]:
         slots = ent.get("slots")
         if isinstance(slots, list) and len(slots) >= 12:
+            avg_soil_s = slots[10]
+            avg_pipe_s = slots[11]
+            if (
+                avg_soil_s is not None
+                and avg_pipe_s is not None
+                and abs(float(avg_soil_s)) < 1e-6
+                and abs(float(avg_pipe_s)) < 1e-6
+            ):
+                avg_soil_s = None
+                avg_pipe_s = None
             row: dict[str, Any] = {
                 "time_str": str(ent.get("time_str") or ""),
                 "pressure_bar": _normalize_monitoring_pressure(slots[0]),
@@ -786,8 +814,27 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
                 "pipe_3_c": slots[7],
                 "soil_4_c": slots[8],
                 "pipe_4_c": slots[9],
-                "avg_soil_c": slots[10],
-                "avg_pipe_c": slots[11],
+                "avg_soil_c": avg_soil_s,
+                "avg_pipe_c": avg_pipe_s,
+                "note": str(ent.get("notes") or ""),
+            }
+        elif isinstance(slots, list) and 6 <= len(slots) < 12:
+            mid = list(slots[2:-1])
+            last_v = slots[-1]
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "pressure_bar": _normalize_monitoring_pressure(slots[0]),
+                "ambient_temp_c": slots[1],
+                "soil_1_c": mid[0] if len(mid) >= 1 else None,
+                "pipe_1_c": mid[1] if len(mid) >= 2 else None,
+                "soil_2_c": mid[2] if len(mid) >= 3 else None,
+                "pipe_2_c": mid[3] if len(mid) >= 4 else None,
+                "soil_3_c": mid[4] if len(mid) >= 5 else None,
+                "pipe_3_c": mid[5] if len(mid) >= 6 else None,
+                "soil_4_c": mid[6] if len(mid) >= 7 else None,
+                "pipe_4_c": mid[7] if len(mid) >= 8 else None,
+                "avg_soil_c": None,
+                "avg_pipe_c": last_v if (last_v is not None and abs(float(last_v)) > 1e-6) else None,
                 "note": str(ent.get("notes") or ""),
             }
         else:
@@ -849,18 +896,49 @@ def _map_pressurization_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str
     )
     rows: list[dict[str, Any]] = []
     for ent in list(entries)[:MAX_TABLE_ROWS]:
-        nums = [float(n) for n in (ent.get("nums") or [])]
         raw_note = str(ent.get("notes") or "").strip()
         clean_note = "" if (raw_note and footer_re.search(_fold(raw_note))) else raw_note
-        row = {
-            "time_str": str(ent.get("time_str") or ""),
-            "p_initial_bar": nums[0] if len(nums) >= 1 else None,
-            "p_final_bar": nums[1] if len(nums) >= 2 else None,
-            "step_water_m3": nums[2] if len(nums) >= 3 else None,
-            "total_water_m3": nums[3] if len(nums) >= 4 else None,
-            "water_temp_c": nums[4] if len(nums) >= 5 else None,
-            "note": clean_note,
-        }
+        slots = ent.get("slots")
+        if isinstance(slots, list) and len(slots) >= 4:
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "p_initial_bar": slots[0],
+                "p_final_bar": slots[1],
+                "step_water_m3": slots[2],
+                "total_water_m3": slots[3],
+                "water_temp_c": slots[4] if len(slots) >= 5 else None,
+                "note": clean_note,
+            }
+            rows.append(row)
+            continue
+
+        nums = [float(n) for n in (ent.get("nums") or [])]
+        if (
+            len(nums) == 4
+            and nums[0] >= 5.0
+            and nums[1] < 5.0
+            and nums[2] < 10.0
+            and 5.0 <= nums[3] <= 55.0
+        ):
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "p_initial_bar": None,
+                "p_final_bar": nums[0],
+                "step_water_m3": nums[1],
+                "total_water_m3": nums[2],
+                "water_temp_c": nums[3],
+                "note": clean_note,
+            }
+        else:
+            row = {
+                "time_str": str(ent.get("time_str") or ""),
+                "p_initial_bar": nums[0] if len(nums) >= 1 else None,
+                "p_final_bar": nums[1] if len(nums) >= 2 else None,
+                "step_water_m3": nums[2] if len(nums) >= 3 else None,
+                "total_water_m3": nums[3] if len(nums) >= 4 else None,
+                "water_temp_c": nums[4] if len(nums) >= 5 else None,
+                "note": clean_note,
+            }
         rows.append(row)
     return rows
 

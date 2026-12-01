@@ -32,6 +32,7 @@ import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
@@ -3164,14 +3165,153 @@ def _vision_pair_row(
     return pairs
 
 
+_VISION_TIME_CELL_RE: Final[re.Pattern[str]] = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?$")
+_VISION_DT_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b)"
+)
+_VISION_CELL_PROSE_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-zÇĞİÖŞÜçğıöşü]{3,}")
+_VISION_HEADER_KW: Final[tuple[str, ...]] = (
+    "proje",
+    "botas",
+    "raporu",
+    "test bolum",
+    "zaman",
+    "tarih",
+    "boru hatlari",
+)
+_VISION_FOOTER_KW: Final[tuple[str, ...]] = ("imza", "rev.", "bot-frm", "camscanner")
+
+
+def _vision_blocks_look_sideways(blocks: Sequence[tuple[str, float, Sequence[float]]]) -> bool:
+    """Return True when Vision boxes are predominantly vertical (landscape form scanned sideways)."""
+
+    ratios: list[float] = []
+    tall = 0
+    wide = 0
+    for text, _, box in blocks:
+        if len(str(text).strip()) < 5 or len(box) < 4:
+            continue
+        w = float(box[2])
+        h = float(box[3])
+        if w <= 0:
+            continue
+        ratio = h / w
+        ratios.append(ratio)
+        if ratio > 1.2:
+            tall += 1
+        elif ratio < 0.8:
+            wide += 1
+    if len(ratios) < 5:
+        return False
+    return tall > wide * 2 and statistics.median(ratios) > 1.1
+
+
+def _vision_upright_header_score(blocks: Sequence[tuple[str, float, Sequence[float]]]) -> float:
+    """Score upright orientation by checking whether headers sit in the upper half and footers below."""
+
+    score = 0.0
+    for text, _, box in blocks:
+        if len(box) < 4:
+            continue
+        folded = _fold(str(text)).lower()
+        y_center = float(box[1]) + float(box[3]) * 0.5
+        in_top_half = y_center > 0.50
+        for kw in _VISION_HEADER_KW:
+            if kw in folded:
+                score += 2.0 if in_top_half else -1.0
+        for kw in _VISION_FOOTER_KW:
+            if kw in folded:
+                score += -2.0 if in_top_half else 1.0
+    return score
+
+
+def _classify_time_series_band(
+    band: Sequence[dict[str, Any]],
+) -> tuple[int, list[dict[str, Any]]] | None:
+    """Return (time_item_index, payload_items) when a row starts with a clock cell and has >=2 items."""
+
+    if len(band) < 2:
+        return None
+    if _VISION_TIME_CELL_RE.fullmatch(band[0]["text"].strip()):
+        return 0, list(band[1:])
+    if len(band) >= 3 and _VISION_TIME_CELL_RE.fullmatch(band[1]["text"].strip()):
+        first_txt = band[0]["text"].strip()
+        if re.fullmatch(r"\d{1,3}[.)]?", first_txt) or _VISION_DATE_RE.fullmatch(first_txt):
+            return 1, list(band[2:])
+    return None
+
+
+def _is_table_numeric_cell(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or _VISION_UNIT_ONLY_RE.match(stripped) or _VISION_PUNCTUATION_ONLY_RE.match(stripped):
+        return False
+    if _VISION_CELL_PROSE_RE.search(stripped):
+        return False
+    return any(ch.isdigit() for ch in stripped) or stripped in {"-", "—"}
+
+
+def _cluster_x_centers(centers: Sequence[float], tol: float = 0.018) -> list[float]:
+    if not centers:
+        return []
+    clusters: list[list[float]] = []
+    for cx in sorted(centers):
+        if clusters and abs(cx - (sum(clusters[-1]) / len(clusters[-1]))) <= tol:
+            clusters[-1].append(cx)
+        else:
+            clusters.append([cx])
+    return [sum(c) / len(c) for c in clusters]
+
+
+def _format_time_series_band(
+    time_text: str,
+    payload_items: Sequence[dict[str, Any]],
+    col_centers: Sequence[float],
+) -> str:
+    if not col_centers:
+        cells = [time_text, *(it["text"].strip() for it in payload_items if it["text"].strip())]
+        return " | ".join(cells)
+    slots = [""] * len(col_centers)
+    notes: list[str] = []
+    for item in payload_items:
+        txt = item["text"].strip()
+        if not txt or _VISION_PUNCTUATION_ONLY_RE.match(txt) or _VISION_UNIT_ONLY_RE.match(txt):
+            continue
+        if _VISION_CELL_PROSE_RE.search(txt) and len(txt) >= 6:
+            notes.append(txt)
+            continue
+        cx = float(item["x"]) + float(item["w"]) * 0.5
+        best_idx = min(range(len(col_centers)), key=lambda idx: abs(cx - col_centers[idx]))
+        if abs(cx - col_centers[best_idx]) <= 0.024:
+            if not slots[best_idx]:
+                slots[best_idx] = txt
+            else:
+                notes.append(txt)
+        else:
+            notes.append(txt)
+    line = f"{time_text} | " + " | ".join(slots)
+    if notes:
+        line += " | " + " ".join(notes)
+    return line
+
+
+def _is_pig_run_band(band: Sequence[dict[str, Any]]) -> bool:
+    if len(band) < 3 or _classify_time_series_band(band) is not None:
+        return False
+    dt_count = sum(len(_VISION_DT_TOKEN_RE.findall(it["text"])) for it in band)
+    return dt_count >= 2
+
+
 def _vision_blocks_to_text(blocks: Sequence[tuple[str, float, Sequence[float]]]) -> str:
-    """Build label/value lines from Vision blocks using their bounding boxes.
+    """Build label/value and table lines from Vision blocks using their bounding boxes.
 
     Kurumsal formlarda etiket ve deger ayri hucrelerdedir; Vision bunlari
     ayri metin bloklari olarak dondurur. Bloklar once form satirlarina
-    (dar dikey tolerans) ayrilir, sonra her satirda etiketler sag
-    taraflarindaki degerlerle ``etiket : deger`` biciminde eslesir.
-    Boylece mevcut satir tabanli alan ayristirici degismeden calisir.
+    (dar dikey tolerans) ayrilir:
+    - Zaman serisi tablo satirlari X-koordinatina gore sutun yuvalarina
+      oturtulup ``saat | c1 | c2 | ...`` seklinde yazilir.
+    - Pig atilis/alis tablo satirlari tek satirda ``|`` ile birlestirilir.
+    - Diger satirlarda etiketler sag taraflarindaki degerlerle
+      ``etiket : deger`` biciminde eslesir.
     """
 
     items = [
@@ -3189,8 +3329,33 @@ def _vision_blocks_to_text(blocks: Sequence[tuple[str, float, Sequence[float]]])
     if not items:
         return ""
 
+    bands = _vision_row_bands(items)
+    time_band_info: dict[int, tuple[int, list[dict[str, Any]]]] = {}
+    for b_idx, band in enumerate(bands):
+        parsed_tb = _classify_time_series_band(band)
+        if parsed_tb is not None:
+            time_band_info[b_idx] = parsed_tb
+
+    col_centers: list[float] = []
+    if len(time_band_info) >= 2:
+        centers = [
+            float(it["x"]) + float(it["w"]) * 0.5
+            for _, payload in time_band_info.values()
+            for it in payload
+            if _is_table_numeric_cell(it["text"]) and len(it["text"].strip().split()) == 1
+        ]
+        col_centers = _cluster_x_centers(centers)
+
     lines: list[str] = []
-    for band in _vision_row_bands(items):
+    for b_idx, band in enumerate(bands):
+        if len(time_band_info) >= 2 and b_idx in time_band_info:
+            t_idx, payload_items = time_band_info[b_idx]
+            lines.append(_format_time_series_band(band[t_idx]["text"].strip(), payload_items, col_centers))
+            continue
+        if _is_pig_run_band(band):
+            lines.append(" | ".join(it["text"].strip() for it in band if it["text"].strip()))
+            continue
+
         emitted: set[int] = set()
         for label, value in _vision_pair_row(band):
             emitted.add(id(label))
@@ -3243,31 +3408,55 @@ def _run_vision(image: Any, *, language: str | None = None) -> tuple[str, float 
     if not isinstance(image, Image.Image):
         image = Image.open(image)
 
-    warning = ""
     preferred_languages = _resolve_vision_languages(language)
-    try:
-        blocks = ocrmac.OCR(
-            image,
-            recognition_level="accurate",
-            language_preference=preferred_languages,
-        ).recognize()
-    except ValueError:
-        # Dil listesi bu macOS surumunde desteklenmiyorsa varsayilanla dene.
+
+    def _invoke_vision(target_img: Any) -> tuple[list[Any], str]:
+        warn_local = ""
         try:
-            blocks = ocrmac.OCR(image, recognition_level="accurate").recognize()
+            res_blocks = ocrmac.OCR(
+                target_img,
+                recognition_level="accurate",
+                language_preference=preferred_languages,
+            ).recognize()
+        except ValueError:
+            # Dil listesi bu macOS surumunde desteklenmiyorsa varsayilanla dene.
+            try:
+                res_blocks = ocrmac.OCR(target_img, recognition_level="accurate").recognize()
+            except Exception as exc:
+                raise ReportOcrError(
+                    "macOS Vision OCR calistirilamadi.",
+                    ERROR_OCR_UNAVAILABLE,
+                    detail=str(exc),
+                ) from exc
+            warn_local = "macOS Vision Turkce dil tercihini kabul etmedi; varsayilan dil kullanildi."
         except Exception as exc:
             raise ReportOcrError(
                 "macOS Vision OCR calistirilamadi.",
                 ERROR_OCR_UNAVAILABLE,
                 detail=str(exc),
             ) from exc
-        warning = "macOS Vision Turkce dil tercihini kabul etmedi; varsayilan dil kullanildi."
-    except Exception as exc:
-        raise ReportOcrError(
-            "macOS Vision OCR calistirilamadi.",
-            ERROR_OCR_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
+        return res_blocks, warn_local
+
+    blocks, warning = _invoke_vision(image)
+
+    if _vision_blocks_look_sideways(blocks) and isinstance(image, Image.Image):
+        upright_candidates: list[tuple[float, list[Any], str]] = []
+        for angle in (-90, -270):
+            try:
+                rotated = image.rotate(angle, expand=True)
+                cand_blocks, cand_warn = _invoke_vision(rotated)
+            except ReportOcrError:
+                continue
+            if cand_blocks and not _vision_blocks_look_sideways(cand_blocks):
+                score = _vision_upright_header_score(cand_blocks)
+                upright_candidates.append((score, cand_blocks, cand_warn))
+        if upright_candidates:
+            upright_candidates.sort(key=lambda item: item[0], reverse=True)
+            _, blocks, cand_warn = upright_candidates[0]
+            warning = _join_warning(
+                cand_warn or warning,
+                "Sayfa yatay tarandigi icin otomatik dondurulerek okundu.",
+            )
 
     text = _vision_blocks_to_text(blocks)
     confidences = [float(confidence) for _, confidence, _ in blocks]
