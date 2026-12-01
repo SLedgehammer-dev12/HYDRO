@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.8.0 - 2026-12-01
+
+### Added & Changed
+
+- **Asenkron Plan-Profil Tarama Kuyruğu & Frontend Polling (`plan_profile_queue.py`, `api/projects.py`, `main.py`, `api.ts`)**:
+  - `POST /api/projects/plan-profile/scan` için `async_mode=true` form alanı veya `Prefer: respond-async` başlığıyla `202 Accepted` döndüren sınırlı süreç-içi iş kuyruğu (`PlanProfileScanQueue`) ve workspace yalıtımlı `GET /api/projects/plan-profile/scan-jobs/{job_id}` sorgu ucu eklendi.
+  - `.dwg`, `.dxf` ve `> 10 MB` yüklemelerde `api.scanPlanProfile` şeffaf arka plan polling akışına geçirildi.
+- **Plan-Profil Güvenlik & Saha Doğruluk Korumaları (`plan_profile.py`)**:
+  - Eksik tasarım basıncı (`design_pressure_bar`) için sessiz `80.0 bar` varsayılanı kaldırılıp `None` + açık tarama uyarısına çekildi (`_warn_missing_design_pressure`).
+  - MicroStation (`.dgn`) yüklemelerine `415 unsupported_format` ile PDF/DWG/DXF dışa aktarım yönlendirmesi ve standart ~4 km paftalarda komşu pafta KP taşması (`> 4200 m`) kırpımı (`_trim_neighbor_sheet_kp_overflow`) eklendi (`test_plan_profile_improvements.py`: 15 test; backend `328 passed`).
+- **Rapor & Sözleşme Senkronu (`docs/analysis_report_v7.md`, `openapi.json`, `api_contract.md`, `DURUM.md`)**:
+  - v7 analiz raporu canlı kod/test kanıtlarıyla uzlaştırıldı ve OpenAPI yüzeyi `100 path / 117 operation` olarak güncellendi.
+
 ## 2.7.0 - 2026-12-01
 
 ### Added & Changed

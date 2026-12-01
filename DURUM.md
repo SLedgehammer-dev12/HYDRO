@@ -3,8 +3,8 @@
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
 > **Son güncelleme:** 2026-12-01
-> **Dal:** `main` (`v2.7.0` — Taranmış PDF OCR Doğruluğu, Plan-Profil Pafta İyileştirmesi & Güvenlik Sertleştirmesi)
-> **Son commit:** `hidrostatik-test-v2.7.0` (`v2.7.0` — Yatay `018`/`021` Otomatik Döndürme, X-Hizalı Tablo Slotları, BOTAŞ Form Onarımları & 74-Pafta Plan-Profil Denetimi)
+> **Dal:** `main` (`v2.8.0` — Asenkron Plan-Profil Tarama Kuyruğu & Güvenlik/Doğruluk Korumaları)
+> **Son commit:** `hidrostatik-test-v2.8.0` (`v2.8.0` — Sınırlı Asenkron Plan-Profil Kuyruğu, DP/`None` Koruması, `.dgn` Yönlendirmesi & Komşu Pafta KP Kırpımı)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.7.0` / `2.7.0` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.8.0` / `2.8.0` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
@@ -21,7 +21,7 @@
 | Alan | Durum | Kanıt |
 | --- | --- | --- |
 | Masaüstü uygulaması | Çalışıyor, kararlı (`hidrostatik_test/ui/*` kapsam dışı tutuldu) | `tests.test_report_ocr` **91 unittest PASS** (`1 skipped`); tam paket `python3 -m unittest discover`: **749 OK** (`skipped=1`, Tk testleri CI'da izole) |
-| Web backend (FastAPI) | Çalışıyor | **324 pytest PASS** (OCR/dossier/plan_profile regresyonları dahil), Alembic `0005`, `SAWarning=0`, `%84` kapsam ≥ `%80` kapısı, 99 OpenAPI path / 116 operation (`openapi.json`), `mypy` temiz |
+| Web backend (FastAPI) | Çalışıyor | **328 pytest PASS** (OCR/dossier/plan_profile regresyonları dahil), Alembic `0005`, `SAWarning=0`, `%84` kapsam ≥ `%80` kapısı, 100 OpenAPI path / 117 operation (`openapi.json`), `mypy` temiz |
 | Web frontend (React 19) | Çalışıyor | `npm run check:api`, `npm run lint` (0 hata, `jsx-a11y`), `npm test` (**96 Vitest / 27 dosya**), `npm run typecheck` + `npm run build` + `check:bundle` PASS (**`155,2 kB`** gzip ilk yükleme JS) |
 | Program İkon & Marka Sistemi | Hazır | Boru kesiti + su dalgası + manometre ikonu (`tools/generate_icons.py`, `assets/icons/*`, `webapp/frontend/public/*`, `<HydroLogo />`, PyInstaller/Inno Setup/Tkinter) |
 | Web Güncelleme Yöneticisi | Çalışıyor | `/api/update/*`, SHA-256 + fail-closed Ed25519 `.sig` doğrulama, `UpdateManagerModal`, macOS `.dmg` / Win `.exe`/`.zip` kurulum |

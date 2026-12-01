@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.7.0 (What's New)
+# Neler Yeni — HYDRO v2.8.0 (What's New)
 
-**Sürüm:** `v2.7.0` (`hidrostatik-test-v2.7.0`)  
+**Sürüm:** `v2.8.0` (`hidrostatik-test-v2.8.0`)  
 **Tarih:** 2026-12-01
+
+---
+
+### v2.8.0 Öne Çıkanlar
+- **Asenkron Plan-Profil Tarama Kuyruğu & Frontend Polling:** Ağır `.dwg`/`.dxf` ve `> 10 MB` pafta taramaları artık arka plan iş kuyruğunda (`202 Accepted` + `/plan-profile/scan-jobs/{job_id}`) yürütülüp arayüzde şeffaf şekilde bekleniyor.
+- **Tasarım Basıncı Güvenlik Koruması:** Paftada tasarım basıncı bulunamadığında sessizce `80.0 bar` atanması kaldırıldı; kesit kaydı `None` ile açılıp tarama uyarısı veriliyor.
+- **`.dgn` Yönlendirmesi & Komşu Pafta KP Kırpımı:** `.dgn` dosyaları için açık PDF/DWG/DXF dışa aktarım yönlendirmesi ve ~4 km paftalarda komşu pafta KP taşması (`> 4200 m`) kırpımı eklendi.
 
 ---
 
