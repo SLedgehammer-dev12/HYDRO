@@ -140,7 +140,7 @@ jobs:
           pip-audit -r webapp/requirements-web.txt
 
       - name: Secret scan with gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_SUMMARY: "false"
