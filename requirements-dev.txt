@@ -10,4 +10,4 @@ coverage>=7.6,<8
 hypothesis>=6.100,<7
 
 # IAPWS-95 gelistirici modu (GPLv3, dagitima dahil edilmez)
-iapws>=1.5.4,<2
+iapws>=1.5.5,<2
