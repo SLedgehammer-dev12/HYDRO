@@ -6,6 +6,7 @@
 > **Yöntem:** Kalite kapılarının HEAD'de yeniden çalıştırılması, kaynak kod okuma, gerçek tarayıcı smoke + 4 viewport matrisi, `axe-core` E2E taraması, release gate ve doküman metrik kontrolü.
 > **Kanıt standardı:** Her sonuç komut çıktısı, `dosya:satır` veya commit ile desteklenir. Doğrulanamayanlar açıkça "doğrulanmadı" olarak işaretlenir.
 > **Önceki rapor:** [`analysis_report_v5.md`](analysis_report_v5.md) v2.1.1 (`d99ff9d`) tarihsel kaydıdır.
+> **Sonraki rapor:** [`analysis_report_v7.md`](analysis_report_v7.md) v2.7.0 (`3fb4dd9`) güncel durum/kapanış raporudur; bu dosya v2.6.0 anlık görüntüsü olarak korunur.
 > **Derin analiz:** [`deep_analysis_v6.md`](deep_analysis_v6.md) mimari/UX/OCR/DB bulgularını içerir; bu rapor uygulama ve kapanış durumunu ölçer.
 > **Aktif plan:** [`improvement_recommendations_v2.md`](improvement_recommendations_v2.md).
 

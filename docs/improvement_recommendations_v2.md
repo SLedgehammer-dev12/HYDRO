@@ -5,13 +5,13 @@
 > **Kapsam:** Web backend (FastAPI), web frontend (React/Vite), OCR/rapor hattı, masaüstü test/CI, dağıtım ve operasyon.
 > **Girdi:** [`improvement_recommendations_v1.md`](improvement_recommendations_v1.md), [`analysis_report_v4.md`](analysis_report_v4.md) (F1–F29), güncel kalite kapıları ve kod incelemesi.
 > **Amaç:** v1'deki R1–R18'in gerçek durumunu kapatmak; kalan işleri ve v2.1.1 ile ortaya çıkan üretim boşluklarını yeniden önceliklendirmek.
-> **Güncel durum:** [`analysis_report_v6.md`](analysis_report_v6.md) — v2.6.0 kapanış raporu; güncel ölçümler 308 pytest / %84 kapsam / 96 Vitest / 99 path / 747 masaüstü test. R19–R26 durumu §5'te işaretlendi.
+> **Güncel durum:** [`analysis_report_v7.md`](analysis_report_v7.md) — v2.7.0 kapanış raporu; güncel ölçümler 324 pytest / %84 kapsam / 96 Vitest / 99 path / 749 masaüstü test. R19–R26 durumu §5'te işaretlendi.
 
 ---
 
 ## 1. Yönetici Özeti
 
-> **Okuma notu:** Bu bölüm planın `b8fafe7` anındaki gerekçesini korur. `a8477e3` sonrası güncel durum için §3 ve [`analysis_report_v6.md`](analysis_report_v6.md) esas alınmalıdır; R19–R26 uygulama durumu §5 tablosunda işaretlidir.
+> **Okuma notu:** Bu bölüm planın `b8fafe7` anındaki gerekçesini korur. `3fb4dd9` sonrası güncel durum için §3 ve [`analysis_report_v7.md`](analysis_report_v7.md) esas alınmalıdır; R19–R26 uygulama durumu §5 tablosunda işaretlidir.
 
 v2.1.1, v1 raporundaki 18 önerinin **4'ünü tamamen**, **14'ünü kısmen** uyguladı. Öne çıkanlar:
 
@@ -63,7 +63,7 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 > Not: Backend pytest ilk paralel koşuda `test_desktop_launcher_self_test_subprocess` ile bir kez düştü; tek başına ve ardışık tam koşuda **269 passed** verdi. Bu, testler arası port/süreç izolasyonu ihtiyacını gösteren bir flake'dir (bkz. R23), ürün regresyonu değildir.
 
-> **Güncel ölçümler (`a8477e3`, v2.6.0):** 308 pytest (1 skipped) / **%84** kapsam; 96 Vitest / 27 dosya; 89 OCR unittest; 747 masaüstü unittest; **99 path / 116 operation**; 155,2 kB ilk JS + 16,3 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota PASS; 5 kritik rotada gerçek tarayıcı axe serious/critical=0. Ayrıntı: [`analysis_report_v6.md`](analysis_report_v6.md) ve [`deep_analysis_v6.md`](deep_analysis_v6.md).
+> **Güncel ölçümler (`3fb4dd9`, v2.7.0):** 324 pytest (1 skipped) / **%84** kapsam; 96 Vitest / 27 dosya; 91 OCR unittest; 749 masaüstü unittest; **99 path / 116 operation**; 155,2 kB ilk JS + 16,3 kB CSS gzip; `release_gate --quick` **10/10**; 4 viewport × 12 rota (48/48) PASS; 5 kritik rotada gerçek tarayıcı axe serious/critical=0; hızlı alt küme 485 passed / 23,3 sn. Ayrıntı: [`analysis_report_v7.md`](analysis_report_v7.md), [`plan_profile_drive_audit.md`](plan_profile_drive_audit.md) ve [`deep_analysis_v6.md`](deep_analysis_v6.md).
 
 ---
 
@@ -219,14 +219,14 @@ Buna karşın **üretim güvenilirliğini doğrudan etkileyen boşluklar** sür�
 
 ## 5. Yeni Öneriler (R19–R26)
 
-| ID | Öneri | Alan | Etki | Efor | Öncelik | Durum (`d99ff9d`) |
+| ID | Öneri | Alan | Etki | Efor | Öncelik | Durum (güncel: v2.7.0) |
 | --- | --- | --- | --- | --- | --- | --- |
 | R19 | OCR worker üretim operasyonları (compose, health, DLQ, SLO) | Operasyon | Yüksek | M | **P0** | **Büyük ölçüde tamam** — alarm/maliyet ölçümü kaldı |
 | R20 | OIDC/RBAC üretim operasyonları (claim eşleme, revocation, login audit, MFA) | Güvenlik | Çok yüksek | L | **P0** | **Kısmi** — MFA/step-up ve onay bildirimi kaldı |
 | R21 | CI viewport matrisi + derin E2E + required check | CI / test | Yüksek | M | **P0** | **Büyük ölçüde tamam** — required-check/flake kanıtı kaldı |
 | R22 | Erişilebilirlik: kontrast + E2E axe + odak tuzağı | UX / a11y | Orta | M | P1 | **Tamam** — gerçek tarayıcıda 5 rotada axe serious/critical=0 |
 | R23 | Test süresi/flake: paralel koşu, port izolasyonu, sharding | Test | Orta | M | P1 | **Kısmi** — `ui`/`domain`/`web` marker ayrımı tamam; `-n auto`/sharding yok |
-| R24 | Doküman tek kaynak + `analysis_report_v5` | Doküman | Yüksek | S | **P0** | **Tamam** |
+| R24 | Doküman tek kaynak + `analysis_report_v5`–`v7` | Doküman | Yüksek | S | **P0** | **Tamam** |
 | R25 | Tedarik zinciri + admin token sertleştirmesi | Güvenlik | Yüksek | M | P1 | **Kısmi** — HttpOnly admin oturumu tamam; CSP nonce/hash kaldı |
 | R26 | Postgres/ölçek ve yedek otomasyonu | Operasyon | Yüksek | L | P1 | **Kısmi** — zamanlanmış yedek/restore tatbikatı kaldı |
 

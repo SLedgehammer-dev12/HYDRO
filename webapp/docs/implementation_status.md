@@ -1,7 +1,7 @@
 # HYDRO Web - Uygulama Durumu
 
-Tarih: 2026-11-24
-Dal: `main` (`v2.6.0`)
+Tarih: 2026-12-01
+Dal: `main` (`v2.7.0`)
 
 > Tek sayfalık güncel özet ve yapılacaklar listesi: [`../../DURUM.md`](../../DURUM.md)
 
@@ -9,7 +9,7 @@ Dal: `main` (`v2.6.0`)
 
 | Alan | Durum | Kanit |
 | --- | --- | --- |
-| Backend API | Calisiyor | 99 OpenAPI path (116 operation, `openapi.json`), **308 pytest** (1 skipped: Postgres CI-only; `%84` kapsam, Alembic `0005`), 56 backend dosyada `mypy` temiz |
+| Backend API | Calisiyor | 99 OpenAPI path (116 operation, `openapi.json`), **324 pytest** (1 skipped: Postgres CI-only; `%84` kapsam, Alembic `0005`), 56 backend dosyada `mypy` temiz |
 | Frontend kabuk | Calisiyor | 9 sekme (Projeler & Kesitler, birlesik Geometri & Saha, son sekmede birlesik Katsayilar & Detay), responsive, tema |
 | Hesaplamalar | Parity | A/B, hava, basinc, profil, pig, pressurization, termal denge |
 | Proje & Kesit DB | Calisiyor | `projects` + `sessions.project_id` + `inputs.section_meta`, kesit siralama/acma/kopyalama/silme |
@@ -23,10 +23,10 @@ Dal: `main` (`v2.6.0`)
 ## Dogrulama
 
 ```bash
-python3 -m pytest webapp/backend/tests -q  # 308 passed, 1 skipped (Postgres CI-only)
-python3 -m unittest discover -s tests -p "test_*.py"  # 747 OK (skipped=1)
+python3 -m pytest webapp/backend/tests -q  # 324 passed, 1 skipped (Postgres CI-only)
+python3 -m unittest discover -s tests -p "test_*.py"  # 749 OK (skipped=1)
 cd webapp/frontend && npm run check:api && npm run lint && npm test && npm run typecheck && npm run build && npm run check:bundle  # PASS (96 Vitest / 27 dosya, 155,2 kB gzip)
-cd webapp/frontend && HYDRO_APP_URL=http://127.0.0.1:8099 node scripts/verify-tabs.mjs  # 12/12 + E2E PASS; --matrix 48/48 (375/768/1024/1440)
+cd webapp/frontend && HYDRO_APP_URL=http://127.0.0.1:8099 node scripts/verify-tabs.mjs  # 12/12 + E2E PASS; --matrix 48/48 + 5/5 axe (375/768/1024/1440)
 ```
 
 Canli smoke:
