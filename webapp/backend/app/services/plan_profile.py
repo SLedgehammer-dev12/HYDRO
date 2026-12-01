@@ -28,8 +28,6 @@ from hidrostatik_test.services.report_ocr import (
     ocr_pdf_page_rotated,
 )
 
-_DEFAULT_EXTRACT_TEXT = extract_text
-
 from ..core.errors import AppError
 from ..core.timeutil import utcnow
 from ..models import HydroSession
@@ -38,6 +36,7 @@ from . import projects as project_service
 from . import scene as scene_service
 from . import sessions as session_service
 
+_DEFAULT_EXTRACT_TEXT = extract_text
 logger = logging.getLogger("hydro.web.plan_profile")
 
 # Chainage: "0+000", "12+345", "12+345,5"
@@ -131,9 +130,7 @@ _GRADE_RE = re.compile(
     re.IGNORECASE,
 )
 
-_TR_MOJIBAKE_TABLE = str.maketrans(
-    {"Ý": "İ", "Þ": "Ş", "Ð": "Ğ", "ý": "ı", "þ": "ş", "ð": "ğ"}
-)
+_TR_MOJIBAKE_TABLE = str.maketrans({"Ý": "İ", "Þ": "Ş", "Ð": "Ğ", "ý": "ı", "þ": "ş", "ð": "ğ"})
 
 
 def _fix_turkish_mojibake(text: str | None) -> str | None:
@@ -141,6 +138,7 @@ def _fix_turkish_mojibake(text: str | None) -> str | None:
     if not text:
         return text
     return text.translate(_TR_MOJIBAKE_TABLE)
+
 
 _GRADE_SMYS_MAP: dict[str, tuple[str, float]] = {
     "L245": ("API 5L PSL2 B / L245 - SMYS 245 MPa", 245.0),
@@ -360,13 +358,13 @@ def _filter_station_outliers(stations: list[float]) -> list[float]:
 
 def _extract_pipe_meta(text: str) -> dict[str, Any]:
     """Metinden boru dış çapı, et kalınlığı, tasarım basıncı ve çelik kalitesini çıkarır."""
-    no_typical_lines = [
-        ln for ln in text.splitlines() if "typical drawing" not in ln.lower()
-    ]
+    no_typical_lines = [ln for ln in text.splitlines() if "typical drawing" not in ln.lower()]
     non_crossing_lines = [
         ln for ln in no_typical_lines if not re.search(r"\bmevcut\b", ln, re.IGNORECASE)
     ]
-    non_ref_text = "\n".join(non_crossing_lines) if non_crossing_lines else "\n".join(no_typical_lines)
+    non_ref_text = (
+        "\n".join(non_crossing_lines) if non_crossing_lines else "\n".join(no_typical_lines)
+    )
     od_match = _OD_RE.search(text)
     spec_inch_match = _PIPE_SPEC_INCH_RE.search(text) if not od_match else None
     mainline_tokens = (
@@ -405,7 +403,11 @@ def _extract_pipe_meta(text: str) -> dict[str, Any]:
                     continue
                 if any(tok in folded_ln for tok in ("hat borusu", "line pipe")):
                     preferred_wt.append(round(val, 2))
-                elif "gecis" not in folded_ln and "istayon" not in folded_ln and "istasyon" not in folded_ln:
+                elif (
+                    "gecis" not in folded_ln
+                    and "istayon" not in folded_ln
+                    and "istasyon" not in folded_ln
+                ):
                     fallback_wt.append(round(val, 2))
         if preferred_wt:
             wall_thickness_mm = Counter(preferred_wt).most_common(1)[0][0]
@@ -957,7 +959,7 @@ def parse_plan_profile_text(
         outside_diameter_mm=outside_diameter_mm,
         wall_thickness_mm=wall_thickness_mm,
         design_pressure_bar=design_pressure_bar,
-        material_grade=material_grade,
+        material_grade=str(material_grade or ""),
         smys_mpa=smys_mpa,
         warnings=warnings,
     )
@@ -1936,7 +1938,9 @@ def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
         i += 2
     if not changed:
         return None
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".dxf", encoding="utf-8", delete=False) as tmp:
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".dxf", encoding="utf-8", delete=False
+    ) as tmp:
         tmp.write("\n".join(out) + "\n")
         return tmp.name
 
@@ -2103,9 +2107,7 @@ def _extract_dxf_plan_profile(
 
     if wall_thickness_mm is None:
         et_labels = [
-            (x, y)
-            for x, y, txt, _ in items
-            if "et kalinligi" in dossier_service.fold_tr(txt)
+            (x, y) for x, y, txt, _ in items if "et kalinligi" in dossier_service.fold_tr(txt)
         ]
         if et_labels:
             et_vals: list[float] = []
@@ -2300,7 +2302,9 @@ def _extract_dxf_plan_profile(
             active_elev_bands = filtered_elev_bands or elev_bands
             if active_elev_bands:
                 if zemin_y_hints:
-                    valid_bands = [(yb, pts) for yb, pts in active_elev_bands.items() if len(pts) >= 10]
+                    valid_bands = [
+                        (yb, pts) for yb, pts in active_elev_bands.items() if len(pts) >= 10
+                    ]
                     if valid_bands:
                         closest_band = min(
                             valid_bands,
@@ -2465,7 +2469,7 @@ def _extract_dxf_plan_profile(
         outside_diameter_mm=outside_diameter_mm,
         wall_thickness_mm=wall_thickness_mm,
         design_pressure_bar=design_pressure_bar,
-        material_grade=material_grade,
+        material_grade=str(material_grade or ""),
         smys_mpa=smys_mpa,
         warnings=warnings,
         landmarks=dxf_landmarks,
@@ -2475,9 +2479,7 @@ def _extract_dxf_plan_profile(
         if ps_text.strip()
         else None
     )
-    raw_proj = ps_proj or dossier_service.extract_project_name_from_text(
-        full_text, max_lines=None
-    )
+    raw_proj = ps_proj or dossier_service.extract_project_name_from_text(full_text, max_lines=None)
     res["detected_project_name"] = _fix_turkish_mojibake(raw_proj)
     if not sorted_stations:
         unresolved_xrefs: list[str] = []

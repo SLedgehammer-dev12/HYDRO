@@ -3243,7 +3243,11 @@ def _classify_time_series_band(
 
 def _is_table_numeric_cell(text: str) -> bool:
     stripped = text.strip()
-    if not stripped or _VISION_UNIT_ONLY_RE.match(stripped) or _VISION_PUNCTUATION_ONLY_RE.match(stripped):
+    if (
+        not stripped
+        or _VISION_UNIT_ONLY_RE.match(stripped)
+        or _VISION_PUNCTUATION_ONLY_RE.match(stripped)
+    ):
         return False
     if _VISION_CELL_PROSE_RE.search(stripped):
         return False
@@ -3350,7 +3354,9 @@ def _vision_blocks_to_text(blocks: Sequence[tuple[str, float, Sequence[float]]])
     for b_idx, band in enumerate(bands):
         if len(time_band_info) >= 2 and b_idx in time_band_info:
             t_idx, payload_items = time_band_info[b_idx]
-            lines.append(_format_time_series_band(band[t_idx]["text"].strip(), payload_items, col_centers))
+            lines.append(
+                _format_time_series_band(band[t_idx]["text"].strip(), payload_items, col_centers)
+            )
             continue
         if _is_pig_run_band(band):
             lines.append(" | ".join(it["text"].strip() for it in band if it["text"].strip()))
@@ -3428,7 +3434,9 @@ def _run_vision(image: Any, *, language: str | None = None) -> tuple[str, float 
                     ERROR_OCR_UNAVAILABLE,
                     detail=str(exc),
                 ) from exc
-            warn_local = "macOS Vision Turkce dil tercihini kabul etmedi; varsayilan dil kullanildi."
+            warn_local = (
+                "macOS Vision Turkce dil tercihini kabul etmedi; varsayilan dil kullanildi."
+            )
         except Exception as exc:
             raise ReportOcrError(
                 "macOS Vision OCR calistirilamadi.",

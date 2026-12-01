@@ -439,7 +439,11 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
             wt_line = lines[idx + step_offset]
             ln_line = lines[idx + step_offset + 1]
             vl_line = lines[idx + step_offset + 2]
-            if (":" in wt_line or re.search(r"\d", wt_line)) and "uzunluk" in _fold(ln_line) and "hacim" in _fold(vl_line):
+            if (
+                (":" in wt_line or re.search(r"\d", wt_line))
+                and "uzunluk" in _fold(ln_line)
+                and "hacim" in _fold(vl_line)
+            ):
                 wt_nums = re.findall(r"\d[\d.,]*", wt_line.split(":", 1)[-1])
                 ln_nums = re.findall(r"\d[\d.,]*", ln_line.split(":", 1)[-1])
                 vl_nums = re.findall(r"\d[\d.,]*", vl_line.split(":", 1)[-1])
@@ -834,7 +838,9 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
                 "soil_4_c": mid[6] if len(mid) >= 7 else None,
                 "pipe_4_c": mid[7] if len(mid) >= 8 else None,
                 "avg_soil_c": None,
-                "avg_pipe_c": last_v if (last_v is not None and abs(float(last_v)) > 1e-6) else None,
+                "avg_pipe_c": last_v
+                if (last_v is not None and abs(float(last_v)) > 1e-6)
+                else None,
                 "note": str(ent.get("notes") or ""),
             }
         else:

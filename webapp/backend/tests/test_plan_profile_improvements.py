@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import io
-import re
 
 import ezdxf
 import pytest
-
 from app.services.plan_profile import (
     _extract_pipe_meta,
     _filter_elevation_outliers,
@@ -150,7 +148,7 @@ def test_grade_and_wall_thickness_and_od_variants() -> None:
             "API-5L X46 PSL2 Özel geçiş bo. 5.6 mm et kalınlıklı",
             "Aras Nehri , 7.1 mm et kalınlık.",
             "Hat borusu,5.2 mm et kalınlıklı",
-            "DOĞAL GAZ BORU HATTI 24\"",
+            'DOĞAL GAZ BORU HATTI 24"',
             "API 5L X42",
         ]
     )
@@ -337,5 +335,3 @@ def test_numbered_note_exclusion_zemin_interp_and_unitless_wt_row() -> None:
     ds0 = res["draft_sections"][0]
     assert ds0["lowest_elevation_m"] == pytest.approx(320.0)
     assert ds0["highest_elevation_m"] == pytest.approx(331.0)
-
-

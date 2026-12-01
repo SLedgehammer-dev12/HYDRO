@@ -1,11 +1,11 @@
-from pathlib import Path
 import sys
+from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.services import dossier, form_details  # noqa: E402
+from app.services import dossier  # noqa: E402
 
 
 def test_019_pressurization_slots_and_temperature_leakage_guard() -> None:
@@ -130,4 +130,3 @@ def test_018_monitoring_8_slot_sparse_columns_and_formula_zeros() -> None:
     assert mon_12["block_avg_count"] == 2
     assert ext_12["rows"][1]["avg_soil_c"] is None
     assert ext_12["rows"][1]["avg_pipe_c"] is None
-
