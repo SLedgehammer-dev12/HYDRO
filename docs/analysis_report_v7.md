@@ -30,7 +30,7 @@ Bu dalgada öne çıkanlar:
 3. **Plan-profil çıkarımı 74 paftalık gerçek arşivle denetlendi.** 73 OK / 1 hata; kök nedenler ve P0/P1 düzeltme listesi `plan_profile_drive_audit.md` içinde belgelendi.
 4. **Regresyon yüzeyi büyüdü.** Backend 308 → **324**, OCR 89 → **91**, masaüstü 747 → **749**; plan-profil için 11, taranmış PDF doğruluğu için 5 yeni backend testi eklendi.
 
-**Kalan riskler** değişmedi: MFA/step-up yok, CSP `style-src 'unsafe-inline'` sürüyor, R23'te paralel/sharded koşu ve 20 ardışık flake ölçümü yok, R26'da zamanlanmış yedek/çok-worker Postgres/restore tatbikatı yok. Buna ek olarak plan-profil hattında XREF'siz DWG, `.dgn` kapsamı ve sahte `BÖLÜM` etiketleri gibi saha kaynaklı P1 açıklar duruyor.
+**Kalan riskler:** MFA/step-up yok, CSP `style-src 'unsafe-inline'` sürüyor, R23'te paralel/sharded koşu ve 20 ardışık flake ölçümü yok, R26'da zamanlanmış yedek/çok-worker Postgres/restore tatbikatı, paylaşımlı rate-limit doğrulaması ve rollback tatbikatı yok. Ağır CAD/büyük pafta taramaları için `POST /plan-profile/scan` sınırlı asenkron kuyruk + `GET /plan-profile/scan-jobs/{job_id}` yoluna taşındı (çok-worker süreçler arası paylaşımlı kuyruk R26 kapsamındadır); plan-profil hattında ise `.dgn` yönlendirmesi ve komşu pafta KP taşması kırpımı eklendikten sonra 74 paftalık arşivde düzeltme sonrası yeniden ölçüm açık duruyor.
 
 ---
 
@@ -85,11 +85,15 @@ Bu dalgada öne çıkanlar:
 
 | Değişiklik | Kanıt |
 | --- | --- |
-| 74 paftalık saha arşivi taraması | `docs/plan_profile_drive_audit.md` — 59 `.dwg` + 15 `.pdf`, 9 pafta ailesi |
-| Tarama sonucu | **73 OK / 1 HATA** (`BTE-TMK-KGZ-PL-MEC-DWG-0002.dwg`, `Invalid sort handle code 331`) |
-| Dalga 1–3 çıkarım iyileştirmeleri | `webapp/backend/app/services/plan_profile.py`; `docs/plan_profile_drive_audit.md` §5 |
-| Regresyon testleri | `webapp/backend/tests/test_plan_profile_improvements.py` (11 test) |
-| XREF / DGN görünürlüğü | `plan_profile.py` XREF `INSERT` ve `auto_split` yolları; denetim raporu §3.2, §5.6 |
+| 74 paftalık saha arşivi taraması (düzeltme öncesi baz) | `docs/plan_profile_drive_audit.md` — 59 `.dwg` + 15 `.pdf`, 9 pafta ailesi (**73 OK / 1 HATA** anlık görüntüsü) |
+| `SORTENTSTABLE` / `{BLKREFS` kurtarma ve XREF uyarısı (`28635de`) | `webapp/backend/app/services/plan_profile.py:1899-1921`, `:2500`; `test_plan_profile_improvements.py:180` |
+| `ARA MESAFE` dışlama, yuvarlak KP seçimi ve kademeli çoklu-Y KP birleştirme (`28635de`) | `plan_profile.py`; `test_plan_profile_improvements.py:212`, `:244` |
+| `X65M`, Windows-1254 mojibake, `MEVCUT` proje filtresi, birimsiz ET kalınlığı (`28635de`) | `plan_profile.py`; `test_plan_profile_improvements.py:271`, `:296` |
+| `fitz` metninde doğrulanmayan sahte `BÖLÜM` etiketi koruması (`28635de`) | `plan_profile.py:2754-2770` |
+| Sessiz `80.0 bar` tasarım basıncı (DP) varsayılanının kaldırılması + tarama uyarısı | `plan_profile.py` (`_warn_missing_design_pressure`, `create_sections_from_drafts` -> `None`); `test_plan_profile_improvements.py` |
+| `.dgn` açık dönüştürme yönlendirmesi ve komşu pafta KP taşması (`> 4200 m`) kırpımı | `plan_profile.py` (`_trim_neighbor_sheet_kp_overflow`, `scan_plan_profile_upload`); `test_plan_profile_improvements.py` |
+| Sınırlı asenkron CAD/büyük pafta tarama kuyruğu (`202` + polling) | `plan_profile_queue.py` (`PlanProfileScanQueue`), `projects.py` (`async_mode` / `Prefer: respond-async`, `GET /plan-profile/scan-jobs/{job_id}`), `webapp/frontend/src/lib/api.ts`; `test_plan_profile_improvements.py` |
+| Regresyon testleri | `webapp/backend/tests/test_plan_profile_improvements.py` (15 test) |
 
 ### 3.3 Sürüm ve kalite hijyeni
 
@@ -101,18 +105,13 @@ Bu dalgada öne çıkanlar:
 
 ---
 
-## 4. Plan-Profil Denetiminin Kalan P0/P1 Listesi
+## 4. Plan-Profil Denetiminin Durumu ve Kalan Açıklar
 
-`plan_profile_drive_audit.md` §5, saha arşivinde tespit edilen açıkları altı başlıkta topluyor:
+[`plan_profile_drive_audit.md`](plan_profile_drive_audit.md) §5'teki **73 OK / 1 HATA** tarama sonucu commit `28635de` öncesi saha arşivi anlık görüntüsüdür. Söz konusu listedeki maddeler `28635de` (`SORTENTSTABLE`/`{BLKREFS` kurtarma, `ARA MESAFE` dışlama, kademeli çoklu-Y KP birleştirme, `X65M`/mojibake/`MEVCUT` filtresi/birimsiz ET kalınlığı, `fitz`-doğrulamasız sahte `BÖLÜM` koruması ve eksik XREF uyarısı) ve bu çalışma turunda yapılan eklemelerle (sessiz `80.0 bar` DP varsayılanının kaldırılması, `.dgn` yüklemelerinde `415 unsupported_format` + PDF/DWG/DXF dışa aktarım yönlendirmesi ve komşu pafta PDF KP taşması kırpımı) birim testlerle kapatılmıştır.
 
-1. **DXF `331` / `{BLKREFS` kurtarma** — `KGZ-0002.dwg` çökmesi (`1/74`). `_sanitize_dxf_zero_handles` akışına `BLOCK_RECORD` / `SORTENTSTABLE` temizliği veya ham DXF yedek okuyucusu gerekiyor.
-2. **`ARA MESAFE` bandını zemin kotu sanma** — `KGZ-0006.dwg`, `8000+12000.dwg`. Aday Y bantlarından `ARA MESAFE` / `TOPLAM MESAFE` / `YATAY MESAFE` dışlanmalı; `x` toleransı `<= 5.0` → `<= 12.0` genişletilmeli.
-3. **Eğik/kademeli ve çift satırlı KP şeridi seçimi** — `0+4000.dwg`, `24_28.DWG`, `16000+16163`, `1602_07.DWG`. Düzgün artan `+000` ana şeridi, eğik `+648.7` şeridine tercih edilmeli; eğimli paftalarda çoklu Y bandı birleştirilmeli.
-4. **`X65M` malzeme sınıfı ve proje adı/kodlama** — `BTE-ALİ`, `KGZ-0001`, `SLF-01`. `_GRADE_RE`'ye opsiyonel `M` soneki, birimsiz `ET KALINLIĞI` okuma, `MEVCUT ... DGBH` / `BORU HATTI İŞARETLERİ` başlık filtresi ve Windows-1254 (`Ý` → `İ`) normalizasyonu.
-5. **Kağızman PDF'lerinde sahte `BÖLÜM 50/16/13`** — `0003/0008/0011/0014.pdf`. `fitz` metninde doğrulanmayan `single_lbl` kabul edilmemeli; komşu pafta KP taşmaları (`> 4200 m`) kırpılmalı.
-6. **XREF eksikliği uyarısı ve DGN kapsamı** — `KGZ-0010.dwg` ve 16 `.dgn` dosyası. `st == 0` durumunda açık "harici XREF eksik; PDF paftasını yükleyin" uyarısı verilmeli; `.dgn` için dönüştürme veya kullanıcı yönlendirmesi eklenmeli.
+**Plan-profil hattında kalan tek açık madde:**
 
-Bunlar ürün regresyonu değil, saha verisi çeşitliliğinden kaynaklanan çıkarım boşluklarıdır; v2.7.0'ın 73/74 OK sonucu bu listenin kapanmadığını gösterir.
+1. **74 paftalık arşivde HEAD doğrulaması:** `28635de` ve sonrası düzeltmelerin ardından saha arşivi üzerinde tam yeniden koşum henüz yapılmadı (`73/74` sonrası güncel geçme oranı ve `.dgn`/komşu KP davranışları gerçek arşivle doğrulanmalı; yerel MicroStation `.dgn` dönüştürücü entegrasyonu gerekirse ayrı özellik olarak ele alınmalıdır).
 
 ---
 
@@ -142,11 +141,12 @@ Bunlar ürün regresyonu değil, saha verisi çeşitliliğinden kaynaklanan çı
 | Bulgu | Seviye | Durum |
 | --- | --- | --- |
 | Bileşen testinde `color-contrast` / `region` kapalı | P1 | **Kısmen kapandı** — gerçek tarayıcı E2E axe kontrastı açık; jsdom bileşen testinde kurallar hâlâ kapalı (`webapp/frontend/src/test/a11y.test.tsx:49-50`) |
-| Mikro tipografi (`text-[10px]`/`text-[11px]`) | P1 | **Kısmen kapandı** — 11 px altı kullanım **261**, 11 px kullanım **338**, 12 px **36**. v2.6.0'da 9,5–10,5 px aralığı 11–12 px'e çekildi; alt sınır/token çalışması sürüyor |
-| Ham hex renk ve satır içi stil | P1 | **Açık** — `src` altında **129** ham hex, **40** `style={{...}}` kullanımı |
+| Mikro tipografi (`text-[10px]`/`text-[11px]`) | P1 | **Kısmen kapandı** — `.tsx` dosyalarında 11 px altı kullanım canlı taramada **277** (önceki raporda 261), 11 px kullanım **338**, 12 px **36**. v2.6.0'da 9,5–10,5 px aralığı 11–12 px'e çekildi; alt sınır/token çalışması sürüyor |
+| Ham hex renk ve satır içi stil | P1 | **Açık** — `src` altında **129** ham hex (`.tsx` içinde 111), **40** `style={{...}}` kullanımı |
 | Web fontları yüklenmiyor | P2 | **Açık** — `@fontsource` veya bilinçli sistem fontu kararı |
 | Global 44 px dokunma hedefi tablo yoğunluğunu bozuyor | P2 | **Açık** — kapsam birincil kontrollere daraltılmalı |
-| Büyük sayfa/panel monolitleri | P2 | **Açık** — `OcrPage`, `ProjectsPage`, `DatabaseAdminPanel` bölünmeli |
+| Büyük sayfa/panel monolitleri (Frontend) | P2 | **Açık** — `OcrPage`, `ProjectsPage`, `DatabaseAdminPanel` bölünmeli |
+| Büyük servis monolitleri (Backend) | P1 | **Açık** — 4 ana servis dosyası toplam **17.642 satır**: `dossier.py` (**6.673**), `report_ocr.py` (**5.469**), `plan_profile.py` (**3.062**+), `form_details.py` (**2.438**) |
 
 Bu maddeler ürün regresyonu değil, ayrı UX borcu olarak izlenmeli; R22'nin kapanışı yalnız serious/critical erişilebilirlik ihlallerini kapsar.
 
@@ -156,12 +156,13 @@ Bu maddeler ürün regresyonu değil, ayrı UX borcu olarak izlenmeli; R22'nin k
 
 1. **MFA/step-up yok (R20).** Yönetici ve `db_restore` gibi yüksek etkili işlemler yalnız rol + iki kişi onayına dayanıyor; `acr`/`amr` claim kontrolü eklenmeli.
 2. **CSP `style-src 'unsafe-inline'` (R25).** Admin oturumu sertleşti, ancak CSP nonce/hash geçişi yapılmadı.
-3. **R23 paralel/sharded koşu ve flake kanıtı.** Marker ayrımı ve 485 testlik hızlı alt küme var; `-n auto`/sharding ve 20 ardışık koşu ölçülmedi.
-4. **R26 ölçek ve restore tatbikatı.** Zamanlanmış yedek, iki web worker + bir OCR worker'lı Postgres smoke ve RPO/RTO kaydı yok.
-5. **R19 kuyruk SLO alarmı.** Kuyruk yaşı/DLQ görünür, eşik aşımında alarm yok.
-6. **R21 required-check doğrulaması.** Dal koruması/required-check GitHub ayarı repodan doğrulanamıyor.
-7. **Plan-profil saha açıkları.** XREF'siz DWG, `.dgn` kapsamı, sahte `BÖLÜM` etiketleri ve eğik KP şeridi seçimi (`plan_profile_drive_audit.md` §5).
-8. **v6 UX borcu.** Mikro tipografi, ham hex, font yüklemesi, dokunma hedefi ve monolit sayfalar açık.
+3. **Çok-worker paylaşımlı CAD tarama kuyruğu (`POST /plan-profile/scan`).** Sınırlı süreç-içi asenkron kuyruk (`async_mode=true` / `Prefer: respond-async` + `GET /plan-profile/scan-jobs/{job_id}`) ve CAD/büyük dosyalar (`>10 MB`) için otomatik frontend polling eklendi; ancak çok-worker üretimde (R26) süreçler arası paylaşımlı kuyruk (Redis/DB) yerine süreç-içi `PlanProfileScanQueue` kullanıldığı için iş durumu tek worker belleğinde tutulur.
+4. **R26 ölçek, paylaşımlı rate limit ve restore/rollback tatbikatı.** Zamanlanmış yedek, iki web worker + bir OCR worker'lı Postgres smoke, RPO/RTO + migration rollback doğrulaması ve çok-worker ortamda `enforce_rate_limit` için paylaşımlı depo (Redis/Postgres) kontrolü yok.
+5. **R23 paralel/sharded koşu ve flake kanıtı.** Marker ayrımı ve 485 testlik hızlı alt küme var; `-n auto`/sharding ve 20 ardışık koşu ölçülmedi.
+6. **R19 kuyruk SLO alarmı.** Kuyruk yaşı/DLQ görünür, eşik aşımında alarm yok.
+7. **R21 required-check doğrulaması.** Dal koruması/required-check GitHub ayarı repodan doğrulanamıyor.
+8. **Plan-profil kalan saha doğrulaması.** `.dgn` yönlendirmesi ve komşu pafta KP taşması kırpımı eklendikten sonra `28635de`+ düzeltmelerinin 74 paftalık saha arşivinde yeniden koşum doğrulaması (`plan_profile_drive_audit.md`); yerel `.dgn` dönüştürme gerekirse ayrı kapsam olarak planlanmalı.
+9. **Mimari ve UX borcu.** Backend 17.642 satırlık 4 servis monoliti (`dossier.py`, `report_ocr.py`, `plan_profile.py`, `form_details.py`) + frontend mikro tipografi/ham hex/font yüklemesi/dokunma hedefi/monolit sayfalar.
 
 ---
 
