@@ -78,6 +78,7 @@ from .core.errors import (
 from .core.rate_limit import RATE_LIMITER
 from .core.security import MAX_JSON_BODY_BYTES, actor_for, normalize_workspace, workspace_hash
 from .services.ocr_queue import OCR_QUEUE
+from .services.plan_profile_queue import PLAN_PROFILE_QUEUE
 
 logger = logging.getLogger("hydro.web")
 
@@ -166,6 +167,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        PLAN_PROFILE_QUEUE.shutdown(wait=False)
         OCR_QUEUE.shutdown(wait=True)
 
 

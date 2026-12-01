@@ -278,6 +278,11 @@
       },
       "Body_scan_plan_profile_api_projects_plan_profile_scan_post": {
         "properties": {
+          "async_mode": {
+            "default": false,
+            "title": "Async Mode",
+            "type": "boolean"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "title": "File",
@@ -5621,6 +5626,50 @@
           }
         },
         "summary": "Scan Plan Profile",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/plan-profile/scan-jobs/{job_id}": {
+      "get": {
+        "operationId": "get_plan_profile_scan_job_api_projects_plan_profile_scan_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Plan Profile Scan Job Api Projects Plan Profile Scan Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Plan Profile Scan Job",
         "tags": [
           "projects"
         ]

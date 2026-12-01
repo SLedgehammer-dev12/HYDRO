@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | Uygulama / Frontend Sürümü | `2.7.0` / `2.7.0` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
-| OpenAPI Sözleşme Yüzeyi | `99` path / `116` operation | `webapp/docs/openapi.json` |
+| OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
 
 | Alan | Durum | Kanıt |

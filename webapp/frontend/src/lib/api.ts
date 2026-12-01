@@ -30,6 +30,7 @@ import type {
   PipeOption,
   PlanProfileCommitRequest,
   PlanProfileCommitResponse,
+  PlanProfileScanResponse,
   PressureProfileRequest,
   PressureProfileResponse,
   PressureVariationRequest,
@@ -347,6 +348,33 @@ export function apiErrorMessage(error: unknown): string {
   return "Beklenmeyen bir hata oluştu.";
 }
 
+interface PlanProfileScanJob {
+  job_id: string;
+  status: "queued" | "running" | "completed" | "failed";
+  file_name: string;
+  result: PlanProfileScanResponse | null;
+  error_code: string | null;
+  error_message: string | null;
+  error_status_code: number | null;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export const api = {
   health: (signal?: AbortSignal) =>
     apiFetch<HealthResponse>("/health", { signal, timeoutMs: 4_000 }),
@@ -645,26 +673,67 @@ export const api = {
   deleteProject: (id: string, signal?: AbortSignal) =>
     apiFetch<void>(`/projects/${id}`, { method: "DELETE", signal }),
 
-  scanPlanProfile: (
+  scanPlanProfile: async (
     params: {
       file: File;
       maxSectionLengthM?: number;
       maxElevationDiffM?: number | null;
     },
     signal?: AbortSignal,
-  ) => {
+  ): Promise<PlanProfileScanResponse> => {
     const form = new FormData();
     form.append("file", params.file);
     form.append("max_section_length_m", String(params.maxSectionLengthM ?? 12000));
     if (params.maxElevationDiffM !== null && params.maxElevationDiffM !== undefined) {
       form.append("max_elevation_diff_m", String(params.maxElevationDiffM));
     }
-    return apiFetch<import("./types").PlanProfileScanResponse>("/projects/plan-profile/scan", {
+    const lowerName = params.file.name.toLowerCase();
+    const useAsync =
+      lowerName.endsWith(".dwg") ||
+      lowerName.endsWith(".dxf") ||
+      params.file.size > 10 * 1024 * 1024;
+    if (!useAsync) {
+      return apiFetch<PlanProfileScanResponse>("/projects/plan-profile/scan", {
+        method: "POST",
+        body: form,
+        signal,
+        timeoutMs: 90_000,
+      });
+    }
+
+    form.append("async_mode", "true");
+    let job = await apiFetch<PlanProfileScanJob>("/projects/plan-profile/scan", {
       method: "POST",
       body: form,
       signal,
-      timeoutMs: 90_000,
+      timeoutMs: 60_000,
     });
+    const deadline = Date.now() + 300_000;
+    while (job.status === "queued" || job.status === "running") {
+      if (Date.now() >= deadline) {
+        throw new ApiError(
+          504,
+          "plan_profile_scan_timeout",
+          "Plan-profil taraması zaman aşımına uğradı.",
+        );
+      }
+      await sleepWithSignal(1_200, signal);
+      job = await apiFetch<PlanProfileScanJob>(`/projects/plan-profile/scan-jobs/${job.job_id}`, {
+        signal,
+        timeoutMs: 15_000,
+      });
+    }
+    if (job.status === "failed") {
+      throw new ApiError(
+        job.error_status_code ?? 500,
+        job.error_code ?? "plan_profile_scan_failed",
+        job.error_message || "Plan-profil taraması başarısız oldu.",
+      );
+    }
+    if (!job.result) {
+      throw new ApiError(500, "plan_profile_scan_failed", "Plan-profil tarama sonucu boş döndü.");
+    }
+    return job.result;
   },
 
   createProjectSectionsBatch: (

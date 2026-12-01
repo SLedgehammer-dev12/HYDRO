@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 
 import ezdxf
 import pytest
@@ -435,3 +436,73 @@ def test_neighbor_sheet_kp_overflow_trimmed_to_elevation_profile() -> None:
     res_long = parse_plan_profile_text("\n".join(long_lines))
     assert res_long["min_kp"] == "0+000"
     assert res_long["max_kp"] == "10+100"
+
+
+def test_plan_profile_scan_async_queue_and_workspace_isolation(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("ÇAP : 16'' API 5L X52", dxfattribs={"insert": (-200, 200)})
+    for idx in range(4):
+        msp.add_text(f"{idx}+000", dxfattribs={"insert": (idx * 500.0, 0.0)})
+        msp.add_text(f"{100.0 + idx:.2f}", dxfattribs={"insert": (idx * 500.0, -100.0)})
+    buf = io.StringIO()
+    doc.write(buf)
+    dxf_bytes = buf.getvalue().encode("utf-8")
+
+    # 1) async_mode="true" returns 202 and completes in background
+    enqueue_resp = client.post(
+        "/api/projects/plan-profile/scan",
+        files={"file": ("async_test.dxf", dxf_bytes, "application/dxf")},
+        data={"async_mode": "true"},
+        headers=headers,
+    )
+    assert enqueue_resp.status_code == 202, enqueue_resp.text
+    job = enqueue_resp.json()
+    job_id = job["job_id"]
+    assert job["status"] in {"queued", "running", "completed"}
+
+    deadline = time.monotonic() + 5.0
+    while job["status"] in {"queued", "running"} and time.monotonic() < deadline:
+        time.sleep(0.05)
+        poll_resp = client.get(f"/api/projects/plan-profile/scan-jobs/{job_id}", headers=headers)
+        assert poll_resp.status_code == 200
+        job = poll_resp.json()
+
+    assert job["status"] == "completed", job
+    assert job["result"]["extraction_method"] == "dxf-ezdxf"
+    assert isinstance(job["result"]["similar_projects"], list)
+
+    # 2) Workspace isolation (anti-IDOR)
+    other_resp = client.get(
+        f"/api/projects/plan-profile/scan-jobs/{job_id}",
+        headers={"X-Session-ID": "other-workspace"},
+    )
+    assert other_resp.status_code == 404
+
+    # 3) Prefer: respond-async also triggers 202
+    prefer_resp = client.post(
+        "/api/projects/plan-profile/scan",
+        files={"file": ("prefer_test.dxf", dxf_bytes, "application/dxf")},
+        headers={**headers, "Prefer": "respond-async"},
+    )
+    assert prefer_resp.status_code == 202, prefer_resp.text
+    prefer_job = prefer_resp.json()
+    prefer_deadline = time.monotonic() + 5.0
+    while prefer_job["status"] in {"queued", "running"} and time.monotonic() < prefer_deadline:
+        time.sleep(0.05)
+        prefer_job = client.get(
+            f"/api/projects/plan-profile/scan-jobs/{prefer_job['job_id']}", headers=headers
+        ).json()
+    assert prefer_job["status"] == "completed"
+
+    # 4) .dgn fails synchronously with 415 even when async_mode=true
+    dgn_resp = client.post(
+        "/api/projects/plan-profile/scan",
+        files={"file": ("sample.dgn", b"dummy", "application/octet-stream")},
+        data={"async_mode": "true"},
+        headers=headers,
+    )
+    assert dgn_resp.status_code == 415
+    assert dgn_resp.json()["code"] == "unsupported_format"

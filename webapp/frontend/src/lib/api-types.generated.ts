@@ -910,6 +910,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/plan-profile/scan-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Plan Profile Scan Job */
+        get: operations["get_plan_profile_scan_job_api_projects_plan_profile_scan_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}": {
         parameters: {
             query?: never;
@@ -1823,6 +1840,11 @@ export interface components {
         };
         /** Body_scan_plan_profile_api_projects_plan_profile_scan_post */
         Body_scan_plan_profile_api_projects_plan_profile_scan_post: {
+            /**
+             * Async Mode
+             * @default false
+             */
+            async_mode: boolean;
             /** File */
             file: string;
             /** Language */
@@ -4677,6 +4699,39 @@ export interface operations {
                 "multipart/form-data": components["schemas"]["Body_scan_plan_profile_api_projects_plan_profile_scan_post"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_plan_profile_scan_job_api_projects_plan_profile_scan_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -2241,7 +2241,7 @@ export interface ApiError {
 ## 16. Otomatik Üretilen OpenAPI Uç Envanteri
 
 <!-- generated:openapi-inventory:start -->
-> OpenAPI `info.version=2.7.0` · **99** path / **116** operasyon (`sync_api_inventory` ile üretildi).
+> OpenAPI `info.version=2.7.0` · **100** path / **117** operasyon (`sync_api_inventory` ile üretildi).
 
 | Metot | Yol | Özet / Operation ID |
 | --- | --- | --- |
@@ -2303,6 +2303,7 @@ export interface ApiError {
 | `POST` | `/api/projects/import-archive` | Import Project Archive |
 | `POST` | `/api/projects/plan-profile/commit` | Commit Plan Profile |
 | `POST` | `/api/projects/plan-profile/scan` | Scan Plan Profile |
+| `GET` | `/api/projects/plan-profile/scan-jobs/{job_id}` | Get Plan Profile Scan Job |
 | `GET` | `/api/projects/{project_id}` | Get Project |
 | `PUT` | `/api/projects/{project_id}` | Update Project |
 | `DELETE` | `/api/projects/{project_id}` | Delete Project |

@@ -21,6 +21,7 @@ from ..services import project_archive as project_archive_service
 from ..services import project_data as project_data_service
 from ..services import projects as project_service
 from ..services import scene as scene_service
+from ..services.plan_profile_queue import PLAN_PROFILE_QUEUE
 from .deps import Workspace, get_settings, get_workspace
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -189,15 +190,31 @@ def delete_project(
 @router.post("/plan-profile/scan")
 def scan_plan_profile(
     request: Request,
+    response: Response,
     file: UploadFile = File(...),
     max_section_length_m: float = Form(default=12_000.0),
     max_elevation_diff_m: float | None = Form(default=None),
     language: str | None = Form(default=None),
+    async_mode: bool = Form(default=False),
     db: OrmSession = Depends(get_db),
     workspace: Workspace = Depends(get_workspace),
     settings: Settings = Depends(get_settings),
 ) -> dict:
     enforce_rate_limit(request, settings, bucket="plan_profile_scan", limit=30)
+    prefer_async = "respond-async" in (request.headers.get("prefer") or "").lower()
+    if async_mode or prefer_async:
+        job = PLAN_PROFILE_QUEUE.enqueue_upload(
+            workspace_hash=workspace.hash,
+            file_name=file.filename,
+            stream=file.file,
+            max_section_length_m=max_section_length_m,
+            max_elevation_diff_m=max_elevation_diff_m,
+            language=language,
+            max_bytes=settings.max_upload_bytes,
+        )
+        response.status_code = 202
+        return json_safe(job)
+
     payload = plan_profile_service.scan_plan_profile_upload(
         file_name=file.filename,
         stream=file.file,
@@ -213,6 +230,14 @@ def scan_plan_profile(
         threshold=0.70,
     )
     return json_safe(payload)
+
+
+@router.get("/plan-profile/scan-jobs/{job_id}")
+def get_plan_profile_scan_job(
+    job_id: str,
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    return json_safe(PLAN_PROFILE_QUEUE.get_job(job_id, workspace_hash=workspace.hash))
 
 
 @router.post("/plan-profile/commit", status_code=201)
