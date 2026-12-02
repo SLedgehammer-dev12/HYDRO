@@ -5,12 +5,15 @@ from __future__ import annotations
 import os
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from app import db
 from app.core.config import Settings
+from app.core.security import workspace_hash
+from app.core.timeutil import utcnow
 from app.main import create_app
 from app.models import Attachment, OcrAnalysis, new_uuid
 from app.services.ocr_queue import OCR_QUEUE
@@ -332,3 +335,64 @@ def test_async_upload_validation_errors_remain_synchronous_4xx(client: TestClien
     )
     assert bad_calc.status_code == 400
     assert bad_calc.json()["code"] == "invalid_calculated"
+
+
+def test_ocr_queue_slo_alerts_warning_and_critical(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    ok_resp = client.get("/api/ocr/queue", headers=headers)
+    assert ok_resp.status_code == 200
+    ok_body = ok_resp.json()
+    assert ok_body["slo_status"] == "ok"
+    assert ok_body["alerts"] == []
+    assert ok_body["slo_thresholds"] == {
+        "max_queue_age_s": 300,
+        "max_dead_letter": 5,
+        "max_queued_depth": 20,
+    }
+
+    ws_hash = workspace_hash(headers["X-Session-ID"])
+    with db.get_sessionmaker()() as s:
+        att = Attachment(
+            id=new_uuid(),
+            workspace_id_hash=ws_hash,
+            filename="slo.pdf",
+            stored_path="slo.pdf",
+            mime="application/pdf",
+            size_bytes=100,
+            sha256="ab" * 32,
+            kind="pdf",
+        )
+        s.add(att)
+        s.flush()
+        s.add(
+            OcrAnalysis(
+                id=new_uuid(),
+                workspace_id_hash=ws_hash,
+                attachment_id=att.id,
+                status="queued",
+                created_at=utcnow() - timedelta(seconds=700),
+                needs_human_review=True,
+            )
+        )
+        for _ in range(5):
+            s.add(
+                OcrAnalysis(
+                    id=new_uuid(),
+                    workspace_id_hash=ws_hash,
+                    attachment_id=att.id,
+                    status="failed",
+                    error_code="ocr_failed",
+                    error_message="test",
+                    needs_human_review=True,
+                )
+            )
+        s.commit()
+
+    alert_resp = client.get("/api/ocr/queue", headers=headers)
+    assert alert_resp.status_code == 200
+    body = alert_resp.json()
+    assert body["slo_status"] == "critical"
+    by_code = {item["code"]: item for item in body["alerts"]}
+    assert by_code["queue_age_exceeded"]["severity"] == "critical"
+    assert by_code["dead_letter_threshold_exceeded"]["severity"] == "warning"

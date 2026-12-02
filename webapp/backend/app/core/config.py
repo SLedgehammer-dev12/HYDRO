@@ -170,6 +170,9 @@ class Settings:
     ocr_timeout_s: int = 600
     ocr_max_concurrency: int = 1
     ocr_worker_mode: str = "inline"
+    ocr_slo_max_queue_age_s: int = 300
+    ocr_slo_max_dead_letter: int = 5
+    ocr_slo_max_queued_depth: int = 20
     auth_mode: str = "none"
     auth_session_secret: str = ""
     auth_cookie_secure: bool = False
@@ -266,6 +269,9 @@ class Settings:
                 if (_env("HYDRO_OCR_WORKER_MODE") or "").lower() == "external"
                 else "inline"
             ),
+            ocr_slo_max_queue_age_s=max(10, _env_int("HYDRO_OCR_SLO_MAX_QUEUE_AGE_S", 300)),
+            ocr_slo_max_dead_letter=max(1, _env_int("HYDRO_OCR_SLO_MAX_DEAD_LETTER", 5)),
+            ocr_slo_max_queued_depth=max(1, _env_int("HYDRO_OCR_SLO_MAX_QUEUED_DEPTH", 20)),
             auth_mode=_env("HYDRO_AUTH_MODE") or "none",
             auth_session_secret=_env("HYDRO_AUTH_SESSION_SECRET") or "",
             auth_cookie_secure=_env_bool("HYDRO_AUTH_COOKIE_SECURE", False),

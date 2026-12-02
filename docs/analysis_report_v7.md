@@ -119,7 +119,7 @@ Bu dalgada öne çıkanlar:
 
 | ID | Konu | Durum | Kalan iş |
 | --- | --- | --- | --- |
-| R19 | OCR worker üretim operasyonları | **Büyük ölçüde tamam** | Compose `ocr` profili, healthcheck, mem/pids limiti, kuyruk/DLQ ve retry uçları var. Kuyruk yaşı eşik alarmı ve sayfa başına maliyet ölçümü yok |
+| R19 | OCR worker üretim operasyonları | **Büyük ölçüde tamam** | Compose `ocr` profili, healthcheck, mem/pids limiti, kuyruk/DLQ, retry uçları ve yapılandırılabilir SLO eşik alarmları (`oldest_queued_age_s`, `dead_letter_count`, `queued` derinliği -> `slo_status`/`alerts` + `logger.warning`) var. Yalnızca isteğe bağlı sayfa başına maliyet ölçümü yok |
 | R20 | OIDC/RBAC üretim operasyonları | **Kısmi** | Rol eşlemesi, oturum iptali, idle timeout, onay sayfalama ve audit var. MFA/step-up ve onay bildirimi yok |
 | R21 | CI viewport matrisi + derin E2E + required check | **Büyük ölçüde tamam** | 4 viewport × 12 rota + E2E + axe PASS. GitHub required-check ayarı ve 20 koşuluk flake ölçümü repodan doğrulanamıyor |
 | R22 | Kontrast + E2E axe + odak tuzağı | **Tamam** | 5 kritik rotada gerçek tarayıcı axe serious/critical=0; odak tuzağı ve reduced-motion testleri mevcut |
@@ -159,7 +159,7 @@ Bu maddeler ürün regresyonu değil, ayrı UX borcu olarak izlenmeli; R22'nin k
 3. **Çok-worker paylaşımlı CAD tarama kuyruğu (`POST /plan-profile/scan`).** Sınırlı süreç-içi asenkron kuyruk (`async_mode=true` / `Prefer: respond-async` + `GET /plan-profile/scan-jobs/{job_id}`) ve CAD/büyük dosyalar (`>10 MB`) için otomatik frontend polling eklendi; ancak çok-worker üretimde (R26) süreçler arası paylaşımlı kuyruk (Redis/DB) yerine süreç-içi `PlanProfileScanQueue` kullanıldığı için iş durumu tek worker belleğinde tutulur.
 4. **R26 ölçek, paylaşımlı rate limit ve restore/rollback tatbikatı.** Zamanlanmış yedek, iki web worker + bir OCR worker'lı Postgres smoke, RPO/RTO + migration rollback doğrulaması ve çok-worker ortamda `enforce_rate_limit` için paylaşımlı depo (Redis/Postgres) kontrolü yok.
 5. **R23 paralel/sharded koşu ve flake kanıtı.** Marker ayrımı ve 485 testlik hızlı alt küme var; `-n auto`/sharding ve 20 ardışık koşu ölçülmedi.
-6. **R19 kuyruk SLO alarmı.** Kuyruk yaşı/DLQ görünür, eşik aşımında alarm yok.
+6. **R19 kuyruk SLO alarmı (kapandı — opsiyonel maliyet metriği hariç).** `GET /api/ocr/queue` uç noktası `HYDRO_OCR_SLO_MAX_QUEUE_AGE_S` / `_MAX_DEAD_LETTER` / `_MAX_QUEUED_DEPTH` eşiklerine göre `slo_status`, `alerts` ve yapılandırılmış `logger.warning` üretiyor; yalnızca sayfa başına maliyet ölçümü opsiyonel olarak açık.
 7. **R21 required-check doğrulaması.** Dal koruması/required-check GitHub ayarı repodan doğrulanamıyor.
 8. **Plan-profil kalan saha doğrulaması.** `.dgn` yönlendirmesi ve komşu pafta KP taşması kırpımı eklendikten sonra `28635de`+ düzeltmelerinin 74 paftalık saha arşivinde yeniden koşum doğrulaması (`plan_profile_drive_audit.md`); yerel `.dgn` dönüştürme gerekirse ayrı kapsam olarak planlanmalı.
 9. **Mimari ve UX borcu.** Backend 17.642 satırlık 4 servis monoliti (`dossier.py`, `report_ocr.py`, `plan_profile.py`, `form_details.py`) + frontend mikro tipografi/ham hex/font yüklemesi/dokunma hedefi/monolit sayfalar.

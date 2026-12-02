@@ -1059,12 +1059,78 @@ def queue_overview(
         }
         for row in dead_rows
     ]
+    max_age_s = max(10, int(getattr(settings, "ocr_slo_max_queue_age_s", 300)))
+    max_dlq = max(1, int(getattr(settings, "ocr_slo_max_dead_letter", 5)))
+    max_depth = max(1, int(getattr(settings, "ocr_slo_max_queued_depth", 20)))
+
+    alerts: list[dict[str, Any]] = []
+    if oldest_age_s is not None and oldest_age_s > max_age_s:
+        severity = "critical" if oldest_age_s >= (2 * max_age_s) else "warning"
+        alerts.append(
+            {
+                "code": "queue_age_exceeded",
+                "severity": severity,
+                "observed": oldest_age_s,
+                "threshold": max_age_s,
+                "message": (
+                    f"En eski bekleyen OCR işi {oldest_age_s:.0f} sn ile SLO eşiği ({max_age_s} sn) üzerinde."
+                ),
+            }
+        )
+    if counts["failed"] >= max_dlq:
+        severity = "critical" if counts["failed"] >= (2 * max_dlq) else "warning"
+        alerts.append(
+            {
+                "code": "dead_letter_threshold_exceeded",
+                "severity": severity,
+                "observed": counts["failed"],
+                "threshold": max_dlq,
+                "message": (
+                    f"Başarısız (DLQ) OCR işi sayısı ({counts['failed']}) eşiği ({max_dlq}) aştı."
+                ),
+            }
+        )
+    if counts["queued"] >= max_depth:
+        alerts.append(
+            {
+                "code": "queue_depth_exceeded",
+                "severity": "warning",
+                "observed": counts["queued"],
+                "threshold": max_depth,
+                "message": (f"Bekleyen OCR kuyruğu ({counts['queued']}) eşiği ({max_depth}) aştı."),
+            }
+        )
+
+    if any(alert["severity"] == "critical" for alert in alerts):
+        slo_status = "critical"
+    elif alerts:
+        slo_status = "warning"
+    else:
+        slo_status = "ok"
+
+    if alerts:
+        logger.warning(
+            "OCR queue SLO alert status=%s codes=%s oldest_age_s=%s dlq=%s queued=%s",
+            slo_status,
+            ",".join(alert["code"] for alert in alerts),
+            oldest_age_s,
+            counts["failed"],
+            counts["queued"],
+        )
+
     return {
         "worker_mode": getattr(settings, "ocr_worker_mode", "inline"),
         "counts": counts,
         "oldest_queued_age_s": oldest_age_s,
         "dead_letter_count": counts["failed"],
         "dead_letter": dead_letter,
+        "slo_status": slo_status,
+        "slo_thresholds": {
+            "max_queue_age_s": max_age_s,
+            "max_dead_letter": max_dlq,
+            "max_queued_depth": max_depth,
+        },
+        "alerts": alerts,
     }
 
 
