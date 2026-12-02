@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.9.0 - 2026-12-02
+
+### Added & Changed
+
+- **74 Sayfalık `ERCİŞ` Taranmış PDF OCR Uç Vaka Düzeltmeleri (`dossier.py`, `test_scanned_pdf_ocr_accuracy.py`)**:
+  - `|` ayraçlı tablo satırlarında bozuk OCR hücresi (`4€`) sonrası `slots.append(None)` eklenerek sağdaki sütunların sola kayması engellendi (`BÖLÜM 6` mukavemet formunda `p_min_bar=14.0`, `total_added_water_m3=0.109 m³` doğru okunuyor).
+  - `"DOLUM TAMAMLANDI"` sonrasında boş `00:00` şablon satırının sahte 300 dk boşluk üretmesi, tek satırlık ortam sıcaklığı OCR sıçramasının (`12,0 -> 1,0 -> 10,0`) sahte `fl_temp` fail vermesi ve `022` formunda `PA : ΔP` hizalanmasında `PT` (`ΔP`) kurtarılması (`0,435 bar`) giderildi (`ERCİŞ` 74 sayfada `0 failed/error form`).
+- **OCR Kuyruğu SLO Uyarıları & `db_restore` MFA Step-Up Koruması (`R19`, `R20`)**:
+  - Yapılandırılabilir OCR kuyruğu SLO eşik uyarıları (`4523a81`) ve `db_restore` işlemi için isteğe bağlı `acr`/`amr` MFA step-up zorunluluğu (`122c68b`) eklendi.
+- **Güvenlik Yaması & Bağımlılık Güncellemeleri**:
+  - `cross-spawn` kritik güvenlik açığı yamalandı (`522d2b5`); `CoolProp 7.2.0`, `pint>=0.25.3`, `iapws>=1.5.5`, `recharts`, `vite`, `jsdom`, `typescript-eslint`, `@types/react` ve CI action sürümleri güncellendi.
+
 ## 2.8.0 - 2026-12-01
 
 ### Added & Changed

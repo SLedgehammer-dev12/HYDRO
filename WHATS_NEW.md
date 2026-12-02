@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.8.0 (What's New)
+# Neler Yeni — HYDRO v2.9.0 (What's New)
 
-**Sürüm:** `v2.8.0` (`hidrostatik-test-v2.8.0`)  
-**Tarih:** 2026-12-01
+**Sürüm:** `v2.9.0` (`hidrostatik-test-v2.9.0`)  
+**Tarih:** 2026-12-02
+
+---
+
+### v2.9.0 Öne Çıkanlar
+- **74 Sayfalık `ERCİŞ` PDF OCR Sağlamlaştırması:** Bozuk tablo hücrelerinde (`4€`) sütun kaymasını önleme, dolum sonrası boş `00:00` satırını temizleme, tekil ortam sıcaklığı OCR sıçrama filtresi ve `022` `PT` (`ΔP`) kurtarma eklendi (`74/74` sayfada `0 failed` form).
+- **OCR Kuyruk SLO Uyarıları & `db_restore` MFA Step-Up:** Kuyruk gecikme uyarı eşikleri (`R19`) ve `db_restore` için isteğe bağlı `acr`/`amr` MFA doğrulaması (`R20`) eklendi.
+- **Güvenlik & Bağımlılık Güncellemeleri:** `cross-spawn` güvenlik yaması ve Python/Frontend/CI bağımlılık güncellemeleri uygulandı.
 
 ---
 
