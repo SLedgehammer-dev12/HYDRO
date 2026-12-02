@@ -623,25 +623,25 @@ jobs:
           python -m pip install "cryptography>=42,<49"
 
       - name: Download Windows assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: windows-assets
           path: windows-release
 
       - name: Download macOS assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: macos-assets
           path: macos-release
 
       - name: Download web Windows assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: web-windows-assets
           path: web-windows-release
 
       - name: Download web macOS assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: web-macos-assets
           path: web-macos-release
