@@ -1372,6 +1372,7 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
                             slots.append(None)
                             row_notes.append(tok)
                     else:
+                        slots.append(None)
                         row_notes.append(tok)
             elif tail:
                 for tok in tail.split():
@@ -1447,6 +1448,15 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
             i = j
             continue
         i += 1
+
+    while (
+        len(entries) >= 2
+        and entries[-1]["time_str"] in {"00:00", "00:00:00"}
+        and not entries[-1]["nums"]
+        and not entries[-1]["notes"]
+        and (entries[-1]["abs_min"] - entries[-2]["abs_min"]) > 120.0
+    ):
+        entries.pop()
 
     if not entries:
         return {
@@ -1727,6 +1737,7 @@ def _extract_landscape_monitoring_columns(
 def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Identify temperatures & last two 4-hour block pipe temperature averages on 018 / 021."""
     all_temps: list[float] = []
+    amb_vals: list[float] = []
     block_pipe_avgs: list[float] = []
     block_soil_avgs: list[float] = []
     toprak_readings: list[float] = []
@@ -1753,7 +1764,7 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                     and -10.0 <= amb <= 55.0
                     and (abs(amb) > 1e-6 or not is_zero_formula)
                 ):
-                    all_temps.append(amb)
+                    amb_vals.append(amb)
                 has_pair = False
                 for idx_p in range(2, 10, 2):
                     sv = _finite_float(slots[idx_p])
@@ -1778,7 +1789,7 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                     block_pipe_avgs.append(avg_pipe)
             else:
                 if amb is not None and -10.0 <= amb <= 55.0 and abs(amb) > 1e-6:
-                    all_temps.append(amb)
+                    amb_vals.append(amb)
                 probes = [
                     v
                     for s in slots[2:-1]
@@ -1808,7 +1819,8 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
         if len(temp_nums) >= 3:
             # nums[1]=Ambient, nums[2]=Toprak1, nums[3]=Boru1 (skip blank all-zero filler rows)
             if any(abs(v) > 1e-6 for v in temp_nums[:3]):
-                all_temps.extend(temp_nums[:3])
+                amb_vals.append(temp_nums[0])
+                all_temps.extend(temp_nums[1:3])
             toprak_readings.append(temp_nums[1])
             boru_readings.append(temp_nums[2])
         elif temp_nums:
@@ -1820,6 +1832,18 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
             if 0.1 <= avg_soil <= 50.0 and 0.1 <= avg_pipe <= 50.0:
                 block_soil_avgs.append(avg_soil)
                 block_pipe_avgs.append(avg_pipe)
+
+    for idx_a, amb_v in enumerate(amb_vals):
+        if 0 < idx_a < len(amb_vals) - 1:
+            prev_a = amb_vals[idx_a - 1]
+            next_a = amb_vals[idx_a + 1]
+            if (
+                abs(amb_v - prev_a) >= 8.0
+                and abs(amb_v - next_a) >= 8.0
+                and abs(prev_a - next_a) <= 4.0
+            ):
+                continue
+        all_temps.append(amb_v)
 
     last_4h_delta: float | None = None
     if len(block_pipe_avgs) >= 2:
@@ -2740,6 +2764,20 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         if pa is not None and pt is not None and diff_val is not None:
             if abs((pa - pt) - diff_val) > 0.05 and abs((pt - pa) - diff_val) <= 0.05:
                 pa, pt = pt, pa
+        if (
+            pa is not None
+            and diff_val is not None
+            and (pt is None or abs((pa - pt) - diff_val) > 0.05)
+        ):
+            expected_pt = round(pa - diff_val, 4)
+            for tok in re.findall(r"[-+]?\d[\d.,]*", param_text):
+                try:
+                    cand = parse_number(tok, dot_decimal=dot_decimal)
+                except ValueError:
+                    continue
+                if abs(cand - expected_pt) <= 0.005:
+                    pt = cand
+                    break
         reported_pass = _parse_reported_passed(text)
         payload["pressure_acceptance"] = {
             "pa_bar": pa,

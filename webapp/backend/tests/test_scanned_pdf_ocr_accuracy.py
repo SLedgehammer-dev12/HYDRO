@@ -130,3 +130,59 @@ def test_018_monitoring_8_slot_sparse_columns_and_formula_zeros() -> None:
     assert mon_12["block_avg_count"] == 2
     assert ext_12["rows"][1]["avg_soil_c"] is None
     assert ext_12["rows"][1]["avg_pipe_c"] is None
+
+
+def test_ercis_74p_garbled_cell_trailing_00_ambient_spike_and_022_pt() -> None:
+    # 1) Garbled OCR token ("4€") inside piped row keeps slot positions aligned
+    st_text = (
+        "MUKAVEMET TEST RAPORU\n"
+        "Test Bölüm No : BÖLÜM 6\n"
+        "10:55:00 | 43 | 44 | 0,003 | 0,003 | 17,0\n"
+        "10:56:00 | 14 | 45 | 0,003 | 0,007 | 17,0\n"
+        "10:57:00 | 45 | 4€ | 0,003 | 0,010 | 17,0\n"
+        "11:27:00 | 75 | 76 | 0,003 | 0,109 | 17,0\n"
+    )
+    ext_st = dossier._extract_form_specific_data("pressurization", st_text)
+    assert ext_st["pressurization"]["p_min_bar"] == 14.0
+    assert ext_st["pressurization"]["p_max_bar"] == 76.0
+    assert abs(ext_st["pressurization"]["total_added_water_m3"] - 0.109) < 1e-6
+
+    # 2) Trailing empty "00:00" row after "DOLUM TAMAMLANDI" is dropped (no 300-min gap)
+    fl_text = (
+        "SU DOLUM RAPORU\n"
+        "Test Bölüm No : BÖLÜM 9\n"
+        "13:00 | 0,0 | 0,0 | 0,0 | 18,5 | 0,0\n"
+        "19:00 | 220,0 | 45,0 | 180,0 | 18,5 | 11,0 | DOLUM TAMAMLANDI\n"
+        "00:00\n"
+    )
+    ext_fl = dossier._extract_form_specific_data("filling", fl_text)
+    assert ext_fl["time_log"]["row_count"] == 2
+    assert ext_fl["time_log"]["last_time"] == "19:00"
+    assert ext_fl["time_log"]["max_gap_min"] == 360.0
+
+    # 3) Isolated single-row ambient OCR spike (12,0 -> 1,0 -> 10,0) is excluded from min_temp_c
+    lk_text = (
+        "DENGELEME İÇİN KAÇAK TEST RAPORU\n"
+        "Test Bölüm No : BÖLÜM 7\n"
+        "14:30 | 83,400 | 12,0 | 15,6 | 15,9 |  |  |  |  |  |  | 0,00 | 0,00\n"
+        "15:30 | 83,400 | 1,0 | 15,5 | 15,8 |  |  |  |  |  |  | 0,00 | 0,00\n"
+        "16:30 | 83,400 | 10,0 | 15,5 | 15,8 | 15,3 | 15,6 | 15,5 | 15,7 | 15,1 | 15,3 | 15,35 | 15,60\n"
+    )
+    ext_lk = dossier._extract_form_specific_data("leak_stabilization", lk_text)
+    assert ext_lk["monitoring"]["min_temp_c"] == 10.0
+
+    # 4) 022 pressure_acceptance recovers PT from (PA - dP) when Vision mis-pairs PA : 0,435
+    pa_text = (
+        "BASINÇ TESTİ KABUL RAPORU\n"
+        "Test Bölüm No : BÖLÜM 5\n"
+        "2. Parametreler ve Veriler:\n"
+        "Olçülen Basınç Değişimi : 0,400\n"
+        "PA : 0,435\n"
+        "ДР\n"
+        "Testin Başı ve Sonunda su sıcaklığında oluşan değişim : 0,200\n"
+        "(PA-AP) = : -0,035\n"
+    )
+    ext_pa = dossier._extract_form_specific_data("pressure_acceptance", pa_text)
+    assert ext_pa["pressure_acceptance"]["pa_bar"] == 0.4
+    assert ext_pa["pressure_acceptance"]["pt_bar"] == 0.435
+    assert ext_pa["pressure_acceptance"]["pa_minus_pt_bar"] == -0.035
