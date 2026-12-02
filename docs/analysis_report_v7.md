@@ -120,7 +120,7 @@ Bu dalgada öne çıkanlar:
 | ID | Konu | Durum | Kalan iş |
 | --- | --- | --- | --- |
 | R19 | OCR worker üretim operasyonları | **Büyük ölçüde tamam** | Compose `ocr` profili, healthcheck, mem/pids limiti, kuyruk/DLQ, retry uçları ve yapılandırılabilir SLO eşik alarmları (`oldest_queued_age_s`, `dead_letter_count`, `queued` derinliği -> `slo_status`/`alerts` + `logger.warning`) var. Yalnızca isteğe bağlı sayfa başına maliyet ölçümü yok |
-| R20 | OIDC/RBAC üretim operasyonları | **Kısmi** | Rol eşlemesi, oturum iptali, idle timeout, onay sayfalama ve audit var. MFA/step-up ve onay bildirimi yok |
+| R20 | OIDC/RBAC üretim operasyonları | **Büyük ölçüde tamam** | Rol eşlemesi, oturum iptali, idle timeout, onay sayfalama, audit ve `db_restore` için opt-in `acr`/`amr` MFA/step-up (`HYDRO_AUTH_REQUIRE_MFA_FOR_HIGH_IMPACT`) var. Yalnız onay bildirimi (webhook/e-posta) yok |
 | R21 | CI viewport matrisi + derin E2E + required check | **Büyük ölçüde tamam** | 4 viewport × 12 rota + E2E + axe PASS. GitHub required-check ayarı ve 20 koşuluk flake ölçümü repodan doğrulanamıyor |
 | R22 | Kontrast + E2E axe + odak tuzağı | **Tamam** | 5 kritik rotada gerçek tarayıcı axe serious/critical=0; odak tuzağı ve reduced-motion testleri mevcut |
 | R23 | Test süresi/izolasyon/flake | **Kısmi** | `ui`/`domain`/`web` marker ayrımı ve hızlı alt küme tamam (485 passed / 23,3 sn). `-n auto`/sharding ve 20 ardışık flake ölçümü yok |
@@ -128,7 +128,7 @@ Bu dalgada öne çıkanlar:
 | R25 | Tedarik zinciri + admin token | **Kısmi** | `pip-audit`, `gitleaks`, `npm audit` CI'da; admin token `HttpOnly` oturuma taşındı. CSP `style-src 'unsafe-inline'` sürüyor |
 | R26 | Postgres/ölçek + yedek otomasyonu | **Kısmi** | `backup_drill.py` saklama ve Postgres doğrulama destekliyor. Zamanlanmış yedek, iki worker'lı Postgres smoke ve RPO/RTO tatbikat kaydı yok |
 
-**Tamam:** R22, R24. **Büyük ölçüde tamam:** R19, R21. **Kısmi:** R20, R23, R25, R26.
+**Tamam:** R22, R24. **Büyük ölçüde tamam:** R19, R20, R21. **Kısmi:** R23, R25, R26.
 
 > R19–R26 durumu v2.7.0'da değişmedi; bu dalga OCR/plan-profil doğruluğuna odaklandı. v2.6.0 kapanış kanıtları için [`analysis_report_v6.md`](analysis_report_v6.md) §3 kullanılmalıdır.
 
@@ -154,7 +154,7 @@ Bu maddeler ürün regresyonu değil, ayrı UX borcu olarak izlenmeli; R22'nin k
 
 ## 7. Kalan Üretim Riskleri (öncelik sırası)
 
-1. **MFA/step-up yok (R20).** Yönetici ve `db_restore` gibi yüksek etkili işlemler yalnız rol + iki kişi onayına dayanıyor; `acr`/`amr` claim kontrolü eklenmeli.
+1. **MFA/step-up (`R20` — `db_restore` için opt-in kapatıldı).** `HYDRO_AUTH_REQUIRE_MFA_FOR_HIGH_IMPACT=true` ile `db_restore` onayı ve çalıştırması `oidc_mfa_amr_values` / `oidc_mfa_acr_values` üzerinden doğrulanıyor; üretim ortamında bayrağın etkinleştirilmesi ve istenirse onay bildirimi (webhook/e-posta) eklenmesi kalıyor.
 2. **CSP `style-src 'unsafe-inline'` (R25).** Admin oturumu sertleşti, ancak CSP nonce/hash geçişi yapılmadı.
 3. **Çok-worker paylaşımlı CAD tarama kuyruğu (`POST /plan-profile/scan`).** Sınırlı süreç-içi asenkron kuyruk (`async_mode=true` / `Prefer: respond-async` + `GET /plan-profile/scan-jobs/{job_id}`) ve CAD/büyük dosyalar (`>10 MB`) için otomatik frontend polling eklendi; ancak çok-worker üretimde (R26) süreçler arası paylaşımlı kuyruk (Redis/DB) yerine süreç-içi `PlanProfileScanQueue` kullanıldığı için iş durumu tek worker belleğinde tutulur.
 4. **R26 ölçek, paylaşımlı rate limit ve restore/rollback tatbikatı.** Zamanlanmış yedek, iki web worker + bir OCR worker'lı Postgres smoke, RPO/RTO + migration rollback doğrulaması ve çok-worker ortamda `enforce_rate_limit` için paylaşımlı depo (Redis/Postgres) kontrolü yok.

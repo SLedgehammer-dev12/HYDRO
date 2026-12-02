@@ -184,6 +184,9 @@ class Settings:
     oidc_redirect_uri: str = ""
     oidc_role_claim: str = "role"
     oidc_role_map: dict[str, str] = field(default_factory=dict)
+    auth_require_mfa_for_high_impact: bool = False
+    oidc_mfa_amr_values: tuple[str, ...] = ("mfa", "hwk", "otp", "totp", "webauthn", "fido", "sms")
+    oidc_mfa_acr_values: tuple[str, ...] = ()
     allow_remote: bool = False
     allow_workspace_claim: bool = False
     local_admin_token: str = ""
@@ -283,6 +286,16 @@ class Settings:
             oidc_redirect_uri=_env("HYDRO_OIDC_REDIRECT_URI") or "",
             oidc_role_claim=_env("HYDRO_OIDC_ROLE_CLAIM") or "role",
             oidc_role_map=_parse_role_map(_env("HYDRO_OIDC_ROLE_MAP")),
+            auth_require_mfa_for_high_impact=_env_bool(
+                "HYDRO_AUTH_REQUIRE_MFA_FOR_HIGH_IMPACT", False
+            ),
+            oidc_mfa_amr_values=(
+                tuple(v.lower() for v in _parse_csv(_env("HYDRO_OIDC_MFA_AMR_VALUES")))
+                or ("mfa", "hwk", "otp", "totp", "webauthn", "fido", "sms")
+            ),
+            oidc_mfa_acr_values=tuple(
+                v.lower() for v in _parse_csv(_env("HYDRO_OIDC_MFA_ACR_VALUES"))
+            ),
             allow_remote=_env_bool("HYDRO_ALLOW_REMOTE", False),
             allow_workspace_claim=_env_bool("HYDRO_ALLOW_WORKSPACE_CLAIM", False),
             local_admin_token=_env("HYDRO_LOCAL_ADMIN_TOKEN") or "",

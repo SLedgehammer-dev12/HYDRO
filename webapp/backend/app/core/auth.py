@@ -94,6 +94,8 @@ class AuthPrincipal:
     name: str = ""
     role: str = ROLE_OPERATOR
     workspace: str | None = None
+    amr: tuple[str, ...] = ()
+    acr: str = ""
 
     @property
     def actor(self) -> str:
@@ -101,6 +103,31 @@ class AuthPrincipal:
 
     def has_role(self, min_role: str) -> bool:
         return ROLE_RANK.get(self.role, 0) >= ROLE_RANK.get(min_role, 99)
+
+    def has_mfa(self, settings: Settings) -> bool:
+        """Return True when OIDC amr or acr claims satisfy configured MFA requirements."""
+        allowed_amr = {v.strip().lower() for v in settings.oidc_mfa_amr_values if v.strip()}
+        if allowed_amr and any(item.strip().lower() in allowed_amr for item in self.amr):
+            return True
+        allowed_acr = {v.strip().lower() for v in settings.oidc_mfa_acr_values if v.strip()}
+        acr_val = self.acr.strip().lower()
+        return bool(allowed_acr and acr_val and acr_val in allowed_acr)
+
+
+def normalize_amr(raw: Any) -> tuple[str, ...]:
+    """Normalize OIDC 'amr' claim into a deduplicated lowercase tuple."""
+    items: list[str] = []
+    if isinstance(raw, str):
+        items.extend(part.strip().lower() for part in raw.replace(",", " ").split())
+    elif isinstance(raw, (list, tuple, set)):
+        for entry in raw:
+            if isinstance(entry, str) and entry.strip():
+                items.append(entry.strip().lower())
+    seen: list[str] = []
+    for item in items:
+        if item and item not in seen:
+            seen.append(item)
+    return tuple(seen)
 
 
 def normalize_role(raw: Any, role_map: dict[str, str] | None = None) -> str:
@@ -182,6 +209,8 @@ def issue_session_cookie(
         "name": principal.name,
         "role": normalize_role(principal.role),
         "workspace": principal.workspace,
+        "amr": list(principal.amr),
+        "acr": principal.acr,
         "iat": int(ts),
         "last_seen": int(ts),
         "exp": int(ts + ttl),
@@ -223,6 +252,8 @@ def parse_session_cookie(
         name=str(data.get("name") or ""),
         role=normalize_role(data.get("role")),
         workspace=str(ws).strip() if isinstance(ws, str) and ws.strip() else None,
+        amr=normalize_amr(data.get("amr")),
+        acr=str(data.get("acr") or "").strip(),
     )
     needs_refresh = (ts - last_seen) > 60
     return principal, needs_refresh
@@ -386,6 +417,25 @@ def require_role(request: Request, min_role: str) -> AuthPrincipal | None:
     return principal
 
 
+def require_mfa(request: Request, settings: Settings, *, action: str) -> AuthPrincipal | None:
+    """Enforce OIDC acr/amr MFA step-up when configured for high-impact actions."""
+    principal = getattr(request.state, "principal", None)
+    if not settings.has_enforced_auth or not settings.auth_require_mfa_for_high_impact:
+        return principal
+    if principal is None or not principal.has_mfa(settings):
+        raise AppError(
+            "mfa_required",
+            f"'{action}' islemi icin cok faktorlu kimlik dogrulama (MFA/step-up) gereklidir.",
+            status_code=403,
+            details={
+                "action": action,
+                "required_amr": list(settings.oidc_mfa_amr_values),
+                "required_acr": list(settings.oidc_mfa_acr_values),
+            },
+        )
+    return principal
+
+
 __all__ = [
     "ADMIN_SESSION_COOKIE_NAME",
     "ADMIN_SESSION_TTL_S",
@@ -407,8 +457,10 @@ __all__ = [
     "is_session_revoked",
     "issue_admin_session_cookie",
     "issue_session_cookie",
+    "normalize_amr",
     "normalize_role",
     "parse_session_cookie",
+    "require_mfa",
     "require_role",
     "revoke_session_id",
     "set_oidc_state_cookie",

@@ -28,7 +28,9 @@ from ..core.auth import (
     extract_session_meta,
     generate_pkce_pair,
     issue_session_cookie,
+    normalize_amr,
     normalize_role,
+    require_mfa,
     require_role,
     revoke_session_id,
     set_oidc_state_cookie,
@@ -56,6 +58,8 @@ def _principal_dict(principal: AuthPrincipal | None) -> dict[str, Any] | None:
         "name": principal.name,
         "role": principal.role,
         "workspace": principal.workspace,
+        "amr": list(principal.amr),
+        "acr": principal.acr,
     }
 
 
@@ -246,6 +250,8 @@ def oidc_callback(
         name=str(claims.get("name") or claims.get("preferred_username") or sub),
         role=role,
         workspace=str(ws_claim).strip() if isinstance(ws_claim, str) and ws_claim.strip() else None,
+        amr=normalize_amr(claims.get("amr")),
+        acr=str(claims.get("acr") or "").strip(),
     )
     session_token = issue_session_cookie(principal, settings)
 
@@ -256,7 +262,12 @@ def oidc_callback(
         entity_id=sub[:64],
         workspace_hash=workspace.hash,
         actor=principal.actor,
-        after={"role": principal.role, "email": principal.email},
+        after={
+            "role": principal.role,
+            "email": principal.email,
+            "amr": list(principal.amr),
+            "acr": principal.acr,
+        },
     )
     db.commit()
 
@@ -454,6 +465,8 @@ def decide_approval_request(
         if settings.has_enforced_auth
         else getattr(request.state, "principal", None)
     )
+    if row.action == "db_restore":
+        require_mfa(request, settings, action="db_restore")
     approver = principal.actor if principal is not None else workspace.actor
     if approver == row.requested_by:
         raise AppError(

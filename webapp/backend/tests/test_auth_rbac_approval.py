@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from app.core.auth import (
     SESSION_COOKIE_NAME,
     AuthPrincipal,
     issue_session_cookie,
+    parse_session_cookie,
 )
 from app.core.config import Settings
 from app.main import create_app
@@ -462,6 +464,97 @@ def test_auth_json_role_map_tampered_cookie_and_approval_rejection_guards(
                 except AppError as err:
                     assert err.status_code == 403
                     assert err.code == "approval_required"
+    finally:
+        auth_core.clear_revoked_sessions()
+        db.dispose_database()
+
+
+def test_mfa_step_up_enforced_for_db_restore_approval_and_execution(tmp_path: Path):
+    settings = replace(
+        _oidc_settings(tmp_path, db_name="r20_mfa.db"),
+        auth_require_mfa_for_high_impact=True,
+        oidc_mfa_acr_values=("aal2",),
+    )
+    app = create_app(settings)
+    no_mfa_adm1 = issue_session_cookie(
+        AuthPrincipal(sub="adm-plain-1", name="Admin Plain 1", role="admin", workspace="ops-mfa"),
+        settings,
+    )
+    no_mfa_adm2 = issue_session_cookie(
+        AuthPrincipal(sub="adm-plain-2", name="Admin Plain 2", role="admin", workspace="ops-mfa"),
+        settings,
+    )
+    amr_mfa_adm2 = issue_session_cookie(
+        AuthPrincipal(
+            sub="adm-amr-2",
+            name="Admin AMR 2",
+            role="admin",
+            workspace="ops-mfa",
+            amr=("pwd", "mfa"),
+        ),
+        settings,
+    )
+    acr_mfa_adm1 = issue_session_cookie(
+        AuthPrincipal(
+            sub="adm-acr-1",
+            name="Admin ACR 1",
+            role="admin",
+            workspace="ops-mfa",
+            acr="aal2",
+        ),
+        settings,
+    )
+
+    parsed_amr = parse_session_cookie(amr_mfa_adm2, settings)
+    assert parsed_amr is not None
+    assert parsed_amr[0].amr == ("pwd", "mfa")
+    parsed_acr = parse_session_cookie(acr_mfa_adm1, settings)
+    assert parsed_acr is not None
+    assert parsed_acr[0].acr == "aal2"
+
+    try:
+        with TestClient(app) as client:
+            backup_info = db_admin_service.create_db_backup(settings, reason="r20_mfa_test")
+            fname = backup_info["filename"]
+
+            # 1) Create approval request
+            client.cookies.set(SESSION_COOKIE_NAME, no_mfa_adm1)
+            req_res = client.post(
+                "/api/approvals",
+                json={"action": "db_restore", "target_id": fname, "reason": "MFA check"},
+            )
+            assert req_res.status_code == 201
+            approval_id = req_res.json()["id"]
+
+            # 2) Approval without MFA fails with 403 mfa_required
+            client.cookies.set(SESSION_COOKIE_NAME, no_mfa_adm2)
+            denied_approve = client.post(
+                f"/api/approvals/{approval_id}/decide",
+                json={"decision": "approved"},
+            )
+            assert denied_approve.status_code == 403
+            assert denied_approve.json()["code"] == "mfa_required"
+
+            # 3) Approval WITH amr=("pwd", "mfa") succeeds (200)
+            client.cookies.set(SESSION_COOKIE_NAME, amr_mfa_adm2)
+            ok_approve = client.post(
+                f"/api/approvals/{approval_id}/decide",
+                json={"decision": "approved", "note": "MFA dogrulandi"},
+            )
+            assert ok_approve.status_code == 200
+            assert ok_approve.json()["status"] == "approved"
+
+            # 4) Execution of db_restore without MFA fails with 403 mfa_required
+            client.cookies.set(SESSION_COOKIE_NAME, no_mfa_adm1)
+            denied_exec = client.post("/api/system/db-restore", json={"backup_filename": fname})
+            assert denied_exec.status_code == 403
+            assert denied_exec.json()["code"] == "mfa_required"
+
+            # 5) Execution WITH acr="aal2" succeeds (200)
+            client.cookies.set(SESSION_COOKIE_NAME, acr_mfa_adm1)
+            ok_exec = client.post("/api/system/db-restore", json={"backup_filename": fname})
+            assert ok_exec.status_code == 200, ok_exec.text
+            assert ok_exec.json()["restored"] is True
     finally:
         auth_core.clear_revoked_sessions()
         db.dispose_database()

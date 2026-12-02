@@ -23,6 +23,7 @@ from ..core.auth import (
     clear_admin_session_cookie,
     has_valid_admin_session,
     issue_admin_session_cookie,
+    require_mfa,
     require_role,
 )
 from ..core.config import Settings
@@ -453,6 +454,7 @@ async def restore_db_backup(
         if settings.has_enforced_auth:
             from ..services import audit as audit_service
 
+            require_mfa(request, settings, action="db_restore")
             with db_module.session_scope() as approval_db:
                 approval = consume_two_person_approval(
                     approval_db,
