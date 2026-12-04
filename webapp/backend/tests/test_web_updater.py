@@ -307,8 +307,7 @@ def test_web_runtime_context_blocks_app_translocation_and_short_circuits_primary
     monkeypatch: pytest.MonkeyPatch,
 ):
     fake_exe = (
-        "/private/var/folders/xx/AppTranslocation/UUID/d/"
-        "HydroWeb.app/Contents/MacOS/HydroWeb"
+        "/private/var/folders/xx/AppTranslocation/UUID/d/HydroWeb.app/Contents/MacOS/HydroWeb"
     )
     monkeypatch.setattr(web_updater.sys, "frozen", True, raising=False)
     monkeypatch.setattr(web_updater.sys, "platform", "darwin")

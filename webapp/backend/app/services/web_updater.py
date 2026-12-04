@@ -123,11 +123,9 @@ def get_web_runtime_context() -> dict[str, Any]:
             else executable_path.parent
         )
         apps_dir = app_bundle.parent if app_bundle.suffix == ".app" else Path("/Applications")
-        translocated = "/AppTranslocation/" in str(app_bundle)
+        translocated = "/AppTranslocation/" in app_bundle.as_posix()
         can_self_install = (
-            app_bundle.suffix == ".app"
-            and not translocated
-            and os.access(apps_dir, os.W_OK)
+            app_bundle.suffix == ".app" and not translocated and os.access(apps_dir, os.W_OK)
         )
         prefer_kind = "macos_arm64_dmg" if arch in {"arm64", "aarch64"} else "macos_universal_dmg"
         return {

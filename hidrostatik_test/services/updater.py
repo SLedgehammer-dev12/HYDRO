@@ -528,9 +528,8 @@ def _download_bytes_via_curl_fallback(
         if status_code == "404":
             return None
         if completed.returncode != 0 or not status_code.startswith("2"):
-            detail = (
-                completed.stderr.strip()
-                or (f"HTTP {status_code}" if status_code else f"cikis {completed.returncode}")
+            detail = completed.stderr.strip() or (
+                f"HTTP {status_code}" if status_code else f"cikis {completed.returncode}"
             )
             raise UpdateError(detail)
         return tmp_path.read_bytes()
@@ -641,15 +640,21 @@ def get_runtime_context() -> RuntimeContext:
     frozen = bool(getattr(sys, "frozen", False))
     executable_path = Path(sys.executable if frozen else __file__).resolve()
     install_dir = executable_path.parent if frozen else Path(__file__).resolve().parent
-    can_self_update = frozen and sys.platform.startswith("win") and executable_path.suffix.lower() == ".exe"
+    can_self_update = (
+        frozen and sys.platform.startswith("win") and executable_path.suffix.lower() == ".exe"
+    )
     if frozen and sys.platform.startswith("darwin"):
         app_bundle = (
             executable_path.parents[2]
             if len(executable_path.parents) >= 3 and executable_path.parents[2].suffix == ".app"
             else executable_path.parent
         )
-        install_dir = app_bundle.parent if app_bundle.suffix == ".app" else executable_path.parent.parent.parent.parent
-        translocated = "/AppTranslocation/" in str(app_bundle)
+        install_dir = (
+            app_bundle.parent
+            if app_bundle.suffix == ".app"
+            else executable_path.parent.parent.parent.parent
+        )
+        translocated = "/AppTranslocation/" in app_bundle.as_posix()
         can_self_update = (
             executable_path.suffix == ""
             and app_bundle.suffix == ".app"
@@ -726,7 +731,9 @@ def _download_checksum(
                 continue
             raise UpdateError(f"SHA-256 dosyasi indirilemedi: HTTP {exc.code}") from exc
         except (URLError, ssl.SSLError, TimeoutError) as exc:
-            if sys.platform == "win32" and (not isinstance(exc, URLError) or _is_tls_url_error(exc)):
+            if sys.platform == "win32" and (
+                not isinstance(exc, URLError) or _is_tls_url_error(exc)
+            ):
                 try:
                     raw_ps = _download_bytes_via_powershell_fallback(
                         checksum_url, headers, timeout_seconds
@@ -913,7 +920,9 @@ def _download_signature(
                 "Guvenlik nedeniyle guncelleme iptal edildi; lutfen daha sonra tekrar deneyin."
             ) from exc
         except (URLError, ssl.SSLError, TimeoutError) as exc:
-            if sys.platform == "win32" and (not isinstance(exc, URLError) or _is_tls_url_error(exc)):
+            if sys.platform == "win32" and (
+                not isinstance(exc, URLError) or _is_tls_url_error(exc)
+            ):
                 try:
                     raw_ps = _download_bytes_via_powershell_fallback(
                         signature_url, headers, timeout_seconds
