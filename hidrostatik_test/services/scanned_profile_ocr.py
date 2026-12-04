@@ -11,9 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Sequence
 
-import numpy as np
-
 if TYPE_CHECKING:
+    import numpy as np
     from PIL import Image
 
 FeatureKind = Literal[
@@ -2007,6 +2006,8 @@ def _extract_wt_segments_closed(
 
 def _locate_profile_frame(gray: np.ndarray) -> tuple[int, int, int] | None:
     """Detect (x_start, x_end, y_base) of the solid horizontal baseline in the lower profile band."""
+    import numpy as np
+
     h, w = gray.shape
     dark = gray < 175
     y_lo, y_hi = int(0.64 * h), int(0.75 * h)
@@ -2059,6 +2060,8 @@ def _trace_profile_curve_y(
     tokens: Sequence[OcrToken],
 ) -> np.ndarray | None:
     """Trace upper raster profile envelope y_top(x) via morphological closing over hatched polygon."""
+    import numpy as np
+
     h, _w = gray.shape
     mask = (gray < 175).copy()
 
@@ -2162,6 +2165,8 @@ def parse_hydrotest_section_profile_image(
                 blk.em_kp_m = start_em
             elif "HE" in up_lbl and end_em is not None and blk.cx > 0.62 * w:
                 blk.em_kp_m = end_em
+
+    import numpy as np
 
     gray = np.array(pil_img.convert("L"))
     frame = _locate_profile_frame(gray)
