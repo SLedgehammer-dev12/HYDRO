@@ -590,6 +590,19 @@ def test_update_job_progress_and_detail_payload(tmp_path: Path):
             assert payload["progress"]["stage"] == "extract:3/12"
             assert payload["progress"]["pages_done"] == 3
             assert payload["progress"]["pages_total"] == 12
+            assert "engine" in payload["progress"]
+            assert payload["progress"]["orientation_deg"] is None
+
+        with factory() as s:
+            row2 = s.get(OcrAnalysis, "ana-prog")
+            assert row2 is not None
+            row2.job_payload = {**(row2.job_payload or {}), "progress_orientation_deg": 450}
+            s.commit()
+        with factory() as s:
+            refreshed2 = s.get(OcrAnalysis, "ana-prog")
+            assert refreshed2 is not None
+            payload2 = ocr_service.detail_payload(s, refreshed2)
+            assert payload2["progress"]["orientation_deg"] == 90
     finally:
         db.dispose_database()
 

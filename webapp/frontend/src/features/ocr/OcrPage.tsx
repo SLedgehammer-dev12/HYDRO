@@ -5,7 +5,6 @@ import clsx from "clsx";
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   Clipboard,
   Download,
   FileJson,
@@ -29,6 +28,14 @@ import HistoryPanel from "./components/HistoryPanel";
 import PlanProfilePanel from "./components/PlanProfilePanel";
 import DossierPanel from "./components/DossierPanel";
 import ApplyToSessionPanel from "./components/ApplyToSessionPanel";
+import OcrProgressPanel from "./components/OcrProgressPanel";
+import {
+  batchPercent,
+  estimateRemainingSeconds,
+  formatDuration,
+  overallPercent,
+  rowPercent,
+} from "./ocrProgress";
 
 const PagePreviewDrawer = lazy(() => import("./components/PagePreviewDrawer"));
 import { PageHeader } from "../../components/layout/PageHeader";
@@ -76,7 +83,6 @@ import {
   type OcrStatus,
 } from "./types";
 import {
-  STAGES,
   type StageKey,
   mapServerStage,
   parseExtractProgress,
@@ -96,6 +102,8 @@ interface OcrBatchItem {
   result?: OcrAnalysisResult;
   error?: string;
   committedProjectName?: string;
+  /** Dosya başına canlı ilerleme (yalnızca analiz sırasında doldurulur). */
+  progress?: { percent: number; label: string };
 }
 
 const BATCH_STATUS_LABEL: Record<BatchItemStatus, string> = {
@@ -123,6 +131,9 @@ export default function OcrPage() {
   const [stageNote, setStageNote] = useState<string | null>(null);
   const [pageProgress, setPageProgress] = useState<{ done: number; total: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [ocrMeta, setOcrMeta] = useState<{ engine: string | null; orientationDeg: number | null } | null>(
+    null,
+  );
 
   const [result, setResult] = useState<OcrAnalysisResult | null>(null);
   const [resultDemo, setResultDemo] = useState(false);
@@ -491,6 +502,7 @@ export default function OcrPage() {
     setPhase("analyzing");
     setStage("upload");
     setPageProgress(null);
+    setOcrMeta(null);
     setStageNote(demoMode ? "Sunucu kapalı; yerel ön kontrol yürütülüyor." : null);
     setElapsed(0);
     startedAtRef.current = Date.now();
@@ -542,6 +554,12 @@ export default function OcrPage() {
             );
             if (parsedProgress) {
               setPageProgress(parsedProgress);
+            }
+            if (info.engine || typeof info.orientation_deg === "number") {
+              setOcrMeta({
+                engine: info.engine ?? null,
+                orientationDeg: info.orientation_deg ?? null,
+              });
             }
             const pageSuffix = parsedProgress
               ? ` · Sayfa ${parsedProgress.done} / ${parsedProgress.total}`
@@ -627,6 +645,7 @@ export default function OcrPage() {
         );
         setStage("upload");
         setPageProgress(null);
+        setOcrMeta(null);
         setStageNote(`Dosya ${idx + 1} / ${initialQueue.length}: ${entry.file.name} gönderiliyor…`);
 
         try {
@@ -685,6 +704,12 @@ export default function OcrPage() {
                 info.pages_total,
               );
               if (parsedProgress) setPageProgress(parsedProgress);
+              if (info.engine || typeof info.orientation_deg === "number") {
+                setOcrMeta({
+                  engine: info.engine ?? null,
+                  orientationDeg: info.orientation_deg ?? null,
+                });
+              }
               const pageSuffix = parsedProgress
                 ? ` · Sayfa ${parsedProgress.done} / ${parsedProgress.total}`
                 : "";
@@ -692,6 +717,23 @@ export default function OcrPage() {
                 info.status === "queued"
                   ? "Kuyrukta"
                   : `${serverStageLabel(info.stage)}${pageSuffix}`;
+              const itemPercent =
+                info.status === "queued"
+                  ? 0
+                  : overallPercent(mapServerStage(info.stage), parsedProgress);
+              setBatchItems((prev) =>
+                prev.map((item) =>
+                  item.key === entry.key && item.status === "analyzing"
+                    ? {
+                        ...item,
+                        progress: {
+                          percent: Math.max(item.progress?.percent ?? 0, itemPercent),
+                          label,
+                        },
+                      }
+                    : item,
+                ),
+              );
               setActiveOcrJob({
                 id: job.analysis_id,
                 fileName: `${idx + 1}/${initialQueue.length} · ${entry.file.name}`,
@@ -1038,10 +1080,10 @@ export default function OcrPage() {
     },
   ];
 
-  const activeStageIndex = Math.max(
-    0,
-    STAGES.findIndex((item) => item.key === stage),
-  );
+  const activeBatchFile = batchItems.find((item) => item.status === "analyzing") ?? null;
+  const queuePercent = batchPercent(batchItems);
+  const queueRemaining =
+    phase === "analyzing" ? estimateRemainingSeconds(elapsed, queuePercent) : null;
 
   const analyzeDisabledReason = !file
     ? "Analiz için önce bir dosya seçin."
@@ -1597,86 +1639,16 @@ export default function OcrPage() {
             ) : null}
 
             {phase === "analyzing" ? (
-              <div
-                className="panel-soft mt-4 p-4"
-                aria-live="polite"
-                aria-busy="true"
-                role="status"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="flex items-center gap-2 text-xs font-medium text-[var(--text)]">
-                    <Loader2 size={14} className="animate-spin text-[var(--primary)] motion-reduce:animate-none" aria-hidden="true" />
-                    Analiz sürüyor · {STAGES[activeStageIndex].label}
-                  </p>
-                  <p className="numeric text-[10px] text-[var(--text-muted)]">
-                    {formatNumber(elapsed, 0)} sn · 600 sn sınırı
-                  </p>
-                </div>
-                <ol className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {STAGES.map((item, index) => {
-                    const completed = index < activeStageIndex;
-                    const active = index === activeStageIndex;
-                    return (
-                      <li
-                        key={item.key}
-                        aria-current={active ? "step" : undefined}
-                        className={clsx(
-                          "rounded-lg border px-2.5 py-2",
-                          active
-                            ? "border-[var(--info-border)] bg-[var(--info-bg)]"
-                            : completed
-                              ? "border-[var(--success-border)] bg-[var(--success-bg)]"
-                              : "border-[var(--border)] bg-[var(--surface-2)]",
-                        )}
-                      >
-                        <p className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-soft)]">
-                          {completed ? (
-                            <CheckCircle2 size={12} className="text-[var(--success)]" aria-hidden="true" />
-                          ) : active ? (
-                            <Loader2 size={12} className="animate-spin text-[var(--primary)] motion-reduce:animate-none" aria-hidden="true" />
-                          ) : (
-                            <span
-                              className="h-3 w-3 rounded-full border border-[var(--border-strong)]"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {item.label}
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-[var(--text-faint)]">{item.detail}</p>
-                      </li>
-                    );
-                  })}
-                </ol>
-                <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-faint)]">
-                  {stageNote ?? "Sunucu aşama bilgisi bekleniyor…"} Sayfa sayısı çıkarım bitince
-                  gösterilir.
-                </p>
-                {pageProgress && pageProgress.total > 0 ? (
-                  <div className="mt-2.5 space-y-1">
-                    <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                      <span>Sayfa OCR ilerlemesi</span>
-                      <span className="numeric font-semibold text-[var(--primary)]">
-                        {pageProgress.done} / {pageProgress.total}
-                      </span>
-                    </div>
-                    <div
-                      className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-3)]"
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={pageProgress.total}
-                      aria-valuenow={pageProgress.done}
-                      aria-label="OCR sayfa ilerlemesi"
-                    >
-                      <div
-                        className="h-full rounded-full bg-[var(--primary)] transition-all duration-300"
-                        style={{
-                          width: `${Math.min(100, Math.round((pageProgress.done / pageProgress.total) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+              <OcrProgressPanel
+                stage={stage}
+                pageProgress={pageProgress}
+                elapsedS={elapsed}
+                timeoutS={metaQuery.data?.limits?.ocr_timeout_s ?? 600}
+                stageNote={stageNote}
+                engine={ocrMeta?.engine}
+                orientationDeg={ocrMeta?.orientationDeg}
+                fileName={batchItems.length > 1 ? (activeBatchFile?.file.name ?? null) : (file?.name ?? null)}
+              />
             ) : null}
 
             {phase === "idle" && stageNote ? (
@@ -1786,8 +1758,38 @@ export default function OcrPage() {
                     {" · "}İncelemek için tamamlanan bir dosyaya tıklayın.
                   </p>
                 </div>
+                <div className="text-right">
+                  <p className="numeric text-2xl font-bold leading-none text-[var(--text)]">
+                    {queuePercent}%
+                  </p>
+                  <p className="numeric mt-1 text-[11px] text-[var(--text-faint)]">
+                    {queueRemaining !== null
+                      ? `Kalan ≈ ${formatDuration(queueRemaining)}`
+                      : phase === "analyzing"
+                        ? `Geçen ${formatDuration(elapsed)}`
+                        : "Tamamlandı"}
+                  </p>
+                </div>
               </div>
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+              <div
+                className="progress-track mt-3"
+                role="progressbar"
+                aria-label="Toplu analiz ilerlemesi"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={queuePercent}
+                aria-valuetext={`%${queuePercent} (tahmini)`}
+              >
+                <div
+                  className={clsx(
+                    "progress-fill",
+                    phase === "analyzing" && "is-animated",
+                    phase !== "analyzing" && "is-ok",
+                  )}
+                  style={{ width: `${queuePercent}%` }}
+                />
+              </div>
+              <ul className="mt-3 grid gap-2">
                 {batchItems.map((item) => {
                   const isActive = item.key === activeBatchKey;
                   const canInspect = item.status === "succeeded" && Boolean(item.result);
@@ -1822,7 +1824,31 @@ export default function OcrPage() {
                               {item.result.dossier.sections.map((s) => s.section_no).join(", ")}
                               {item.committedProjectName ? ` · Kaydedildi (${item.committedProjectName})` : ""}
                             </p>
+                          ) : item.status === "analyzing" ? (
+                            <p className="numeric truncate text-[10px] text-[var(--text-muted)]">
+                              {item.progress?.label ?? "Gönderiliyor…"}
+                            </p>
+                          ) : item.status === "pending" ? (
+                            <p className="text-[10px] text-[var(--text-faint)]">Sırada</p>
                           ) : null}
+                        </div>
+                        <div
+                          className="progress-track is-sm hidden w-40 shrink-0 sm:block"
+                          role="progressbar"
+                          aria-label={`${item.file.name} ilerlemesi`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={rowPercent(item)}
+                        >
+                          <div
+                            className={clsx(
+                              "progress-fill",
+                              item.status === "analyzing" && "is-animated",
+                              item.status === "succeeded" && "is-ok",
+                              (item.status === "failed" || item.status === "cancelled") && "is-error",
+                            )}
+                            style={{ width: `${rowPercent(item)}%` }}
+                          />
                         </div>
                         <span
                           className={clsx(

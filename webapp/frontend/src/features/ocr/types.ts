@@ -255,6 +255,10 @@ export interface OcrAnalysisResult {
     elapsed_s: number;
     pages_done?: number;
     pages_total?: number;
+    /** Aktif OCR motoru (`vision`, `tesseract`, `windows_ocr`) veya bilinmiyorsa null. */
+    engine?: string | null;
+    /** OCR hattı bir döndürme uyguladıysa derece; bilinmiyorsa null. */
+    orientation_deg?: number | null;
   } | null;
   error?: OcrErrorDetail | null;
   created_at?: string;

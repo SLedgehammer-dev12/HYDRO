@@ -899,6 +899,13 @@ def detail_payload(db: OrmSession, analysis: OcrAnalysis) -> dict[str, Any]:
         if has_pages:
             progress_payload["pages_done"] = pages_done
             progress_payload["pages_total"] = pages_total
+        if analysis.status == "running":
+            progress_payload["engine"] = ocr_engine_name() or None
+            orientation = jp.get("progress_orientation_deg")
+            # Yön yalnızca OCR hattı gerçekten bir döndürme uyguladıysa bildirilir.
+            progress_payload["orientation_deg"] = (
+                int(orientation) % 360 if isinstance(orientation, int) else None
+            )
         base["progress"] = progress_payload
         base["estimated_wait_s"] = OCR_QUEUE.estimate_wait_seconds(
             queued=counts["queued"],

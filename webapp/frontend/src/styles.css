@@ -1584,3 +1584,92 @@ input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden) {
     transition: block-size 0.24s ease-in-out, content-visibility 0.24s ease-in-out allow-discrete, display 0.24s ease-in-out allow-discrete;
   }
 }
+
+/* ---------- OCR ilerleme çubuğu ---------- */
+
+@layer components {
+  .progress-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .progress-track.is-sm {
+    height: 6px;
+  }
+
+  .progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--primary);
+    background-image: linear-gradient(
+      135deg,
+      rgba(255, 255, 255, 0.22) 25%,
+      transparent 25%,
+      transparent 50%,
+      rgba(255, 255, 255, 0.22) 50%,
+      rgba(255, 255, 255, 0.22) 75%,
+      transparent 75%
+    );
+    background-size: 28px 28px;
+    transition: width 0.3s ease;
+  }
+
+  .progress-fill.is-animated {
+    animation: progress-stripes 1s linear infinite;
+  }
+
+  .progress-fill.is-ok {
+    background-color: var(--success);
+    background-image: none;
+    animation: none;
+  }
+
+  .progress-fill.is-error {
+    background-color: var(--danger);
+    background-image: none;
+    animation: none;
+  }
+
+  .progress-fill.is-indeterminate {
+    width: 35%;
+    animation:
+      progress-stripes 1s linear infinite,
+      progress-slide 1.4s ease-in-out infinite;
+  }
+
+  @keyframes progress-stripes {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: 28px 0;
+    }
+  }
+
+  @keyframes progress-slide {
+    0% {
+      margin-left: -35%;
+    }
+    100% {
+      margin-left: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .progress-fill,
+    .progress-fill.is-animated,
+    .progress-fill.is-indeterminate {
+      animation: none;
+      transition: none;
+    }
+
+    .progress-fill.is-indeterminate {
+      margin-left: 0;
+      width: 100%;
+      opacity: 0.55;
+    }
+  }
+}

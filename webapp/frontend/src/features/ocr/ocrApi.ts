@@ -332,6 +332,8 @@ export interface AnalysisProgressInfo {
   elapsed_s: number;
   pages_done?: number;
   pages_total?: number;
+  engine?: string | null;
+  orientation_deg?: number | null;
 }
 
 const TERMINAL_STATUSES: ReadonlySet<OcrAnalysisStatus> = new Set([
@@ -386,6 +388,8 @@ export async function waitForAnalysis(
       elapsed_s: elapsed,
       pages_done: result.progress?.pages_done,
       pages_total: result.progress?.pages_total,
+      engine: result.progress?.engine,
+      orientation_deg: result.progress?.orientation_deg,
     });
     if (TERMINAL_STATUSES.has(result.status)) {
       return result;
