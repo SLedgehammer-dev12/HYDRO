@@ -3046,7 +3046,7 @@
   "info": {
     "description": "Hidrostatik test degerlendirme API'si. Hesaplama motoru hidrostatik_test paketinden import edilir.",
     "title": "HYDRO Web API",
-    "version": "2.9.1"
+    "version": "2.9.2"
   },
   "openapi": "3.1.0",
   "paths": {

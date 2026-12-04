@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.2 - 2026-12-04
+
+### Fixed
+
+- **macOS & Windows Güncelleme Yönetimi (`updater.py`, `download_manager.py`, `web_updater.py`, `UpdateManagerModal.tsx`, `Sidebar.tsx`, `SettingsPage.tsx`)**:
+  - Uzun süre açık kalan `HydroWeb.app` oturumlarında modal açılışında TTL-bilinçli otomatik yenileme, 30 dakikalık periyodik kontrol ve `visibilitychange` tetikleyicisi eklendi; paketli macOS salt okunur/App Translocation durumu için uyarı metinleri düzeltildi.
+  - GitHub Releases API isteklerine `ETag` / `If-None-Match` (`HTTP 304`) önbelleği ve birincil repo (`HYDRO`) kısa devresi eklendi; macOS üzerinde doğrudan sistem `curl` TLS fallback'i (`_fetch_release_payload`, `_download_checksum`, `_download_signature`, `DownloadManager.download_file`) sağlandı.
+  - macOS yerinde kurulumda `wait_pid` ile çıkış sonrası `open -n` yeniden başlatma, başarılı kurulum sonrası `*.app-backup-*` temizliği ve `/AppTranslocation/` koruması eklendi.
+  - `HidrostatikTest.spec` ve `build_exe.ps1` içine `truststore`, `certifi` ve `cryptography` PyInstaller paketleme kuralları eklendi; Windows PowerShell fallback'inde TLS 1.2 ve `ConvertTo-Json -InputObject @($response)` dizi sarmalaması zorunlu kılındı.
+
 ## 2.9.1 - 2026-12-04
 
 ### Added & Changed

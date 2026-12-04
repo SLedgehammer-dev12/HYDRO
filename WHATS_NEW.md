@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.9.1 (What's New)
+# Neler Yeni — HYDRO v2.9.2 (What's New)
 
-**Sürüm:** `v2.9.1` (`hidrostatik-test-v2.9.1`)  
+**Sürüm:** `v2.9.2` (`hidrostatik-test-v2.9.2`)  
 **Tarih:** 2026-12-04
+
+---
+
+### v2.9.2 Öne Çıkanlar
+- **macOS & Windows Güncelleme Güvenilirliği:** Uzun açık kalan `HydroWeb.app` oturumlarında otomatik periyodik/sekme-görünürlük güncelleme yenilemesi, `ETag` (`HTTP 304`) önbelleği ve macOS `curl` TLS fallback'i eklendi.
+- **macOS Yerinde Kurulum & Paketleme:** App Translocation koruması, çıkış sonrası `open -n` ile temiz yeniden başlatma, yedek klasör temizliği ve `truststore`/`cryptography` PyInstaller paketlemesi düzeltildi.
+- **Windows Güncelleme Sertleştirmesi:** `build_exe.ps1` paketlemesine `certifi`/`truststore`/`cryptography` eklendi; PowerShell fallback'i TLS 1.2 ve tekil release dizi korumasıyla güncellendi.
 
 ---
 
