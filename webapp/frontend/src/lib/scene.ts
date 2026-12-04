@@ -54,6 +54,8 @@ export interface SceneLandmark {
   kp?: string;
   kind: string;
   label: string;
+  protection_type?: string | null;
+  span_m?: number | null;
 }
 
 export interface SceneData {

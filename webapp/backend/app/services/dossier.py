@@ -1167,6 +1167,8 @@ def _parse_num_after_label(
                 checked_nonempty += 1
                 if checked_nonempty > 3:
                     break
+                if re.match(r"^\(\s*(?:vpa\s*/\s*vp|pa\s*-)", nb_fold):
+                    break
                 if _NEXT_FIELD_STOP_RE.match(nb_fold) and not nb_fold.startswith("("):
                     break
                 nb_col = re.split(r"\s{2,}[a-z0-9()./_-]{1,24}\s*[:=]", nb_fold, maxsplit=1)[0]
@@ -1181,9 +1183,11 @@ def _parse_num_after_label(
                         )
                         if val is not None:
                             return val
-                elif _STANDALONE_NUM_WITH_UNIT_RE.fullmatch(nb_col):
+                elif _STANDALONE_NUM_WITH_UNIT_RE.fullmatch(
+                    lhs_unit := nb_col.split(":", 1)[0].strip()
+                ):
                     val = _first_valid_num_in_segment(
-                        nb_col, min_val, max_val, dot_decimal=dot_decimal
+                        lhs_unit, min_val, max_val, dot_decimal=dot_decimal
                     )
                     if val is not None:
                         return val
@@ -2107,6 +2111,21 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         dot_decimal=dot_decimal,
     ):
         header["wall_thickness_mm"] = wt
+    od_v = header.get("outside_diameter_mm")
+    id_v = header.get("inside_diameter_mm")
+    wt_v = header.get("wall_thickness_mm")
+    if od_v is not None and wt_v is not None and id_v is None:
+        cand_id = round(float(od_v) - 2.0 * float(wt_v), 2)
+        if 30.0 <= cand_id <= 2400.0:
+            header["inside_diameter_mm"] = cand_id
+    elif od_v is not None and id_v is not None and wt_v is None:
+        cand_wt = round((float(od_v) - float(id_v)) / 2.0, 2)
+        if 1.5 <= cand_wt <= 100.0 and float(od_v) > float(id_v):
+            header["wall_thickness_mm"] = cand_wt
+    elif id_v is not None and wt_v is not None and od_v is None:
+        cand_od = round(float(id_v) + 2.0 * float(wt_v), 2)
+        if 40.0 <= cand_od <= 2500.0:
+            header["outside_diameter_mm"] = cand_od
     if length := _parse_num_after_label(
         norm_text,
         (
@@ -2272,6 +2291,53 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             header["pump_location"] = START_PUMP_LOCATION
 
     start_kp, end_kp = _extract_chainages_for_section(norm_text)
+    # Inclined Distance (EM) KP spans take priority over Horizontal (YM) when explicit form fields are absent
+    m_em_banner = re.search(
+        r"(?<![a-z])em\s*[:=]?\s*(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)\s*(?:&|ve|-|–)\s*(?:em\s*[:=]?\s*)?(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)",
+        folded_norm,
+    )
+    if m_em_banner:
+        s_em = _kp_to_meters_local(m_em_banner.group(1))
+        e_em = _kp_to_meters_local(m_em_banner.group(2))
+        if s_em is not None and e_em is not None and e_em > s_em:
+            if not start_kp:
+                start_kp = _format_kp_clean(m_em_banner.group(1))
+            if not end_kp:
+                end_kp = _format_kp_clean(m_em_banner.group(2))
+            if "length_m" not in header:
+                header["length_m"] = round(e_em - s_em, 2)
+
+    em_kps_local = [
+        val
+        for m in re.finditer(
+            r"(?<![a-z])em\s*[:=]?\s*(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)", folded_norm
+        )
+        if (val := _kp_to_meters_local(m.group(1))) is not None
+    ]
+    if (
+        (not start_kp or not end_kp)
+        and len(em_kps_local) >= 2
+        and max(em_kps_local) > min(em_kps_local)
+    ):
+        s_em, e_em = min(em_kps_local), max(em_kps_local)
+        if not start_kp:
+            start_kp = (
+                _meters_to_kp_clean(s_em)
+                if abs(s_em - round(s_em)) < 1e-3
+                else _format_kp_clean(
+                    f"{int(s_em // 1000)}+{s_em - int(s_em // 1000) * 1000.0:06.2f}"
+                )
+            )
+        if not end_kp:
+            end_kp = (
+                _meters_to_kp_clean(e_em)
+                if abs(e_em - round(e_em)) < 1e-3
+                else _format_kp_clean(
+                    f"{int(e_em // 1000)}+{e_em - int(e_em // 1000) * 1000.0:06.2f}"
+                )
+            )
+        if "length_m" not in header:
+            header["length_m"] = round(e_em - s_em, 2)
     # Check engineering header line `SECTION 1 0+000.00 - 1+132.21` or `Ls : 0+000` / `Le : 1+132`
     m_span = re.search(
         r"(?:section|bolum|kesit)\s+\d{1,3}[a-z]?\s+(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)\s*-\s*(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d+)?)",
@@ -2684,6 +2750,10 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             max_val=5.0,
             dot_decimal=dot_decimal,
         )
+        if vpa is None and vp is not None and excess is not None and -0.5 < excess < 2.0:
+            cand_vpa = round(float(vp) * (1.0 + float(excess)), 6)
+            if cand_vpa > 0.0:
+                vpa = cand_vpa
         reported_pass = _parse_reported_passed(text)
         payload["air_acceptance"] = {
             "vp_m3": vp,
@@ -2835,6 +2905,15 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
                 header["start_elevation_m"] = td_meas[0]["pipe_top_elev_m"]
             if "end_elevation_m" not in header and td_meas[-1].get("pipe_top_elev_m") is not None:
                 header["end_elevation_m"] = td_meas[-1]["pipe_top_elev_m"]
+    if form_code == "test_data" and "section_volume_m3" not in header:
+        td_segs = (payload.get("test_data") or {}).get("volume_segments") or []
+        seg_vols = [
+            float(s["volume_m3"])
+            for s in td_segs
+            if isinstance(s, dict) and s.get("volume_m3") is not None
+        ]
+        if seg_vols:
+            header["section_volume_m3"] = round(sum(seg_vols), 3)
 
     return payload
 

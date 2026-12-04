@@ -1,5 +1,9 @@
 import * as THREE from "three";
 import { formatKp } from "../../lib/kp";
+import {
+  classifyWaterCrossingVisual,
+  resolveCrossingProtection,
+} from "./waterCrossingGeometry";
 import type {
   SceneData,
   SceneEquipment,
@@ -22,7 +26,7 @@ import type {
 
 export const DISPLAY_SPAN = 26;
 const GROUND_LIFT = 1.0;
-const TERRAIN_HALF_WIDTH = 7;
+export const TERRAIN_HALF_WIDTH = 7;
 const SUPPORT_COUNT = 9;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -226,6 +230,12 @@ export function resolveSceneData(data: SceneData | null | undefined): ResolvedSc
 export interface LayoutLandmark {
   landmark: SceneLandmark;
   position: THREE.Vector3;
+  pipePoint: THREE.Vector3;
+  groundPoint: THREE.Vector3;
+  pipeRadius: number;
+  pipePitchRad: number;
+  protectionType: string;
+  spanM: number;
   color: string;
 }
 
@@ -739,17 +749,55 @@ export function buildSceneLayout(
   }
 
   const landmarkColor = (kind: string): string => {
-    if (kind === "river") return "#38bdf8";
-    if (kind === "road") return "#f5b544";
-    if (kind === "pig") return "#34d399";
-    return "#c084fc";
+    switch (kind) {
+      case "river":
+      case "wet_stream":
+        return "#38bdf8";
+      case "dry_stream":
+        return "#a8a29e";
+      case "hdd":
+        return "#0ea5e9";
+      case "highway":
+        return "#f59e0b";
+      case "road":
+        return "#fbbf24";
+      case "railway":
+        return "#94a3b8";
+      case "power_line":
+        return "#ef4444";
+      case "telecom":
+        return "#f97316";
+      case "foreign_pipe":
+        return "#14b8a6";
+      case "pig":
+        return "#34d399";
+      default:
+        return "#c084fc";
+    }
   };
 
   const landmarks: LayoutLandmark[] = (data.landmarks ?? []).map((landmark) => {
     const d = clamp(finite(landmark.distance_m, 0), 0, totalLengthM);
+    const pipePoint = sample(d, new THREE.Vector3());
+    const groundY = groundYAt(d);
+    const seg = segmentAt(d);
+    const horiz = Math.hypot(seg.direction.x, seg.direction.z);
+    const pipePitchRad = horiz > 1e-6 ? Math.atan2(seg.direction.y, horiz) : 0;
+    const visualKind = classifyWaterCrossingVisual(landmark);
+    const protectionType = resolveCrossingProtection(landmark, visualKind);
+    const spanM =
+      typeof landmark.span_m === "number" && Number.isFinite(landmark.span_m)
+        ? Math.max(0, landmark.span_m)
+        : 0;
     return {
       landmark,
-      position: new THREE.Vector3(stationToX(d), groundYAt(d), -1.65),
+      position: new THREE.Vector3(pipePoint.x, groundY, -1.65),
+      pipePoint,
+      groundPoint: new THREE.Vector3(pipePoint.x, groundY, 0),
+      pipeRadius: seg.radius,
+      pipePitchRad,
+      protectionType,
+      spanM,
       color: landmarkColor(landmark.kind),
     };
   });

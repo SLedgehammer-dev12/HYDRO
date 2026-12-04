@@ -506,3 +506,137 @@ def test_plan_profile_scan_async_queue_and_workspace_isolation(
     )
     assert dgn_resp.status_code == 415
     assert dgn_resp.json()["code"] == "unsupported_format"
+
+
+def test_em_priority_over_ym_in_activity_profile_and_dossier() -> None:
+    from app.services import dossier as dossier_service
+
+    text = "\n".join(
+        [
+            "BOTAS HIZAN DGBH HIDROSTATIK TEST AKTIVITESI PROFILI SECTION 4",
+            "YM: 10+000.00   YM: 11+150.00",
+            "EM: 10+000.00 - EM: 11+215.50",
+            "Hs: 1410.00   Hmax: 1520.00   Hmin: 1390.00   He: 1450.00",
+        ]
+    )
+    res = parse_plan_profile_text(text)
+    assert len(res["draft_sections"]) == 1
+    ds = res["draft_sections"][0]
+    assert ds["start_m"] == pytest.approx(10_000.0)
+    assert ds["end_m"] == pytest.approx(11_215.5)
+    assert ds["length_m"] == pytest.approx(1215.5)
+
+    # Also verify dossier parse_hydrotest_form_text picks EM over YM
+    dossier_text = "\n".join(
+        [
+            "HIDROSTATIK TEST RAPORU",
+            "BOLUM NO: 4",
+            "YM: 10+000.00 - YM: 11+150.00",
+            "EM: 10+000.00 - EM: 11+215.50",
+            "DIS CAP: 406.4 mm   ET KALINLIGI: 9.53 mm   TEST BASINCI: 95 bar",
+        ]
+    )
+    parsed_form = dossier_service._extract_form_specific_data("pressure_test", dossier_text)
+    hdr = parsed_form.get("header") or {}
+    assert "10+000" in str(hdr.get("start_kp"))
+    assert "11+215" in str(hdr.get("end_kp"))
+    assert hdr.get("length_m") == pytest.approx(1215.5)
+
+
+def test_scan_plan_profile_upload_uses_scanned_profile_ocr_fallbacks(monkeypatch) -> None:
+    from app.services import plan_profile as pp
+    from PIL import Image
+
+    from hidrostatik_test.services import scanned_profile_ocr as sp_ocr
+
+    hydro_result = sp_ocr.ScannedProfileResult(
+        filename="hizan_sec1.pdf",
+        parser_mode="ocr_hydrotest_profile",
+        section_name="BÖLÜM 1",
+        points=[
+            sp_ocr.ProfilePoint(kp_m=1000.0, ground_elev_m=1100.0, source_file="hizan_sec1.pdf"),
+            sp_ocr.ProfilePoint(kp_m=1500.0, ground_elev_m=1145.0, source_file="hizan_sec1.pdf"),
+            sp_ocr.ProfilePoint(kp_m=2200.0, ground_elev_m=1120.0, source_file="hizan_sec1.pdf"),
+        ],
+        wt_segments=[
+            sp_ocr.ProfileWallSegment(start_kp_m=1000.0, end_kp_m=1800.0, wall_thickness_mm=9.53),
+            sp_ocr.ProfileWallSegment(start_kp_m=1800.0, end_kp_m=2200.0, wall_thickness_mm=12.70),
+        ],
+        features=[
+            sp_ocr.ProfileCrossing(
+                kp_start_m=1600.0,
+                kp_end_m=1600.0,
+                feature_type="dry_stream",
+                name="DERE GECISI",
+                protection_type="CCW",
+            )
+        ],
+        start_kp_m=1000.0,
+        end_kp_m=2200.0,
+        od_mm=406.4,
+        smys_mpa=450.0,
+        material_grade="API 5L X65",
+        design_pressure_bar=80.0,
+        engine="mock",
+        confidence=0.92,
+    )
+
+    monkeypatch.setattr(pp, "_extract_sideways_cad_plan_profile", lambda *a, **kw: None)
+    monkeypatch.setattr(pp, "_extract_pdf_text_fitz", lambda *a, **kw: [""])
+    monkeypatch.setattr(pp, "extract_text", pp._DEFAULT_EXTRACT_TEXT)
+    monkeypatch.setattr(pp, "_DEFAULT_EXTRACT_TEXT", lambda *_a, **_kw: [])
+    monkeypatch.setattr(pp, "_extract_cad_plan_profile", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        sp_ocr, "parse_hydrotest_section_profile_pdf", lambda *a, **kw: [hydro_result]
+    )
+
+    # Note: scan_plan_profile_upload checks `extract_text is _DEFAULT_EXTRACT_TEXT`,
+    # so re-bind both to a dummy callable returning empty pages.
+    empty_extract = lambda *_a, **_kw: []  # noqa: E731
+    monkeypatch.setattr(pp, "_DEFAULT_EXTRACT_TEXT", empty_extract)
+    monkeypatch.setattr(pp, "extract_text", empty_extract)
+
+    res_pdf = scan_plan_profile_upload(
+        file_name="hizan_sec1.pdf",
+        stream=io.BytesIO(b"%PDF-1.4 dummy scanned profile"),
+    )
+    assert res_pdf["extraction_method"] == "ocr-hydrotest-profile"
+    assert res_pdf["elevation_point_count"] == 3
+    assert res_pdf["pipe_meta"]["outside_diameter_mm"] == pytest.approx(406.4)
+    assert res_pdf["pipe_meta"]["wall_thickness_mm"] == pytest.approx(9.53)
+    assert res_pdf["pipe_meta"]["design_pressure_bar"] == pytest.approx(80.0)
+    assert res_pdf["draft_sections"][0]["section_no"] == "BÖLÜM 1"
+    assert res_pdf["draft_sections"][0]["landmarks"][0]["kind"] == "dry_stream"
+
+    # Now test raster PNG band fallback
+    buf_png = io.BytesIO()
+    Image.new("RGB", (600, 300), "white").save(buf_png, format="PNG")
+    band_res = sp_ocr.ScannedProfileResult(
+        filename="sheet.png",
+        parser_mode="ocr_profile_band",
+        points=[
+            sp_ocr.ProfilePoint(kp_m=0.0, ground_elev_m=100.0, source_file="sheet.png"),
+            sp_ocr.ProfilePoint(kp_m=500.0, ground_elev_m=118.0, source_file="sheet.png"),
+        ],
+        start_kp_m=0.0,
+        end_kp_m=500.0,
+        od_mm=323.9,
+        design_pressure_bar=64.0,
+        engine="mock",
+        confidence=0.88,
+    )
+    monkeypatch.setattr(
+        sp_ocr,
+        "auto_orient_scanned_page",
+        lambda img, **_kw: (img, 0, [], "mock", None),
+    )
+    monkeypatch.setattr(sp_ocr, "is_hydrotest_section_profile", lambda _toks: False)
+    monkeypatch.setattr(sp_ocr, "parse_scanned_profile_band_image", lambda *a, **kw: band_res)
+
+    res_png = scan_plan_profile_upload(
+        file_name="sheet.png",
+        stream=io.BytesIO(buf_png.getvalue()),
+    )
+    assert res_png["extraction_method"] == "ocr-profile-band"
+    assert res_png["elevation_point_count"] == 2
+    assert res_png["pipe_meta"]["outside_diameter_mm"] == pytest.approx(323.9)

@@ -410,6 +410,8 @@ class SectionLandmarkIn(StrictModel):
     kind: str = Field(default="crossing", max_length=32)
     label: str = Field(min_length=1, max_length=120)
     elevation_m: float | None = None
+    protection_type: str = Field(default="", max_length=24)
+    span_m: float | None = Field(default=None, ge=0, le=50_000)
 
 
 class SectionEquipmentIn(StrictModel):

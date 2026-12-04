@@ -14,11 +14,13 @@ import subprocess
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Sequence
 
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
+from hidrostatik_test.services import scanned_profile_ocr
 from hidrostatik_test.services.report_ocr import (
     SPREADSHEET_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
@@ -602,6 +604,17 @@ def _extract_activity_profile_kp_span(text: str) -> tuple[float, float] | None:
             if val is not None:
                 standalone_vals.append(val)
 
+    em_banner = re.search(
+        r"(?<![yt/'])\bem\s*[:=.]?\s*(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d{1,2})?)\s*"
+        r"(?:&|--|–|—|-|to)\s*(?:em\s*[:=.]?\s*)?(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d{1,2})?)",
+        folded,
+    )
+    if em_banner:
+        bs = _parse_act_kp(em_banner.group(1))
+        be = _parse_act_kp(em_banner.group(2))
+        if bs is not None and be is not None and be > bs:
+            return (bs, be)
+
     kp_banner = re.search(
         r"\bk[p]?\s*[:=.]?\s*(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d{1,2})?)\s*"
         r"(?:&|--|–|—|-|to)\s*(?:k[p]?\s*[:=.]?\s*)?(\d{1,3}\s*\+\s*\d{3}(?:[.,]\d{1,2})?)",
@@ -616,21 +629,20 @@ def _extract_activity_profile_kp_span(text: str) -> tuple[float, float] | None:
                 s_em, e_em = min(em_vals), max(em_vals)
                 if e_em > s_em:
                     return (s_em, e_em)
-            # Antet başlangıcına yanlışlıkla YM yazıldıysa içteki EM başlangıcını seç
+            # Antet başlangıcına veya bitişine YM yazıldıysa Eğik Mesafe (EM) KP değerlerini önceliklendir
             bs_is_ym = any(abs(bs - yv) <= 1.0 for yv in ym_vals)
             bs_is_em = any(abs(bs - ev) <= 1.0 for ev in em_vals)
-            if bs_is_ym and not bs_is_em:
-                inner_starts = [ev for ev in em_vals if bs < ev < be]
-                if inner_starts:
-                    bs = min(inner_starts)
+            if bs_is_ym and not bs_is_em and em_vals:
+                bs = min(em_vals)
             be_is_ym = any(abs(be - yv) <= 1.0 for yv in ym_vals)
             be_is_em = any(abs(be - ev) <= 1.0 for ev in em_vals)
-            if be_is_ym and not be_is_em:
-                later_ends = [ev for ev in em_vals if ev > be]
-                if later_ends:
-                    be = max(later_ends)
+            if be_is_ym and not be_is_em and em_vals:
+                be = max(em_vals)
             if be > bs:
                 return (bs, be)
+
+    if len(em_vals) >= 2 and max(em_vals) > min(em_vals):
+        return (min(em_vals), max(em_vals))
 
     cands = sorted(
         set(em_vals) | {v for v in standalone_vals if not any(abs(v - yv) <= 1.0 for yv in ym_vals)}
@@ -1091,7 +1103,7 @@ def _fold_ascii(text: str) -> str:
 
 def _classify_landmark_text(text: str) -> str | None:
     cleaned = " ".join(text.split()).strip()
-    if len(cleaned) < 3 or len(cleaned) > 80:
+    if len(cleaned) < 3 or len(cleaned) > 120:
         return None
     if not any(ch.isalpha() for ch in cleaned):
         return None
@@ -1101,14 +1113,20 @@ def _classify_landmark_text(text: str) -> str | None:
     folded_upper = folded.upper()
     if any(phrase in folded_upper for phrase in _LANDMARK_NOISE_PHRASES):
         return None
+
+    cls_hit = scanned_profile_ocr.classify_feature_text(cleaned)
+    if cls_hit is not None:
+        feat_kind = cls_hit[0]
+        if feat_kind == "pig_station":
+            return "pig"
+        if feat_kind == "valve_station":
+            return "valve"
+        return feat_kind
+
     if any(tok in folded for tok in ("pig", "istasyon", "launcher", "receiver")):
         return "pig"
-    if any(tok in folded for tok in ("dere", "nehir", "nehri", "cay", "irmak", "kanal")):
-        return "river"
-    if any(
-        tok in folded for tok in ("kgm", "karayolu", "otoyol", "yol gecis", "demiryolu", "tcdd")
-    ):
-        return "road"
+    if any(tok in folded for tok in ("kgm", "yol gecis")):
+        return "highway" if "kgm" in folded else "road"
     if any(tok in folded for tok in ("vana", "bv-")):
         return "valve"
     return None
@@ -1166,6 +1184,7 @@ def _slice_section_landmarks(
     profile_points: list[tuple[float, float]],
     s_m: float,
     e_m: float,
+    extras_map: dict[tuple[float, str, str], tuple[str, float | None]] | None = None,
 ) -> list[dict[str, Any]]:
     if not landmarks or e_m <= s_m:
         return []
@@ -1175,16 +1194,23 @@ def _slice_section_landmarks(
         if s_m - 25.0 <= st_m <= e_m + 25.0:
             rel_m = round(max(0.0, min(length_m, st_m - s_m)), 1)
             el = _interpolate_elevation(profile_points, st_m)
-            result.append(
-                {
-                    "station_m": rel_m,
-                    "kp": format_kp(st_m),
-                    "kind": kind,
-                    "label": label,
-                    "elevation_m": el,
-                }
+            prot, span_m = (
+                extras_map.get((st_m, kind, label), ("", None)) if extras_map else ("", None)
             )
-            if len(result) >= 16:
+            if not prot:
+                prot = scanned_profile_ocr.extract_protection_code(label)
+            entry: dict[str, Any] = {
+                "station_m": rel_m,
+                "kp": format_kp(st_m),
+                "kind": kind,
+                "label": label,
+                "elevation_m": el,
+                "protection_type": prot,
+            }
+            if span_m is not None and span_m > 0.0:
+                entry["span_m"] = round(span_m, 2)
+            result.append(entry)
+            if len(result) >= 24:
                 break
     return result
 
@@ -1203,6 +1229,7 @@ def _assemble_scan_response(
     smys_mpa: float | None,
     warnings: list[str],
     landmarks: list[tuple[float, str, str]] | None = None,
+    landmark_extras: dict[tuple[float, str, str], tuple[str, float | None]] | None = None,
 ) -> dict[str, Any]:
     """Taslak kesit listesini, ardışık KP süreklilik kontrolünü ve çıktı sözlüğünü kurar."""
     draft_sections: list[dict[str, Any]] = []
@@ -1260,7 +1287,9 @@ def _assemble_scan_response(
                 "continuity_ok": continuity_ok,
                 "continuity_note": continuity_note,
                 "profile_points": _slice_section_profile_points(profile_points, s_m, e_m),
-                "landmarks": _slice_section_landmarks(landmarks, profile_points, s_m, e_m),
+                "landmarks": _slice_section_landmarks(
+                    landmarks, profile_points, s_m, e_m, extras_map=landmark_extras
+                ),
             }
         )
 
@@ -2656,6 +2685,246 @@ def stage_plan_profile_upload(
     return safe_name, ext, tmp_path
 
 
+_RASTER_SCAN_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+
+
+def _dominant_wall_thickness_from_scanned(
+    results: Sequence[scanned_profile_ocr.ScannedProfileResult],
+) -> float | None:
+    totals: dict[float, float] = defaultdict(float)
+    for res in results:
+        for seg in res.wt_segments:
+            span = max(0.0, seg.end_kp_m - seg.start_kp_m)
+            if span > 0.0:
+                totals[round(seg.wall_thickness_mm, 2)] += span
+    if not totals:
+        return None
+    return max(totals, key=lambda wt: (totals[wt], wt))
+
+
+def _build_scanned_profile_response(
+    results: Sequence[scanned_profile_ocr.ScannedProfileResult],
+    *,
+    max_section_length_m: float,
+    max_elevation_diff_m: float | None,
+    pipe_meta_fallback: dict[str, Any],
+    file_name: str,
+    fallback_text: str,
+    extraction_method: str,
+) -> dict[str, Any] | None:
+    """scanned_profile_ocr sonuclarini API taslak kesit yanitina donusturur."""
+    valid_results = [r for r in results if len(r.points) >= 2]
+    if not valid_results:
+        return None
+
+    pt_map: dict[float, float] = {}
+    all_stations_set: set[float] = set()
+    landmarks: list[tuple[float, str, str]] = []
+    landmark_extras: dict[tuple[float, str, str], tuple[str, float | None]] = {}
+    warnings: list[str] = []
+    text_dumps: list[str] = []
+
+    for r in valid_results:
+        for pt in r.points:
+            kp_r = round(pt.kp_m, 1)
+            pt_map[kp_r] = round(pt.ground_elev_m, 3)
+            all_stations_set.add(kp_r)
+        if r.start_kp_m is not None:
+            all_stations_set.add(round(r.start_kp_m, 1))
+        if r.end_kp_m is not None:
+            all_stations_set.add(round(r.end_kp_m, 1))
+        for feat in r.features:
+            lbl = f"{feat.name} ({feat.protection_type})" if feat.protection_type else feat.name
+            key = (round(feat.kp_start_m, 1), feat.feature_type, lbl)
+            landmarks.append(key)
+            span_val = abs(feat.kp_end_m - feat.kp_start_m)
+            landmark_extras[key] = (
+                feat.protection_type,
+                round(span_val, 2) if span_val > 0.0 else None,
+            )
+        for w in r.warnings:
+            if w not in warnings:
+                warnings.append(w)
+        if r.text_dump:
+            text_dumps.append(r.text_dump)
+
+    profile_points = sorted(pt_map.items(), key=lambda item: item[0])
+    sorted_stations = sorted(all_stations_set)
+    if len(profile_points) < 2 or len(sorted_stations) < 2:
+        return None
+
+    max_len = max(500.0, min(float(max_section_length_m or 12_000.0), 20_000.0))
+    max_elev_diff = (
+        float(max_elevation_diff_m)
+        if max_elevation_diff_m is not None and max_elevation_diff_m > 0
+        else None
+    )
+
+    spans: list[tuple[str, float, float]] = []
+    strategy = "explicit"
+    section_results = [
+        r
+        for r in valid_results
+        if r.start_kp_m is not None
+        and r.end_kp_m is not None
+        and r.end_kp_m > r.start_kp_m + 5.0
+        and (r.end_kp_m - r.start_kp_m) <= 20_000.0
+    ]
+    if len(section_results) == len(valid_results):
+        for idx, r in enumerate(section_results, start=1):
+            assert r.start_kp_m is not None and r.end_kp_m is not None
+            sec_lbl = (
+                dossier_service.normalize_section_no(r.section_name)
+                if r.section_name
+                else f"K-{idx:02d}"
+            ) or f"K-{idx:02d}"
+            spans.append((sec_lbl, round(r.start_kp_m, 1), round(r.end_kp_m, 1)))
+        spans.sort(key=lambda item: item[1])
+    else:
+        combined_text = "\n".join(text_dumps) or fallback_text
+        single_lbl = _extract_single_section_label(combined_text, file_name)
+        if single_lbl and (sorted_stations[-1] - sorted_stations[0]) <= 20_000.0:
+            spans = [(single_lbl, sorted_stations[0], sorted_stations[-1])]
+        else:
+            strategy = "auto_split"
+            spans, split_warnings = _auto_split_spans(
+                sorted_stations=sorted_stations,
+                profile_points=profile_points,
+                max_len=max_len,
+                max_elev_diff=max_elev_diff,
+            )
+            warnings.extend(split_warnings)
+
+    od_mm = pipe_meta_fallback.get("outside_diameter_mm") or next(
+        (r.od_mm for r in valid_results if r.od_mm is not None), None
+    )
+    wt_mm = pipe_meta_fallback.get("wall_thickness_mm") or _dominant_wall_thickness_from_scanned(
+        valid_results
+    )
+    design_p = pipe_meta_fallback.get("design_pressure_bar") or next(
+        (r.design_pressure_bar for r in valid_results if r.design_pressure_bar is not None), None
+    )
+    raw_grade = next((r.material_grade for r in valid_results if r.material_grade), None)
+    grade_str = str(pipe_meta_fallback.get("material_grade") or "")
+    smys_mpa = pipe_meta_fallback.get("smys_mpa")
+    if (not grade_str or smys_mpa is None) and raw_grade:
+        m_gr = _GRADE_RE.search(raw_grade)
+        grade_key = re.sub(r"\s+", "", m_gr.group(1).upper()) if m_gr else ""
+        if grade_key in _GRADE_SMYS_MAP:
+            mapped_grade, mapped_smys = _GRADE_SMYS_MAP[grade_key]
+            grade_str = grade_str or mapped_grade
+            smys_mpa = smys_mpa or mapped_smys
+        else:
+            grade_str = grade_str or raw_grade
+    if smys_mpa is None:
+        smys_mpa = next((r.smys_mpa for r in valid_results if r.smys_mpa is not None), None)
+
+    resp = _assemble_scan_response(
+        strategy=strategy,
+        spans=spans,
+        sorted_stations=sorted_stations,
+        profile_points=profile_points,
+        max_len=max_len,
+        outside_diameter_mm=od_mm,
+        wall_thickness_mm=wt_mm,
+        design_pressure_bar=design_p,
+        material_grade=grade_str,
+        smys_mpa=smys_mpa,
+        warnings=warnings,
+        landmarks=landmarks or None,
+        landmark_extras=landmark_extras or None,
+    )
+    resp["extraction_method"] = extraction_method
+    proj_name = dossier_service.extract_project_name_from_text(
+        "\n".join(text_dumps) or fallback_text, max_lines=None
+    )
+    if proj_name:
+        resp["detected_project_name"] = proj_name
+    return resp
+
+
+def _try_scanned_profile_fallback(
+    tmp_path: str,
+    ext: str,
+    *,
+    safe_name: str,
+    text_parsed: dict[str, Any],
+    full_text: str,
+    max_section_length_m: float,
+    max_elevation_diff_m: float | None,
+) -> dict[str, Any] | None:
+    """Vektor/metin cikaramadiginda grafik hidrostatik profil veya bant OCR dener."""
+    pipe_meta_fb = dict(text_parsed.get("pipe_meta") or {})
+    try:
+        if ext == ".pdf":
+            hydro_results = scanned_profile_ocr.parse_hydrotest_section_profile_pdf(
+                tmp_path, dpi=200, max_pages=25
+            )
+            built = _build_scanned_profile_response(
+                hydro_results,
+                max_section_length_m=max_section_length_m,
+                max_elevation_diff_m=max_elevation_diff_m,
+                pipe_meta_fallback=pipe_meta_fb,
+                file_name=safe_name,
+                fallback_text=full_text,
+                extraction_method="ocr-hydrotest-profile",
+            )
+            if built is not None:
+                return built
+
+            band_res = scanned_profile_ocr.parse_scanned_profile_band_pdf(tmp_path, max_pages=10)
+            return _build_scanned_profile_response(
+                [band_res],
+                max_section_length_m=max_section_length_m,
+                max_elevation_diff_m=max_elevation_diff_m,
+                pipe_meta_fallback=pipe_meta_fb,
+                file_name=safe_name,
+                fallback_text=full_text,
+                extraction_method="ocr-profile-band",
+            )
+
+        if ext in _RASTER_SCAN_EXTENSIONS:
+            with Image.open(tmp_path) as raw_im:
+                rgb_img = ImageOps.autocontrast(
+                    ImageOps.exif_transpose(raw_im).convert("RGB"), cutoff=1
+                )
+            oriented, rot_deg, probe_toks, _, _ = scanned_profile_ocr.auto_orient_scanned_page(
+                rgb_img
+            )
+            if scanned_profile_ocr.is_hydrotest_section_profile(probe_toks):
+                res = scanned_profile_ocr.parse_hydrotest_section_profile_image(
+                    oriented,
+                    safe_name,
+                    page_idx=0,
+                    initial_tokens=probe_toks,
+                    orientation_deg=rot_deg,
+                )
+                return _build_scanned_profile_response(
+                    [res],
+                    max_section_length_m=max_section_length_m,
+                    max_elevation_diff_m=max_elevation_diff_m,
+                    pipe_meta_fallback=pipe_meta_fb,
+                    file_name=safe_name,
+                    fallback_text=full_text,
+                    extraction_method="ocr-hydrotest-profile",
+                )
+            band_res = scanned_profile_ocr.parse_scanned_profile_band_image(
+                oriented, safe_name, page_idx=0, orientation_deg=rot_deg
+            )
+            return _build_scanned_profile_response(
+                [band_res],
+                max_section_length_m=max_section_length_m,
+                max_elevation_diff_m=max_elevation_diff_m,
+                pipe_meta_fallback=pipe_meta_fb,
+                file_name=safe_name,
+                fallback_text=full_text,
+                extraction_method="ocr-profile-band",
+            )
+    except Exception as exc:
+        logger.debug("Scanned profile OCR fallback failed for %s: %s", safe_name, exc)
+    return None
+
+
 def scan_plan_profile_upload(
     *,
     file_name: str | None,
@@ -2734,7 +3003,9 @@ def scan_plan_profile_upload(
                         pass
 
     cad_parsed: dict[str, Any] | None = None
+    scanned_parsed: dict[str, Any] | None = None
     sideways_parsed: dict[str, Any] | None = None
+    raster_ocr_error: ReportOcrError | None = None
     try:
         if ext == ".pdf":
             sideways_parsed = _extract_sideways_cad_plan_profile(
@@ -2760,8 +3031,12 @@ def scan_plan_profile_upload(
             try:
                 pages = extract_text(tmp_path)
             except ReportOcrError as exc:
-                raise AppError(exc.code, str(exc), status_code=422) from exc
-            page_count = len(pages)
+                if ext in _RASTER_SCAN_EXTENSIONS and extract_text is _DEFAULT_EXTRACT_TEXT:
+                    pages = []
+                    raster_ocr_error = exc
+                else:
+                    raise AppError(exc.code, str(exc), status_code=422) from exc
+            page_count = len(pages) if pages else (1 if ext in _RASTER_SCAN_EXTENSIONS else 0)
             default_source = pages[0].source if pages else "pdf-text-layer"
             full_text = "\n".join(page.text for page in pages)
 
@@ -2835,16 +3110,42 @@ def scan_plan_profile_upload(
                 file_name=safe_name,
                 max_section_length_m=max_section_length_m,
             )
+        if (
+            cad_parsed is None
+            and extract_text is _DEFAULT_EXTRACT_TEXT
+            and (text_parsed.get("elevation_point_count", 0) < 2 or raster_ocr_error is not None)
+        ):
+            scanned_parsed = _try_scanned_profile_fallback(
+                tmp_path,
+                ext,
+                safe_name=safe_name,
+                text_parsed=text_parsed,
+                full_text=full_text,
+                max_section_length_m=max_section_length_m,
+                max_elevation_diff_m=max_elevation_diff_m,
+            )
+        if scanned_parsed is None and raster_ocr_error is not None:
+            raise AppError(
+                raster_ocr_error.code, str(raster_ocr_error), status_code=422
+            ) from raster_ocr_error
     finally:
         try:
             os.unlink(tmp_path)
         except OSError:
             pass
 
-    parsed = cad_parsed if cad_parsed is not None else text_parsed
+    if cad_parsed is not None:
+        parsed = cad_parsed
+        extraction_method = "pdf-cad-vector"
+    elif scanned_parsed is not None:
+        parsed = scanned_parsed
+        extraction_method = str(scanned_parsed.get("extraction_method") or "ocr-profile-band")
+    else:
+        parsed = text_parsed
+        extraction_method = default_source
     parsed["file_name"] = safe_name
     parsed["page_count"] = page_count
-    parsed["extraction_method"] = "pdf-cad-vector" if cad_parsed is not None else default_source
+    parsed["extraction_method"] = extraction_method
     if not parsed.get("detected_project_name"):
         parsed["detected_project_name"] = dossier_service.extract_project_name_from_text(
             full_text, max_lines=None
@@ -2975,15 +3276,21 @@ def create_sections_from_drafts(
                 if lm.get("elevation_m") is not None
                 else None
             )
-            raw_lms.append(
-                {
-                    "station_m": round(max(0.0, min(length_m, st_val)), 1),
-                    "kp": str(lm.get("kp") or ""),
-                    "kind": str(lm.get("kind") or "crossing"),
-                    "label": label_val,
-                    "elevation_m": round(el_val, 1) if el_val is not None else None,
-                }
-            )
+            raw_prot = str(lm.get("protection_type") or "").strip().upper()
+            if not raw_prot:
+                raw_prot = scanned_profile_ocr.extract_protection_code(label_val)
+            raw_span = _parse_float(str(lm.get("span_m"))) if lm.get("span_m") is not None else None
+            lm_entry: dict[str, Any] = {
+                "station_m": round(max(0.0, min(length_m, st_val)), 1),
+                "kp": str(lm.get("kp") or ""),
+                "kind": str(lm.get("kind") or "crossing"),
+                "label": label_val,
+                "elevation_m": round(el_val, 1) if el_val is not None else None,
+                "protection_type": raw_prot,
+            }
+            if raw_span is not None and raw_span > 0.0:
+                lm_entry["span_m"] = round(raw_span, 2)
+            raw_lms.append(lm_entry)
 
         raw_eq: list[dict[str, Any]] = []
         for eq_idx, eq in enumerate(draft.get("equipment") or [], start=1):

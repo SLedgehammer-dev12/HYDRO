@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { ContactShadows, Grid, Line } from "@react-three/drei";
 import * as THREE from "three";
+import SceneCrossings, { isSpecialCrossingKind } from "./SceneCrossings";
 import { SceneHtml } from "./SceneHtml";
 import type { SceneLayout } from "./sceneModel";
 
@@ -138,10 +139,15 @@ function GroundPlane({ layout }: { layout: SceneLayout }) {
 
 /** Renders the terrain, grid, landmark pins and station ruler under the pipeline. */
 function LandmarkPins({ layout, showLabels }: { layout: SceneLayout; showLabels: boolean }) {
-  if (!layout.landmarks || layout.landmarks.length === 0) return null;
+  const pins = useMemo(
+    () =>
+      (layout.landmarks ?? []).filter((item) => !isSpecialCrossingKind(item.landmark.kind)),
+    [layout.landmarks],
+  );
+  if (pins.length === 0) return null;
   return (
     <group>
-      {layout.landmarks.map((item) => {
+      {pins.map((item) => {
         const { x, y, z } = item.position;
         return (
           <group key={item.landmark.id} position={[x, y, z]}>
@@ -223,7 +229,16 @@ export default function SceneEnvironment({
       <GroundPlane layout={layout} />
       <Terrain layout={layout} />
       <ElevationBackdropGrid layout={layout} showLabels={showLabels} />
-      {showLandmarks ? <LandmarkPins layout={layout} showLabels={showLabels} /> : null}
+      {showLandmarks ? (
+        <>
+          <SceneCrossings
+            layout={layout}
+            showLabels={showLabels}
+            reducedMotion={reducedMotion}
+          />
+          <LandmarkPins layout={layout} showLabels={showLabels} />
+        </>
+      ) : null}
       <StationRuler layout={layout} showLabels={showLabels} />
       {highQuality && !reducedMotion ? (
         <ContactShadows

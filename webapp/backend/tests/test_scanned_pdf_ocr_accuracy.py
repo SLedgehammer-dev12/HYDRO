@@ -186,3 +186,46 @@ def test_ercis_74p_garbled_cell_trailing_00_ambient_spike_and_022_pt() -> None:
     assert ext_pa["pressure_acceptance"]["pa_bar"] == 0.4
     assert ext_pa["pressure_acceptance"]["pt_bar"] == 0.435
     assert ext_pa["pressure_acceptance"]["pa_minus_pt_bar"] == -0.035
+
+
+def test_geometry_cross_derivation_stacked_unit_col_and_020_vpa_recovery() -> None:
+    # 1) Stacked `num + unit : right_col` (`7,10 mm : 08W01`) + OD+WT -> ID cross-derivation
+    pr_text = (
+        "BASINÇLANDIRMA TEST RAPORU\n"
+        "Test Bölüm No : BÖLÜM 2\n"
+        "Boru Dış Çapı : 609,60 mm\n"
+        "Boru İç Çapı\n"
+        "Boru Et Kalınlığı\n"
+        "7,10 mm : 08W01\n"
+    )
+    ext_pr = dossier._extract_form_specific_data("pressurization", pr_text)
+    assert ext_pr["header"]["outside_diameter_mm"] == 609.6
+    assert ext_pr["header"]["wall_thickness_mm"] == 7.1
+    assert ext_pr["header"]["inside_diameter_mm"] == 595.4
+
+    # 2) OD + ID -> WT cross-derivation
+    td_text = (
+        "HİDROSTATİK TEST VERİLERİ\n"
+        "Test Bölüm No : BÖLÜM 1\n"
+        "Boru Dış Çapı : 355,60 mm\n"
+        "Boru İç Çapı : 345,20 mm\n"
+    )
+    ext_td = dossier._extract_form_specific_data("test_data", td_text)
+    assert ext_td["header"]["wall_thickness_mm"] == 5.2
+
+    # 3) 020 air_acceptance recovers VpA from Vp and (VpA/Vp) - 1 when VpA is garbled ("C,:35551")
+    air_text = (
+        "HAVA İÇERİK TESTI KABUL RAPORU\n"
+        "Test Bölüm No : BÖLÜM 1\n"
+        "2.Parametreler ve Veriler:\n"
+        "Vp\n"
+        "Basıncı 1 Bar Değiştirmek İçin Gerekli Teorik Su Miktarı\n"
+        "(m3) = : 0,126940\n"
+        "VpA\n"
+        "Basıncı 1 Bar Değiştirmek İçin Kullanılan Su Miktarı\n"
+        "(m3) = : C,:35551\n"
+        "(Vpa/Vp)-1= : 0,0522\n"
+    )
+    ext_air = dossier._extract_form_specific_data("air_acceptance", air_text)
+    assert ext_air["air_acceptance"]["vp_m3"] == 0.12694
+    assert abs(ext_air["air_acceptance"]["vpa_m3"] - 0.133566) < 1e-5

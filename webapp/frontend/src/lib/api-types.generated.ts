@@ -2624,6 +2624,13 @@ export interface components {
             kp: string;
             /** Label */
             label: string;
+            /**
+             * Protection Type
+             * @default
+             */
+            protection_type: string;
+            /** Span M */
+            span_m?: number | null;
             /** Station M */
             station_m: number;
         };

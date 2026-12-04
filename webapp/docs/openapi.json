@@ -2491,6 +2491,25 @@
             "title": "Label",
             "type": "string"
           },
+          "protection_type": {
+            "default": "",
+            "maxLength": 24,
+            "title": "Protection Type",
+            "type": "string"
+          },
+          "span_m": {
+            "anyOf": [
+              {
+                "maximum": 50000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span M"
+          },
           "station_m": {
             "maximum": 1000000.0,
             "minimum": 0.0,

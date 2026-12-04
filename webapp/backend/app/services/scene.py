@@ -17,6 +17,7 @@ from hidrostatik_test.domain.water_properties import (
     WATER_DENSITY_DEFAULT_KG_PER_M3,
     calculate_water_density,
 )
+from hidrostatik_test.services.scanned_profile_ocr import extract_protection_code
 
 from ..core.errors import AppError
 from ..core.timeutil import as_float, as_positive_float, iso_z, utcnow
@@ -47,6 +48,59 @@ _EQUIPMENT_TYPE_ALIASES: dict[str, str] = {
     "gauge": "gauge",
 }
 _VALID_SCENE_STATUSES = {"pending", "pass", "fail", "warning"}
+
+
+def _append_section_landmarks(
+    landmarks: list[dict[str, Any]],
+    seen_landmarks: list[tuple[float, str, str]],
+    *,
+    raw_lms_val: Any,
+    offset_m: float,
+    sec_len: float,
+    elevation_at: Callable[[float], float],
+    start_kp_m: float | None = None,
+    format_kp_fn: Callable[[float], str] | None = None,
+) -> None:
+    """Normalize and append crossing/landmark entries into the 3D scene list without duplicates."""
+    raw_lms: list[Any] = raw_lms_val if isinstance(raw_lms_val, list) else []
+    for lm in raw_lms:
+        if not isinstance(lm, dict):
+            continue
+        lm_st = as_float(lm.get("station_m"))
+        lm_lbl = str(lm.get("label") or "").strip()
+        if lm_st is None or not lm_lbl:
+            continue
+        clamped_st = max(0.0, min(sec_len, lm_st))
+        global_d = round(offset_m + clamped_st, 1)
+        lm_kind = str(lm.get("kind") or "crossing").strip() or "crossing"
+        if any(
+            abs(global_d - kd) <= 50.0 and lm_kind == kk and lm_lbl.casefold() == kl.casefold()
+            for kd, kk, kl in seen_landmarks
+        ):
+            continue
+        seen_landmarks.append((global_d, lm_kind, lm_lbl))
+        lm_el = as_float(lm.get("elevation_m"))
+        if lm_el is None:
+            lm_el = round(elevation_at(clamped_st), 1)
+        kp_val = str(lm.get("kp") or "").strip()
+        if not kp_val and start_kp_m is not None and format_kp_fn is not None:
+            kp_val = format_kp_fn(start_kp_m + clamped_st)
+        prot = str(lm.get("protection_type") or "").strip().upper()
+        if not prot:
+            prot = extract_protection_code(lm_lbl)
+        span_m = as_float(lm.get("span_m"))
+        entry: dict[str, Any] = {
+            "id": f"lm-{len(landmarks) + 1}",
+            "distance_m": global_d,
+            "elevation_m": round(lm_el, 1),
+            "kp": kp_val or None,
+            "kind": lm_kind,
+            "label": lm_lbl,
+            "protection_type": prot,
+        }
+        if span_m is not None and span_m > 0.0:
+            entry["span_m"] = round(span_m, 2)
+        landmarks.append(entry)
 
 
 def normalize_equipment_type(raw_type: Any) -> str:
@@ -518,6 +572,22 @@ def build_scene(inputs: dict[str, Any]) -> dict[str, Any]:
         "elasticity_term": float(pipe.elasticity_term),
     }
 
+    from .plan_profile import format_kp, parse_kp_meters
+
+    meta = inputs.get("section_meta") or {}
+    start_kp_m = parse_kp_meters(meta.get("start_kp"))
+    single_landmarks: list[dict[str, Any]] = []
+    _append_section_landmarks(
+        single_landmarks,
+        [],
+        raw_lms_val=inputs.get("landmarks"),
+        offset_m=0.0,
+        sec_len=total_length,
+        elevation_at=elevation_at,
+        start_kp_m=start_kp_m,
+        format_kp_fn=format_kp,
+    )
+
     return {
         "schema_version": SCENE_SCHEMA_VERSION,
         "units": {"length": "m", "elevation": "m", "pressure": "bar", "diameter": "mm"},
@@ -537,6 +607,8 @@ def build_scene(inputs: dict[str, Any]) -> dict[str, Any]:
             "pig": pig,
         },
         "custom_equipment": custom_equipment,
+        "landmarks": single_landmarks,
+        "start_kp_m": start_kp_m,
         "ranges": {
             "pressure_bar": {
                 "min": min(sampled_pressures) if sampled_pressures else 0.0,
@@ -1121,40 +1193,16 @@ def build_project_scene(
             )
 
         # Pafta saha geçiş noktaları (landmarks)
-        raw_lms_val = inputs.get("landmarks")
-        raw_lms: list[Any] = raw_lms_val if isinstance(raw_lms_val, list) else []
-        for lm in raw_lms:
-            if not isinstance(lm, dict):
-                continue
-            lm_st = as_float(lm.get("station_m"))
-            lm_lbl = str(lm.get("label") or "").strip()
-            if lm_st is None or not lm_lbl:
-                continue
-            clamped_st = max(0.0, min(sec_len, lm_st))
-            global_d = round(offset_m + clamped_st, 1)
-            lm_kind = str(lm.get("kind") or "crossing")
-            if any(
-                abs(global_d - kd) <= 50.0 and lm_kind == kk and lm_lbl.casefold() == kl.casefold()
-                for kd, kk, kl in seen_landmarks
-            ):
-                continue
-            seen_landmarks.append((global_d, lm_kind, lm_lbl))
-            lm_el = as_float(lm.get("elevation_m"))
-            if lm_el is None:
-                lm_el = round(local_interp(clamped_st), 1)
-            kp_val = str(lm.get("kp") or "").strip()
-            if not kp_val and rec["has_valid_kp"] and rec["start_kp_m"] is not None:
-                kp_val = format_kp(rec["start_kp_m"] + clamped_st)
-            landmarks.append(
-                {
-                    "id": f"lm-{len(landmarks) + 1}",
-                    "distance_m": global_d,
-                    "elevation_m": round(lm_el, 1),
-                    "kp": kp_val or None,
-                    "kind": lm_kind,
-                    "label": lm_lbl,
-                }
-            )
+        _append_section_landmarks(
+            landmarks,
+            seen_landmarks,
+            raw_lms_val=inputs.get("landmarks"),
+            offset_m=offset_m,
+            sec_len=sec_len,
+            elevation_at=local_interp,
+            start_kp_m=rec["start_kp_m"] if rec["has_valid_kp"] else None,
+            format_kp_fn=format_kp,
+        )
 
         raw_eq_val = inputs.get("equipment")
         raw_eq_items: list[Any] = raw_eq_val if isinstance(raw_eq_val, list) else []
