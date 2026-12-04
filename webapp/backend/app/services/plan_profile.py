@@ -16,7 +16,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, BinaryIO, Sequence
 
-from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
@@ -2884,6 +2883,8 @@ def _try_scanned_profile_fallback(
             )
 
         if ext in _RASTER_SCAN_EXTENSIONS:
+            from PIL import Image, ImageOps
+
             with Image.open(tmp_path) as raw_im:
                 rgb_img = ImageOps.autocontrast(
                     ImageOps.exif_transpose(raw_im).convert("RGB"), cutoff=1

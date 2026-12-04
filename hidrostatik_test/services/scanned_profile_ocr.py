@@ -9,10 +9,12 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Sequence
 
 import numpy as np
-from PIL import Image, ImageOps, ImageSequence
+
+if TYPE_CHECKING:
+    from PIL import Image
 
 FeatureKind = Literal[
     "river",
@@ -622,7 +624,15 @@ def tokens_to_lines(tokens: Sequence[OcrToken]) -> str:
     )
 
 
+def _pil_lanczos() -> Any:
+    from PIL import Image
+
+    return Image.Resampling.LANCZOS
+
+
 def _prepare_rgb_frame(frame: Image.Image) -> Image.Image:
+    from PIL import Image, ImageOps
+
     rgb_img = ImageOps.exif_transpose(frame).convert("RGB")
     w, h = rgb_img.size
     if w * h > MAX_OCR_IMAGE_PIXELS and w > 0 and h > 0:
@@ -854,6 +864,8 @@ def ocr_pil_image(
 
 def run_offline_ocr_tokens(image_bytes: bytes) -> tuple[list[OcrToken], str, str | None]:
     """Run tiled offline OCR returning positioned tokens from raw image bytes."""
+    from PIL import Image, ImageSequence
+
     frames: list[Image.Image] = []
     try:
         with Image.open(io.BytesIO(image_bytes)) as raw_img:
@@ -962,6 +974,8 @@ def auto_orient_scanned_page(
         return (pil_img, 0, [], "none", "Bos gorsel.")
 
     def _run_probe(candidate: Image.Image) -> tuple[list[OcrToken], str, str | None, float]:
+        from PIL import Image
+
         cw, ch = candidate.size
         max_dim = max(cw, ch)
         if max_dim > probe_max_side:
@@ -1547,6 +1561,7 @@ def parse_scanned_profile_band_pdf(
 ) -> ScannedProfileResult:
     """Render profile band (3%..92% W, 60%..94% H) at 160-220 DPI and extract RANSAC KP->Elev."""
     import fitz
+    from PIL import Image, ImageOps
 
     path = Path(pdf_path)
     all_pts: list[ProfilePoint] = []
@@ -1771,7 +1786,7 @@ def _recover_missing_callout_rois(
         if x1 - x0 < 30 or y1 - y0 < 20:
             continue
         crop = pil_img.crop((x0, y0, x1, y1))
-        up = crop.resize((crop.size[0] * 2, crop.size[1] * 2), Image.Resampling.LANCZOS)
+        up = crop.resize((crop.size[0] * 2, crop.size[1] * 2), _pil_lanczos())
         roi_toks, _, _ = ocr_pil_image(up)
         for t in roi_toks:
             txt = t.text.strip()
@@ -1898,7 +1913,7 @@ def _extract_wt_segments_closed(
         scale = 2.5
         up_band = band.resize(
             (max(1, int(band.size[0] * scale)), max(1, int(band.size[1] * scale))),
-            Image.Resampling.LANCZOS,
+            _pil_lanczos(),
         )
         uw, uh = up_band.size
 
@@ -2334,6 +2349,7 @@ def parse_hydrotest_section_profile_pdf(
 ) -> list[ScannedProfileResult]:
     """Render and parse graphical hydrotest activity section profile pages from a PDF."""
     import fitz
+    from PIL import Image
 
     path = Path(pdf_path)
     results: list[ScannedProfileResult] = []
