@@ -134,6 +134,9 @@ export function Sidebar() {
   const { data: updateStatus } = useUpdateStatus();
   const checkUpdates = useCheckUpdates();
   const silentCheckFired = useRef(false);
+  const lastSilentCheckRef = useRef(0);
+  const checkUpdatesMutateRef = useRef(checkUpdates.mutate);
+  checkUpdatesMutateRef.current = checkUpdates.mutate;
   const mobileDrawerRef = useRef<HTMLDialogElement>(null);
 
   const [formsExpanded, setFormsExpanded] = useState(false);
@@ -147,11 +150,39 @@ export function Sidebar() {
   }, [tab]);
 
   useEffect(() => {
-    if (backend === "online" && !silentCheckFired.current) {
+    if (backend !== "online") return;
+    const TEN_MINUTES_MS = 10 * 60 * 1000;
+    const THIRTY_MINUTES_MS = 30 * 60 * 1000;
+    const runSilentCheck = () => {
+      lastSilentCheckRef.current = Date.now();
+      checkUpdatesMutateRef.current({ force: false, silent: true });
+    };
+
+    if (!silentCheckFired.current) {
       silentCheckFired.current = true;
-      checkUpdates.mutate({ force: false, silent: true });
+      runSilentCheck();
     }
-  }, [backend, checkUpdates]);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        runSilentCheck();
+      }
+    }, THIRTY_MINUTES_MS);
+
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === "visible" &&
+        Date.now() - lastSilentCheckRef.current >= TEN_MINUTES_MS
+      ) {
+        runSilentCheck();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [backend]);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -503,7 +534,7 @@ export function Sidebar() {
                 : "Kontrol"}
           </span>
           <span className="font-mono text-[11px] text-[var(--text-faint)]">
-            · v{meta?.app.version ?? "2.1.0"}
+            · v{meta?.app.version ?? "—"}
           </span>
         </span>
         <button

@@ -123,7 +123,13 @@ def get_web_runtime_context() -> dict[str, Any]:
             else executable_path.parent
         )
         apps_dir = app_bundle.parent if app_bundle.suffix == ".app" else Path("/Applications")
-        can_self_install = app_bundle.suffix == ".app" and os.access(apps_dir, os.W_OK)
+        translocated = "/AppTranslocation/" in str(app_bundle)
+        can_self_install = (
+            app_bundle.suffix == ".app"
+            and not translocated
+            and os.access(apps_dir, os.W_OK)
+        )
+        prefer_kind = "macos_arm64_dmg" if arch in {"arm64", "aarch64"} else "macos_universal_dmg"
         return {
             "frozen": True,
             "platform": plat,
@@ -133,7 +139,7 @@ def get_web_runtime_context() -> dict[str, Any]:
             "executable_path": str(executable_path),
             "install_dir": str(apps_dir),
             "app_bundle": str(app_bundle),
-            "prefer_kind": "macos_arm64_dmg",
+            "prefer_kind": prefer_kind,
         }
 
     if frozen and plat.startswith("win"):
@@ -554,6 +560,8 @@ class WebUpdateManager:
                     ),
                 )
             )
+            if priority == 0:
+                break
 
         with self._lock:
             if not candidates:
@@ -792,6 +800,7 @@ class WebUpdateManager:
                 version=target_version,
                 apps_dir=apps_dir,
                 log_path=log_path,
+                wait_pid=os.getpid(),
             )
             with self._lock:
                 self._job.state = "restarting"

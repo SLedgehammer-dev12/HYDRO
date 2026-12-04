@@ -369,14 +369,14 @@ export function SettingsPage() {
           <Badge tone={updateStatus?.update_available ? "pass" : "info"}>
             {updateStatus?.update_available && updateStatus.latest_version
               ? `Yeni sürüm v${updateStatus.latest_version}`
-              : `v${updateStatus?.current_version ?? meta?.app.version ?? "2.1.0"}`}
+              : `v${updateStatus?.current_version ?? meta?.app.version ?? "—"}`}
           </Badge>
         }
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1 text-xs text-[var(--text-soft)]">
             <p>
-              Yüklü sürüm: <strong className="font-mono text-[var(--text)]">v{updateStatus?.current_version ?? meta?.app.version ?? "2.1.0"}</strong>
+              Yüklü sürüm: <strong className="font-mono text-[var(--text)]">v{updateStatus?.current_version ?? meta?.app.version ?? "—"}</strong>
               {updateStatus?.latest_version ? (
                 <>
                   {" · "}Son sürüm: <strong className="font-mono text-[var(--text)]">v{updateStatus.latest_version}</strong>
@@ -386,7 +386,9 @@ export function SettingsPage() {
             <p className="text-[11px] text-[var(--text-muted)]">
               {updateStatus?.runtime.can_self_install
                 ? "Paketli masaüstü uygulaması aktif: tek tıkla yerinde kurulum (.dmg / .exe) ve yeniden başlatma desteklenir."
-                : "Web sunucu / geliştirme modu: SHA-256 ve Ed25519 imza doğrulaması sunucuda yapılıp paket indirilebilir."}
+                : updateStatus?.runtime.frozen
+                  ? "Paketli uygulama salt okunur / App Translocation konumunda: paketi Applications klasörüne taşıyın veya doğrulayıp elle kurun."
+                  : "Web sunucu / geliştirme modu: SHA-256 ve Ed25519 imza doğrulaması sunucuda yapılıp paket indirilebilir."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

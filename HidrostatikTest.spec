@@ -31,6 +31,14 @@ def _safe_collect_all(pkg_name):
         return [], [], []
 
 
+def _safe_collect_submodules(pkg_name):
+    try:
+        return collect_submodules(pkg_name)
+    except Exception as exc:
+        print(f'[HidrostatikTest.spec] collect_submodules({pkg_name}) atlandi: {exc}')
+        return []
+
+
 def _load_app_metadata():
     metadata_path = PROJECT_ROOT / 'hidrostatik_test' / 'app_metadata.py'
     spec = importlib.util.spec_from_file_location('hidrostatik_test_app_metadata', metadata_path)
@@ -185,6 +193,9 @@ _extra_hidden = [
     'certifi',
     'truststore',
 ]
+
+for _pkg in ('truststore', 'cryptography'):
+    _extra_hidden.extend(_safe_collect_submodules(_pkg))
 
 _extra_datas.extend(_safe_collect_data_files('pdfminer'))
 _extra_datas.extend(_safe_collect_data_files('certifi'))

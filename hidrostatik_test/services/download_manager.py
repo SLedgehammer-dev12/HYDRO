@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ssl
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -479,12 +480,17 @@ class DownloadManager:
                             speed = downloaded / elapsed if elapsed > 0 else 0
                             eta = (total - downloaded) / speed if speed > 0 else 0
                             on_progress(destination, downloaded, total, speed, eta)
-        except URLError:
-            if sys.platform != "win32":
-                raise
-            from .updater import _download_via_powershell
+        except (URLError, ssl.SSLError, TimeoutError):
+            if sys.platform == "win32":
+                from .updater import _download_via_powershell
 
-            _download_via_powershell(url, headers, destination, timeout_seconds=120)
+                _download_via_powershell(url, headers, destination, timeout_seconds=120)
+            elif sys.platform == "darwin":
+                from .updater import _download_file_via_curl
+
+                _download_file_via_curl(url, headers, destination, timeout_seconds=120)
+            else:
+                raise
             if on_progress and destination.is_file():
                 size = destination.stat().st_size
                 on_progress(destination, size, size, 0.0, 0.0)

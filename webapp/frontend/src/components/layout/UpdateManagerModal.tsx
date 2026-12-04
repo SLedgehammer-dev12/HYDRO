@@ -57,32 +57,6 @@ export function UpdateManagerModal() {
 
   const autoCheckedOnOpenRef = useRef(false);
 
-  useEffect(() => {
-    if (!open) {
-      autoCheckedOnOpenRef.current = false;
-      return;
-    }
-    if (
-      backend === "online" &&
-      status &&
-      !status.checked &&
-      !checkUpdates.isPending &&
-      !autoCheckedOnOpenRef.current
-    ) {
-      autoCheckedOnOpenRef.current = true;
-      checkUpdates.mutate({ force: false, silent: true });
-    }
-  }, [open, backend, status, checkUpdates]);
-
-  useEffect(() => {
-    if (!status) return;
-    if (status.selected_asset && (!chosenAsset || !status.all_assets.some((a) => a.name === chosenAsset))) {
-      setChosenAsset(status.selected_asset.name);
-    } else if (!chosenAsset && status.all_assets.length > 0) {
-      setChosenAsset(status.all_assets[0].name);
-    }
-  }, [status, chosenAsset]);
-
   const job = status?.job;
   const isBusy =
     checkUpdates.isPending ||
@@ -95,6 +69,30 @@ export function UpdateManagerModal() {
   const readyToInstall =
     job?.state === "ready_to_install" &&
     (!chosenAsset || job.asset_name === chosenAsset);
+
+  useEffect(() => {
+    if (!open) {
+      autoCheckedOnOpenRef.current = false;
+      return;
+    }
+    if (
+      backend === "online" &&
+      !isBusy &&
+      !autoCheckedOnOpenRef.current
+    ) {
+      autoCheckedOnOpenRef.current = true;
+      checkUpdates.mutate({ force: false, silent: true });
+    }
+  }, [open, backend, isBusy, checkUpdates]);
+
+  useEffect(() => {
+    if (!status) return;
+    if (status.selected_asset && (!chosenAsset || !status.all_assets.some((a) => a.name === chosenAsset))) {
+      setChosenAsset(status.selected_asset.name);
+    } else if (!chosenAsset && status.all_assets.length > 0) {
+      setChosenAsset(status.all_assets[0].name);
+    }
+  }, [status, chosenAsset]);
 
   async function saveVerifiedInstaller() {
     if (!job?.asset_name) return;
@@ -181,7 +179,7 @@ export function UpdateManagerModal() {
               Yüklü Sürüm
             </span>
             <p className="mt-1 font-mono text-base font-bold text-[var(--text)]">
-              v{status?.current_version ?? "2.1.0"}
+              v{status?.current_version ?? "—"}
             </p>
             <p className="mt-0.5 text-[10.5px] text-[var(--text-muted)]">
               {status?.runtime.frozen ? "Paketli Masaüstü (HydroWeb)" : "Kaynak / Web Sunucu Modu"}
@@ -316,9 +314,9 @@ export function UpdateManagerModal() {
 
         {status && !status.runtime.can_self_install ? (
           <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
-            Not: Sunucu şu anda geliştirme / kaynak modunda çalışıyor ({status.runtime.platform}).
-            Paketi “Doğrula ve İndir” ile sunucuda SHA-256 + Ed25519 imza kontrolünden geçirdikten sonra
-            “.dmg” veya “Setup.exe” kurulumunu bilgisayarınıza kaydedip çalıştırabilirsiniz.
+            {status.runtime.frozen
+              ? `Not: Paketli uygulama (${status.runtime.platform}) şu anda salt okunur veya App Translocation konumundan çalıştığı için yerinde otomatik kurulum devre dışı. Uygulamayı Applications klasörüne taşıyabilir veya “Doğrula ve İndir” sonrası paketi kaydedip elle kurabilirsiniz.`
+              : `Not: Sunucu şu anda geliştirme / kaynak modunda çalışıyor (${status.runtime.platform}). Paketi “Doğrula ve İndir” ile sunucuda SHA-256 + Ed25519 imza kontrolünden geçirdikten sonra “.dmg” veya “Setup.exe” kurulumunu bilgisayarınıza kaydedip çalıştırabilirsiniz.`}
           </p>
         ) : null}
 

@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import webbrowser
 import zipfile
 from dataclasses import dataclass
@@ -39,6 +40,9 @@ from .tls import open_url
 
 DEFAULT_TIMEOUT_SECONDS = 10
 POWERSHELL_JSON_DEPTH = 32
+
+_RELEASE_ETAG_LOCK = threading.Lock()
+_RELEASE_ETAG_CACHE: dict[str, tuple[str, list[dict[str, Any]]]] = {}
 
 # Windows icin iki artefakt bicimi yayinlanabilir: arsiv (.zip) veya tek dosya
 # calistirilabilir (.exe). MacOS yalnizca .dmg kullanir.
@@ -294,6 +298,7 @@ def _run_powershell(script: str, timeout_seconds: int) -> str:
         [
             "$ErrorActionPreference = 'Stop'",
             "$ProgressPreference = 'SilentlyContinue'",
+            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
             "$OutputEncoding = [System.Text.Encoding]::UTF8",
             script,
@@ -333,7 +338,7 @@ def _load_json_via_powershell(url: str, headers: dict[str, str], timeout_seconds
                 f"$response = Invoke-RestMethod -Uri '{_powershell_literal(url)}' "
                 f"-Headers $headers -TimeoutSec {timeout_seconds}"
             ),
-            f"$response | ConvertTo-Json -Depth {POWERSHELL_JSON_DEPTH} -Compress",
+            f"ConvertTo-Json -InputObject @($response) -Depth {POWERSHELL_JSON_DEPTH} -Compress",
         ]
     )
     raw_output = _run_powershell(script, timeout_seconds).strip()
@@ -434,9 +439,113 @@ def _download_bytes_via_powershell_fallback(
         tmp_path.unlink(missing_ok=True)
 
 
+def _download_file_via_curl(
+    url: str,
+    headers: dict[str, str],
+    target_path: Path,
+    timeout_seconds: int,
+) -> None:
+    """macOS/Unix strict-TLS file download fallback via system ``curl``."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "curl",
+        "-fsSL",
+        "--max-time",
+        str(max(1, int(timeout_seconds))),
+        "-o",
+        str(target_path),
+    ]
+    for key, value in headers.items():
+        cmd.extend(["-H", f"{key}: {value}"])
+    cmd.append(url)
+    try:
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=max(2, int(timeout_seconds) + 5),
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise UpdateError("Sistem curl araci bulunamadi.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise UpdateError("curl indirme cagrisi zaman asimina ugradi.") from exc
+    except OSError as exc:
+        raise UpdateError(f"curl calistirilamadi: {exc}") from exc
+
+    if completed.returncode != 0:
+        detail = (
+            completed.stderr.strip() or completed.stdout.strip() or f"cikis {completed.returncode}"
+        )
+        raise UpdateError(detail)
+    if not target_path.exists() or target_path.stat().st_size <= 0:
+        raise UpdateError("curl indirmesi bos bir dosya olusturdu.")
+
+
+def _download_bytes_via_curl_fallback(
+    url: str,
+    headers: dict[str, str],
+    timeout_seconds: int,
+) -> bytes | None:
+    """macOS/Unix strict-TLS fallback via system ``curl``; returns ``None`` on HTTP 404."""
+    if sys.platform != "darwin":
+        return None
+    fd, tmp_name = tempfile.mkstemp(prefix="hydro_curl_dl_", suffix=".tmp")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    cmd = [
+        "curl",
+        "-sSL",
+        "--max-time",
+        str(max(1, int(timeout_seconds))),
+        "-o",
+        str(tmp_path),
+        "-w",
+        "%{http_code}",
+    ]
+    for key, value in headers.items():
+        cmd.extend(["-H", f"{key}: {value}"])
+    cmd.append(url)
+    try:
+        try:
+            completed = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=max(2, int(timeout_seconds) + 2),
+                check=False,
+            )
+        except FileNotFoundError as exc:
+            raise UpdateError("Sistem curl araci bulunamadi.") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise UpdateError("curl ag cagrisi zaman asimina ugradi.") from exc
+        except OSError as exc:
+            raise UpdateError(f"curl calistirilamadi: {exc}") from exc
+
+        status_code = completed.stdout.strip()
+        if status_code == "404":
+            return None
+        if completed.returncode != 0 or not status_code.startswith("2"):
+            detail = (
+                completed.stderr.strip()
+                or (f"HTTP {status_code}" if status_code else f"cikis {completed.returncode}")
+            )
+            raise UpdateError(detail)
+        return tmp_path.read_bytes()
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
 def _fetch_release_payload(source_url: str, timeout_seconds: int) -> list[dict[str, Any]]:
     headers = _build_headers("application/vnd.github+json")
-    request = Request(source_url, headers=headers)
+    with _RELEASE_ETAG_LOCK:
+        cached_entry = _RELEASE_ETAG_CACHE.get(source_url)
+    request_headers = dict(headers)
+    if cached_entry is not None:
+        request_headers["If-None-Match"] = cached_entry[0]
+    request = Request(source_url, headers=request_headers)
 
     payload: Any = None
     last_net_exc: Exception | None = None
@@ -444,11 +553,18 @@ def _fetch_release_payload(source_url: str, timeout_seconds: int) -> list[dict[s
         try:
             with open_url(request, timeout=timeout_seconds, opener=urlopen) as response:
                 payload = json.loads(response.read().decode("utf-8"))
+                resp_headers = getattr(response, "headers", None)
+                etag = resp_headers.get("ETag") if resp_headers is not None else None
+                if etag and isinstance(payload, list):
+                    with _RELEASE_ETAG_LOCK:
+                        _RELEASE_ETAG_CACHE[source_url] = (str(etag), list(payload))
             last_net_exc = None
             break
         except HTTPError as exc:
+            if exc.code == 304 and cached_entry is not None:
+                return list(cached_entry[1])
             raise UpdateError(f"GitHub release bilgisi okunamadi: HTTP {exc.code}") from exc
-        except URLError as exc:
+        except (URLError, ssl.SSLError, TimeoutError) as exc:
             last_net_exc = exc
             break
         except http.client.HTTPException as exc:
@@ -460,17 +576,17 @@ def _fetch_release_payload(source_url: str, timeout_seconds: int) -> list[dict[s
             raise UpdateError("GitHub release cevabi okunamadi.") from exc
 
     if last_net_exc is not None:
-        try:
-            payload = _load_json_via_powershell(source_url, headers, timeout_seconds)
-        except UpdateError as ps_exc:
-            if sys.platform == "darwin":
-                try:
-                    payload = _load_json_via_curl(source_url, headers, timeout_seconds)
-                except UpdateError as curl_exc:
-                    raise UpdateError(
-                        "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve macOS curl fallback denemesi basarisiz oldu."
-                    ) from curl_exc
-            else:
+        if sys.platform == "darwin":
+            try:
+                payload = _load_json_via_curl(source_url, headers, timeout_seconds)
+            except UpdateError as curl_exc:
+                raise UpdateError(
+                    "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve macOS curl fallback denemesi basarisiz oldu."
+                ) from curl_exc
+        else:
+            try:
+                payload = _load_json_via_powershell(source_url, headers, timeout_seconds)
+            except UpdateError as ps_exc:
                 raise UpdateError(
                     "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve Windows fallback denemesi basarisiz oldu."
                 ) from ps_exc
@@ -510,6 +626,8 @@ def fetch_latest_update_info(timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS) -> 
                 ),
             )
         )
+        if priority == 0:
+            break
 
     if not candidates:
         joined_errors = " | ".join(source_errors) if source_errors else "kaynak repo bulunamadi"
@@ -523,12 +641,21 @@ def get_runtime_context() -> RuntimeContext:
     frozen = bool(getattr(sys, "frozen", False))
     executable_path = Path(sys.executable if frozen else __file__).resolve()
     install_dir = executable_path.parent if frozen else Path(__file__).resolve().parent
+    can_self_update = frozen and sys.platform.startswith("win") and executable_path.suffix.lower() == ".exe"
     if frozen and sys.platform.startswith("darwin"):
-        install_dir = executable_path.parent.parent.parent.parent
-    can_self_update = frozen and (
-        (sys.platform.startswith("win") and executable_path.suffix.lower() == ".exe")
-        or (sys.platform.startswith("darwin") and executable_path.suffix == "")
-    )
+        app_bundle = (
+            executable_path.parents[2]
+            if len(executable_path.parents) >= 3 and executable_path.parents[2].suffix == ".app"
+            else executable_path.parent
+        )
+        install_dir = app_bundle.parent if app_bundle.suffix == ".app" else executable_path.parent.parent.parent.parent
+        translocated = "/AppTranslocation/" in str(app_bundle)
+        can_self_update = (
+            executable_path.suffix == ""
+            and app_bundle.suffix == ".app"
+            and not translocated
+            and os.access(install_dir, os.W_OK)
+        )
     return RuntimeContext(
         frozen=frozen,
         can_self_update=can_self_update,
@@ -598,8 +725,8 @@ def _download_checksum(
                 last_not_found = exc
                 continue
             raise UpdateError(f"SHA-256 dosyasi indirilemedi: HTTP {exc.code}") from exc
-        except URLError as exc:
-            if sys.platform == "win32" and _is_tls_url_error(exc):
+        except (URLError, ssl.SSLError, TimeoutError) as exc:
+            if sys.platform == "win32" and (not isinstance(exc, URLError) or _is_tls_url_error(exc)):
                 try:
                     raw_ps = _download_bytes_via_powershell_fallback(
                         checksum_url, headers, timeout_seconds
@@ -610,6 +737,21 @@ def _download_checksum(
                     ) from ps_exc
                 if raw_ps is not None:
                     content = raw_ps.decode("utf-8", errors="replace").strip()
+                else:
+                    continue
+            elif sys.platform == "darwin" and (
+                not isinstance(exc, URLError) or _is_tls_url_error(exc)
+            ):
+                try:
+                    raw_curl = _download_bytes_via_curl_fallback(
+                        checksum_url, headers, timeout_seconds
+                    )
+                except UpdateError as curl_exc:
+                    raise UpdateError(
+                        "SHA-256 dogrulama dosyasina ulasilamadi. Guvenlik riski nedeniyle guncelleme iptal edildi."
+                    ) from curl_exc
+                if raw_curl is not None:
+                    content = raw_curl.decode("utf-8", errors="replace").strip()
                 else:
                     continue
             else:
@@ -770,8 +912,8 @@ def _download_signature(
                 f"Imza dosyasi indirilemedi (HTTP {exc.code}). "
                 "Guvenlik nedeniyle guncelleme iptal edildi; lutfen daha sonra tekrar deneyin."
             ) from exc
-        except URLError as exc:
-            if sys.platform == "win32" and _is_tls_url_error(exc):
+        except (URLError, ssl.SSLError, TimeoutError) as exc:
+            if sys.platform == "win32" and (not isinstance(exc, URLError) or _is_tls_url_error(exc)):
                 try:
                     raw_ps = _download_bytes_via_powershell_fallback(
                         signature_url, headers, timeout_seconds
@@ -783,6 +925,22 @@ def _download_signature(
                     ) from ps_exc
                 if raw_ps is not None:
                     data = raw_ps
+                else:
+                    continue
+            elif sys.platform == "darwin" and (
+                not isinstance(exc, URLError) or _is_tls_url_error(exc)
+            ):
+                try:
+                    raw_curl = _download_bytes_via_curl_fallback(
+                        signature_url, headers, timeout_seconds
+                    )
+                except UpdateError as curl_exc:
+                    raise UpdateError(
+                        "Imza dosyasina ulasilamadi. Ag baglantisini kontrol edip tekrar deneyin; "
+                        "guvenlik nedeniyle imzasiz guncelleme yapilmaz."
+                    ) from curl_exc
+                if raw_curl is not None:
+                    data = raw_curl
                 else:
                     continue
             else:
@@ -1290,6 +1448,7 @@ def _install_macos_update(
     version: str = "",
     apps_dir: Path | None = None,
     log_path: Path | None = None,
+    wait_pid: int | None = None,
 ) -> None:
     """DMG'yi gecici bir mount noktasina baglar ve .app'i geri alinabilir kurar."""
     apps_root = apps_dir or Path("/Applications")
@@ -1350,6 +1509,8 @@ def _install_macos_update(
             )
             installed = True
             _append_update_log(log_path, f"Yeni surum kuruldu: {target_app}")
+            if backup_app.exists():
+                shutil.rmtree(backup_app, ignore_errors=True)
         except UpdateError:
             if backup_app.exists():
                 try:
@@ -1368,11 +1529,25 @@ def _install_macos_update(
                 _append_update_log(log_path, "Kurulum tamamlanmadi.")
 
         try:
-            subprocess.Popen(
-                ["open", str(target_app)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            if wait_pid is not None:
+                relaunch_script = (
+                    'pid="$1"; app="$2"; i=0; '
+                    'while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 60 ]; do '
+                    'sleep 0.5; i=$((i+1)); done; open -n "$app"'
+                )
+                subprocess.Popen(
+                    ["/bin/sh", "-c", relaunch_script, "_", str(wait_pid), str(target_app)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            else:
+                subprocess.Popen(
+                    ["open", str(target_app)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
         except OSError as exc:
             raise UpdateError(f"Uygulama yeniden baslatilamadi: {exc}") from exc
     finally:
@@ -1440,7 +1615,9 @@ def install_update(
             asset_path,
             BINARY_NAME,
             version=update_info.latest_version,
+            apps_dir=runtime.install_dir,
             log_path=log_path,
+            wait_pid=os.getpid(),
         )
         return "self_update"
 

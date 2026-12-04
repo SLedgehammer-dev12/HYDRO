@@ -259,7 +259,13 @@ def test_update_api_endpoints_status_check_download_and_apply(
     install_calls: list[dict[str, Any]] = []
 
     def _fake_install_macos(
-        dmg_path: Path, *, app_name: str, version: str, apps_dir: Path, log_path: Path
+        dmg_path: Path,
+        *,
+        app_name: str,
+        version: str,
+        apps_dir: Path,
+        log_path: Path,
+        wait_pid: int | None = None,
     ) -> None:
         install_calls.append(
             {
@@ -267,6 +273,7 @@ def test_update_api_endpoints_status_check_download_and_apply(
                 "app_name": app_name,
                 "version": version,
                 "apps_dir": str(apps_dir),
+                "wait_pid": wait_pid,
             }
         )
 
@@ -292,4 +299,38 @@ def test_update_api_endpoints_status_check_download_and_apply(
     assert len(install_calls) == 1
     assert install_calls[0]["app_name"] == "HydroWeb"
     assert install_calls[0]["version"] == "9.9.9"
+    assert isinstance(install_calls[0]["wait_pid"], int)
     assert exit_calls == [True]
+
+
+def test_web_runtime_context_blocks_app_translocation_and_short_circuits_primary_repo(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    fake_exe = (
+        "/private/var/folders/xx/AppTranslocation/UUID/d/"
+        "HydroWeb.app/Contents/MacOS/HydroWeb"
+    )
+    monkeypatch.setattr(web_updater.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(web_updater.sys, "platform", "darwin")
+    monkeypatch.setattr(web_updater.sys, "executable", fake_exe)
+    monkeypatch.setattr(web_updater.py_platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(web_updater.os, "access", lambda *_args, **_kwargs: True)
+
+    ctx = web_updater.get_web_runtime_context()
+    assert ctx["frozen"] is True
+    assert ctx["can_self_install"] is False
+    assert ctx["install_mode"] == "download_only"
+    assert ctx["prefer_kind"] == "macos_arm64_dmg"
+
+    seen_urls: list[str] = []
+
+    def fake_fetch(url: str, timeout: int = 15):
+        seen_urls.append(url)
+        return _sample_release("9.9.9")
+
+    monkeypatch.setattr(web_updater, "_fetch_release_payload", fake_fetch)
+    mgr = WebUpdateManager(exit_scheduler=lambda: None)
+    status = mgr.check_for_updates(force=True)
+    assert status["source_repository"] == "SLedgehammer-dev12/HYDRO"
+    assert len(seen_urls) == 1
+    assert seen_urls[0].endswith("/HYDRO/releases")

@@ -1823,5 +1823,237 @@ class SafetyGuardTests(UnsignedUpdateAllowedMixin, unittest.TestCase):
             download_mock.assert_not_called()
 
 
+class MacOSUpdaterRegressionTests(UnsignedUpdateAllowedMixin, unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        with updater._RELEASE_ETAG_LOCK:
+            updater._RELEASE_ETAG_CACHE.clear()
+
+    def test_fetch_release_payload_uses_curl_directly_on_darwin(self) -> None:
+        payload = [
+            {
+                "tag_name": f"hidrostatik-test-v{NEXT_TEST_VERSION}",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {
+                        "name": f"HidrostatikTest-v{NEXT_TEST_VERSION}-macos-universal.dmg",
+                        "browser_download_url": "https://example.com/app.dmg",
+                        "size": 1024,
+                    }
+                ],
+                "html_url": "https://example.com/app",
+                "body": "notes",
+                "published_at": "2026-12-04T12:00:00Z",
+            }
+        ]
+        commands: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            commands.append([str(part) for part in cmd])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+
+        with (
+            patch.object(updater.sys, "platform", "darwin"),
+            patch("hidrostatik_test.services.updater.urlopen", side_effect=URLError("tls fail")),
+            patch("hidrostatik_test.services.updater.subprocess.run", side_effect=fake_run),
+        ):
+            info = fetch_latest_update_info()
+
+        self.assertEqual(info.latest_version, NEXT_TEST_VERSION)
+        self.assertTrue(commands)
+        self.assertEqual(commands[0][0], "curl")
+        self.assertFalse(any(cmd[0] == "powershell" for cmd in commands))
+
+    def test_fetch_release_payload_uses_etag_and_handles_304(self) -> None:
+        url = "https://api.github.com/repos/SLedgehammer-dev12/HYDRO/releases"
+        payload = [{"tag_name": f"hidrostatik-test-v{NEXT_TEST_VERSION}"}]
+
+        class _EtagResponse:
+            headers = {"ETag": 'W/"abc123"'}
+
+            def read(self) -> bytes:
+                return json.dumps(payload).encode("utf-8")
+
+            def __enter__(self) -> "_EtagResponse":
+                return self
+
+            def __exit__(self, exc_type, exc, tb) -> bool:
+                return False
+
+        seen_if_none_match: list[str | None] = []
+
+        def fake_urlopen(request, timeout=10):
+            seen_if_none_match.append(request.get_header("If-none-match"))
+            if len(seen_if_none_match) == 1:
+                return _EtagResponse()
+            raise HTTPError(url, 304, "Not Modified", {}, None)
+
+        with patch("hidrostatik_test.services.updater.urlopen", side_effect=fake_urlopen):
+            first = updater._fetch_release_payload(url, 10)
+            second = updater._fetch_release_payload(url, 10)
+
+        self.assertEqual(first, payload)
+        self.assertEqual(second, payload)
+        self.assertEqual(seen_if_none_match, [None, 'W/"abc123"'])
+
+    def test_fetch_latest_update_info_short_circuits_primary_repo(self) -> None:
+        called_urls: list[str] = []
+        primary_payload = [
+            {
+                "tag_name": f"hidrostatik-test-v{NEXT_TEST_VERSION}",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {
+                        "name": f"HidrostatikTest-v{NEXT_TEST_VERSION}-macos-universal.dmg",
+                        "browser_download_url": "https://example.com/app.dmg",
+                        "size": 100,
+                    }
+                ],
+                "html_url": "https://example.com/app",
+                "body": "notes",
+                "published_at": "2026-12-04T12:00:00Z",
+            }
+        ]
+
+        def fake_urlopen(request, timeout=10):
+            called_urls.append(request.full_url)
+            return _FakeJsonResponse(primary_payload)
+
+        with patch("hidrostatik_test.services.updater.urlopen", side_effect=fake_urlopen):
+            info = fetch_latest_update_info()
+
+        self.assertEqual(info.source_repository, "SLedgehammer-dev12/HYDRO")
+        self.assertEqual(len(called_urls), 1)
+        self.assertTrue(called_urls[0].endswith("/HYDRO/releases"))
+
+    def test_download_checksum_and_signature_use_curl_fallback_on_darwin(self) -> None:
+        expected_sha = "a" * 64
+        raw_sig = b"S" * 64
+
+        def fake_run(cmd, **kwargs):
+            out_idx = cmd.index("-o") + 1
+            out_path = Path(cmd[out_idx])
+            target_url = cmd[-1]
+            if target_url.endswith(".dmg.sha256.txt"):
+                return subprocess.CompletedProcess(cmd, 0, "404", "")
+            if target_url.endswith(".sha256.txt"):
+                out_path.write_text(f"{expected_sha}  app.dmg\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "200", "")
+            if target_url.endswith(".sig"):
+                return subprocess.CompletedProcess(cmd, 0, "404", "")
+            if target_url.endswith(".minisig"):
+                out_path.write_bytes(raw_sig)
+                return subprocess.CompletedProcess(cmd, 0, "200", "")
+            raise AssertionError(f"Unexpected curl URL: {target_url}")
+
+        with (
+            patch.object(updater.sys, "platform", "darwin"),
+            patch("hidrostatik_test.services.updater.urlopen", side_effect=URLError("tls fail")),
+            patch("hidrostatik_test.services.updater.subprocess.run", side_effect=fake_run),
+        ):
+            sha = _download_checksum("https://example.com/app.dmg", 10)
+            sig = updater._download_signature("https://example.com/app.dmg", 10)
+
+            self.assertEqual(sha, expected_sha)
+            self.assertEqual(sig, raw_sig)
+
+        def fake_run_404(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, "404", "")
+
+        with (
+            patch.object(updater.sys, "platform", "darwin"),
+            patch("hidrostatik_test.services.updater.urlopen", side_effect=URLError("tls fail")),
+            patch("hidrostatik_test.services.updater.subprocess.run", side_effect=fake_run_404),
+        ):
+            self.assertIsNone(updater._download_signature("https://example.com/app.dmg", 10))
+
+    def test_install_macos_update_wait_pid_and_backup_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            asset_path = base / "HidrostatikTest.dmg"
+            asset_path.write_bytes(b"dmg")
+            apps_dir = base / "Applications"
+            existing_app = apps_dir / f"{BINARY_NAME}.app"
+            existing_app.mkdir(parents=True)
+            (existing_app / "old.txt").write_text("old", encoding="utf-8")
+            log_path = base / "apply_update.log"
+
+            def fake_run(arguments, **kwargs):
+                command = [str(part) for part in arguments]
+                if command[0] == "hdiutil" and command[1] == "attach":
+                    mount_point = Path(command[command.index("-mountpoint") + 1])
+                    app = mount_point / f"{BINARY_NAME}.app"
+                    (app / "Contents").mkdir(parents=True)
+                    (app / "Contents" / "Info.plist").write_text("plist", encoding="utf-8")
+                elif command[0] == "ditto":
+                    Path(command[2]).mkdir(parents=True, exist_ok=True)
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+            with (
+                patch("hidrostatik_test.services.updater.subprocess.run", side_effect=fake_run),
+                patch("hidrostatik_test.services.updater.subprocess.Popen") as mocked_popen,
+            ):
+                _install_macos_update(
+                    asset_path,
+                    BINARY_NAME,
+                    version="2.9.1",
+                    apps_dir=apps_dir,
+                    log_path=log_path,
+                    wait_pid=43210,
+                )
+
+            backup_dir = apps_dir / f"{BINARY_NAME}.app-backup-2.9.1"
+            self.assertFalse(backup_dir.exists())
+            mocked_popen.assert_called_once()
+            popen_cmd = mocked_popen.call_args.args[0]
+            self.assertEqual(popen_cmd[0], "/bin/sh")
+            self.assertIn("open -n", popen_cmd[2])
+            self.assertEqual(popen_cmd[4], "43210")
+            self.assertEqual(popen_cmd[5], str(apps_dir / f"{BINARY_NAME}.app"))
+            self.assertTrue(mocked_popen.call_args.kwargs.get("start_new_session"))
+
+    def test_get_runtime_context_blocks_app_translocation_on_darwin(self) -> None:
+        fake_exe = (
+            "/private/var/folders/xx/AppTranslocation/UUID/d/"
+            "HidrostatikTest.app/Contents/MacOS/HidrostatikTest"
+        )
+        with (
+            patch.object(updater.sys, "frozen", True, create=True),
+            patch.object(updater.sys, "platform", "darwin"),
+            patch.object(updater.sys, "executable", fake_exe),
+            patch("hidrostatik_test.services.updater.os.access", return_value=True),
+        ):
+            ctx = updater.get_runtime_context()
+
+        self.assertTrue(ctx.frozen)
+        self.assertFalse(ctx.can_self_update)
+        self.assertEqual(
+            ctx.install_dir,
+            Path("/private/var/folders/xx/AppTranslocation/UUID/d").resolve(),
+        )
+
+    def test_load_json_via_powershell_enforces_tls12_and_array_json(self) -> None:
+        captured_scripts: list[str] = []
+
+        def fake_run(cmd, **kwargs):
+            captured_scripts.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, '[{"tag_name": "v1.0.0"}]', "")
+
+        with patch("hidrostatik_test.services.updater.subprocess.run", side_effect=fake_run):
+            parsed = updater._load_json_via_powershell(
+                "https://api.github.com/repos/SLedgehammer-dev12/HYDRO/releases",
+                {"Accept": "application/vnd.github+json"},
+                10,
+            )
+
+        self.assertEqual(parsed, [{"tag_name": "v1.0.0"}])
+        self.assertEqual(len(captured_scripts), 1)
+        script = captured_scripts[0]
+        self.assertIn("[Net.SecurityProtocolType]::Tls12", script)
+        self.assertIn("ConvertTo-Json -InputObject @($response)", script)
+
+
 if __name__ == "__main__":
     unittest.main()
