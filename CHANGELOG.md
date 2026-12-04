@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.9.1 - 2026-12-04
+
+### Added & Changed
+
+- **Taranmış Plan-Profil OCR Hattı (`scanned_profile_ocr.py`, `plan_profile.py`)**:
+  - Token tabanlı OCR adaptörü (macOS Vision, opsiyonel Windows `rapidocr-onnxruntime`, `pytesseract`), 4 yönlü (`0°/90°/180°/270°`) otomatik sayfa yönü düzeltme, 2B karolu profil bandı OCR + RANSAC `X → KP` filtresi, grafiksel Hidrostatik Test Aktivitesi Profili okuma ve eğri sayısallaştırma eklendi; `scan_plan_profile_upload` metin/vektör çıkaramadığında bu hatta düşer (`ocr-hydrotest-profile`, `ocr-profile-band`).
+  - Aynı paftada `EM` ve `YM` birlikte bulunduğunda Eğik Mesafe (`EM`) KP aralığı önceliklendirildi (`plan_profile.py`, `dossier.py`).
+- **3D Özel Geçişler**: 9 geçiş sınıfı (`wet_stream`, `dry_stream`, `hdd`, `highway`, `road`, `railway`, `power_line`, `telecom`, `foreign_pipe`) ve koruma kodları (`CCW`, `LCW`, `CS`, `HDD`, `CASING`) landmark verisinde (`protection_type`, `span_m`) taşınır; sahnede DSİ kanalı, menderesli dere, HDD nehir, yol/demiryolu, ENH, telekom ve yabancı boru geçişleri çizilir (`SceneCrossings.tsx`).
+- **OCR İlerleme Arayüzü**: Toplam yüzde, tahmini kalan süre, motor/yön satırı ve toplu kuyrukta dosya başına mini ilerleme çubukları eklendi; ilerleme yanıtına `engine` ve `orientation_deg` alanları eklendi.
+
+### Fixed
+
+- `button { color: inherit }` kuralı `@layer base` içine alındı; `.btn-primary` metin kontrastı axe (`color-contrast`) denetiminden geçiyor.
+
 ## 2.9.0 - 2026-12-02
 
 ### Added & Changed

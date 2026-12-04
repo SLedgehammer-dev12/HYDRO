@@ -1,7 +1,15 @@
-# Neler Yeni — HYDRO v2.9.0 (What's New)
+# Neler Yeni — HYDRO v2.9.1 (What's New)
 
-**Sürüm:** `v2.9.0` (`hidrostatik-test-v2.9.0`)  
-**Tarih:** 2026-12-02
+**Sürüm:** `v2.9.1` (`hidrostatik-test-v2.9.1`)  
+**Tarih:** 2026-12-04
+
+---
+
+### v2.9.1 Öne Çıkanlar
+- **Taranmış Paftalarda Daha Güçlü OCR:** Otomatik sayfa yönü düzeltme, profil bandı OCR, grafiksel test profili okuma ve `EM` KP önceliği eklendi; Windows için opsiyonel `rapidocr-onnxruntime` yedek motoru desteklenir.
+- **3D Özel Geçişler:** Kanal, dere, HDD nehir, karayolu, demiryolu, ENH, telekom ve yabancı boru geçişleri koruma kodlarıyla (`CCW`/`LCW`/`CS`/`HDD`/`CASING`) 3D sahnede görünür.
+- **OCR İlerleme Görünümü:** Toplam yüzde, tahmini kalan süre, motor/yön bilgisi ve toplu kuyrukta dosya başına ilerleme çubuğu.
+- **Erişilebilirlik:** Birincil düğme metin kontrastı düzeltildi.
 
 ---
 

@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-02
-> **Dal:** `main` (`v2.9.0` — 74-Sayfa `ERCİŞ` OCR Uç Vaka Düzeltmeleri, OCR SLO & `db_restore` MFA)
-> **Son commit:** `hidrostatik-test-v2.9.0` (`v2.9.0` — Bozuk Hücre/Sıcaklık Sıçrama/`022 PT` Düzeltmeleri, R19 SLO Uyarıları, R20 MFA Step-Up & Güvenlik Güncellemeleri)
+> **Son güncelleme:** 2026-12-04
+> **Dal:** `main` (`v2.9.1` — Taranmış Paftalarda OCR, 3D Özel Geçişler & OCR İlerleme Görünümü)
+> **Son commit:** `hidrostatik-test-v2.9.1` (`v2.9.1` — Otomatik Yön Düzeltmeli Pafta OCR, `EM` KP Önceliği, 3D Özel Geçişler, OCR İlerleme Çubuğu & Kontrast Düzeltmesi)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.9.0` / `2.9.0` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.9.1` / `2.9.1` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
