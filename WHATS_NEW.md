@@ -1,7 +1,13 @@
-# Neler Yeni — HYDRO v2.9.3 (What's New)
+# Neler Yeni — HYDRO v2.9.4 (What's New)
 
-**Sürüm:** `v2.9.3` (`hidrostatik-test-v2.9.3`)  
+**Sürüm:** `v2.9.4` (`hidrostatik-test-v2.9.4`)  
 **Tarih:** 2026-12-05
+
+---
+
+### v2.9.4 Öne Çıkanlar
+- **Paketli macOS / Windows Uygulamasında Tam Pafta Okuma (`pypdfium2`):** Kurulumlu `HydroWeb` uygulamasında `fitz` olmaması nedeniyle çok sayfalı taranmış profillerin 2 bölüme düşmesi giderildi; `scan_gizem...pdf` artık paketli uygulamada da 11 bölümü (`BÖLÜM 13`–`BÖLÜM 23`) eksiksiz çıkarır.
+- **2 Modlu Plan-Profil & Ana Güzergâh Referansı (`Mod 1` / `Mod 2`):** Detaylı plan-profil paftaları (`Mod 1`) proje geneli Ana Güzergâh Referansı olarak kaydedilir, boş projede 2D/3D önizlenir ve raporlar yüklendikçe kesit bazlı 2D/3D profil dilimleme + KP (±5 m / ±25 m) ve kot (±2 m / ±10 m) kontrolü otomatik yapılır.
 
 ---
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.9.4 - 2026-12-05
+
+### Added & Changed
+
+- **2 Modlu Plan-Profil & Ana Güzergâh Referansı (`master_alignment`) Mimarisi (`plan_profile.py`, `dossier.py`, `scene.py`, `PlanProfilePanel.tsx`, `PlanProfileScanModal.tsx`)**:
+  - Plan-profil taramasına `Pafta Tipi` seçicisi (`Otomatik` | `Detaylı Plan-Profil` | `Hidrostatik Test Profili`) ve otomatik Mod 1 / Mod 2 sınıflandırması (`_classify_sheet_kind`) eklendi.
+  - **Mod 1 (`detailed_plan_profile`)**: Detaylı alignment paftaları `master_alignment_only` olarak proje geneli referansı (`project.defaults["master_alignment"]`) şeklinde kaydedilir (isteğe bağlı taslak kesit üretme kutucuğu ile); henüz kesit yokken `build_project_scene` 2D/3D önizleme sahnesi üretir (`_build_master_alignment_scene`). Test raporları / dosyalar yüklendikçe her kesitin 2D/3D kot noktaları, `wt_segments` segmentleri ve geçişleri KP aralığına göre otomatik dilimlenir; KP (`> 5 m` warning / `> 25 m` fail) ve kot (`> 2 m` warning / `> 10 m` fail) tutarlılığı doğrulanır.
+  - **Mod 2 (`hydrotest_section_profile`)**: Çok sayfalı veya kesit bazlı test profil paftalarında tüm bölümler + kotlar + et kalınlığı segmentleri doğrudan oluşturulur ve aynı anda `master_alignment` referansı kaydedilir.
+
+### Fixed
+
+- **Paketli Uygulamada (`HydroWeb.app`) `fitz` Yokluğunda 2 Bölüm Çıkma Hatası (`scanned_profile_ocr.py`, `vector_profile_parser.py`, `plan_profile.py`)**:
+  - Paketli masaüstü derlemesinde `fitz` (`PyMuPDF`) bulunmadığı için hem taranmış profil OCR'ının hem vektörel pafta ayrıştırıcısının `pypdfium2` yedek okuyucusuna (`_iter_pdf_page_images`, `_iter_vector_pdf_page_words`) geçmesi sağlandı ve `"ET KALINLI"` / `"ĞI"` font bölünmesi desteklendi.
+  - `_build_scanned_profile_response` içinde bir sayfada `start_kp_m`/`end_kp_m` eksik olsa dahi tüm paftanın 2 bölümlük `auto_split` yedek yoluna düşmesi engellenip sayfa içi profil noktalarından sınır kurtarımı eklendi (`scan_gizem...pdf` → 11 tam `BÖLÜM` kesiti).
+
 ## 2.9.3 - 2026-12-05
 
 ### Added & Changed
