@@ -9,7 +9,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Iterator, Literal, Sequence
 
 if TYPE_CHECKING:
     import numpy as np
@@ -1553,52 +1553,116 @@ def parse_scanned_profile_band_image(
     )
 
 
+def _iter_pdf_page_images(
+    pdf_path: Path,
+    *,
+    dpi: int = 200,
+    max_pages: int = 25,
+    band_crop: tuple[float, float, float, float] | None = None,
+) -> Iterator[tuple[int, Image.Image]]:
+    """Render PDF pages to RGB Pillow images via PyMuPDF (fitz) or pypdfium2 fallback."""
+    from PIL import Image, ImageOps
+
+    try:
+        import fitz
+    except ImportError:
+        fitz = None
+
+    if fitz is not None:
+        with fitz.open(str(pdf_path)) as doc:
+            for pno in range(min(len(doc), max_pages)):
+                page = doc[pno]
+                if band_crop is not None:
+                    rx0, ry0, rx1, ry1 = band_crop
+                    rect = page.rect
+                    clip = fitz.Rect(
+                        rect.x0 + rect.width * rx0,
+                        rect.y0 + rect.height * ry0,
+                        rect.x0 + rect.width * rx1,
+                        rect.y0 + rect.height * ry1,
+                    )
+                    est_px = max(1.0, (clip.width * dpi / 72.0) * (clip.height * dpi / 72.0))
+                    eff_dpi = (
+                        dpi
+                        if est_px <= 45_000_000
+                        else max(160, int(dpi * math.sqrt(45_000_000.0 / est_px)))
+                    )
+                    pix = page.get_pixmap(dpi=eff_dpi, clip=clip)
+                else:
+                    pix = page.get_pixmap(dpi=dpi)
+                with Image.open(io.BytesIO(pix.tobytes("png"))) as raw_im:
+                    if band_crop is not None:
+                        yield pno, ImageOps.autocontrast(raw_im.convert("RGB"), cutoff=1)
+                    else:
+                        yield pno, _prepare_rgb_frame(raw_im)
+        return
+
+    import pypdfium2 as pdfium
+
+    pdf_doc = pdfium.PdfDocument(str(pdf_path))
+    try:
+        for pno in range(min(len(pdf_doc), max_pages)):
+            page = pdf_doc[pno]
+            try:
+                pw, ph = page.get_size()
+                scale = dpi / 72.0
+                if band_crop is not None:
+                    rx0, ry0, rx1, ry1 = band_crop
+                    est_px = max(
+                        1.0,
+                        (pw * (rx1 - rx0) * scale) * (ph * (ry1 - ry0) * scale),
+                    )
+                    if est_px > 45_000_000:
+                        scale = max(160.0 / 72.0, scale * math.sqrt(45_000_000.0 / est_px))
+                bitmap = page.render(scale=scale)
+                pil_raw = bitmap.to_pil()
+            finally:
+                page.close()
+            if band_crop is not None:
+                rx0, ry0, rx1, ry1 = band_crop
+                bw, bh = pil_raw.size
+                cropped = pil_raw.crop(
+                    (
+                        max(0, int(bw * rx0)),
+                        max(0, int(bh * ry0)),
+                        min(bw, int(bw * rx1)),
+                        min(bh, int(bh * ry1)),
+                    )
+                )
+                yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
+            else:
+                yield pno, _prepare_rgb_frame(pil_raw)
+    finally:
+        pdf_doc.close()
+
+
 def parse_scanned_profile_band_pdf(
     pdf_path: Path | str,
     *,
     max_pages: int = 10,
 ) -> ScannedProfileResult:
     """Render profile band (3%..92% W, 60%..94% H) at 160-220 DPI and extract RANSAC KP->Elev."""
-    import fitz
-    from PIL import Image, ImageOps
-
     path = Path(pdf_path)
     all_pts: list[ProfilePoint] = []
     all_warns: list[str] = []
     text_chunks: list[str] = []
     engine_used = "none"
 
-    with fitz.open(str(path)) as doc:
-        for pno in range(min(len(doc), max_pages)):
-            page = doc[pno]
-            rect = page.rect
-            clip = fitz.Rect(
-                rect.x0 + rect.width * 0.03,
-                rect.y0 + rect.height * 0.60,
-                rect.x0 + rect.width * 0.92,
-                rect.y0 + rect.height * 0.94,
-            )
-            est_px = max(1.0, (clip.width * 220.0 / 72.0) * (clip.height * 220.0 / 72.0))
-            band_dpi = (
-                220
-                if est_px <= 45_000_000
-                else max(160, int(220.0 * math.sqrt(45_000_000.0 / est_px)))
-            )
-            pix = page.get_pixmap(dpi=band_dpi, clip=clip)
-            with Image.open(io.BytesIO(pix.tobytes("png"))) as raw_im:
-                band_img = ImageOps.autocontrast(raw_im.convert("RGB"), cutoff=1)
-            band_tokens, eng, warn = ocr_profile_band_image(band_img)
-            if eng != "none":
-                engine_used = eng
-            if not band_tokens:
-                if warn:
-                    all_warns.append(f"{path.name} (Sayfa {pno + 1}): {warn}")
-                continue
-            text_chunks.append(tokens_to_lines(band_tokens))
-            raw_pts, _ = extract_profile_from_tokens(band_tokens, path.name)
-            clean_pts, san_warns = sanitize_profile_points(raw_pts, path.name)
-            all_pts.extend(clean_pts)
-            all_warns.extend(san_warns)
+    for pno, band_img in _iter_pdf_page_images(
+        path, dpi=220, max_pages=max_pages, band_crop=(0.03, 0.60, 0.92, 0.94)
+    ):
+        band_tokens, eng, warn = ocr_profile_band_image(band_img)
+        if eng != "none":
+            engine_used = eng
+        if not band_tokens:
+            if warn:
+                all_warns.append(f"{path.name} (Sayfa {pno + 1}): {warn}")
+            continue
+        text_chunks.append(tokens_to_lines(band_tokens))
+        raw_pts, _ = extract_profile_from_tokens(band_tokens, path.name)
+        clean_pts, san_warns = sanitize_profile_points(raw_pts, path.name)
+        all_pts.extend(clean_pts)
+        all_warns.extend(san_warns)
 
     all_pts.sort(key=lambda p: p.kp_m)
     text_dump = "\n".join(text_chunks)
@@ -2364,26 +2428,19 @@ def parse_hydrotest_section_profile_pdf(
     max_pages: int = 25,
 ) -> list[ScannedProfileResult]:
     """Render and parse graphical hydrotest activity section profile pages from a PDF."""
-    import fitz
-    from PIL import Image
-
     path = Path(pdf_path)
     results: list[ScannedProfileResult] = []
-    with fitz.open(str(path)) as doc:
-        for pno in range(min(len(doc), max_pages)):
-            pix = doc[pno].get_pixmap(dpi=dpi)
-            with Image.open(io.BytesIO(pix.tobytes("png"))) as raw_im:
-                rgb_img = _prepare_rgb_frame(raw_im)
-            oriented_img, deg, probe_tokens, _, _ = auto_orient_scanned_page(rgb_img)
-            if not is_hydrotest_section_profile(probe_tokens):
-                continue
-            results.append(
-                parse_hydrotest_section_profile_image(
-                    oriented_img,
-                    path.name,
-                    page_idx=pno,
-                    initial_tokens=probe_tokens,
-                    orientation_deg=deg,
-                )
+    for pno, rgb_img in _iter_pdf_page_images(path, dpi=dpi, max_pages=max_pages):
+        oriented_img, deg, probe_tokens, _, _ = auto_orient_scanned_page(rgb_img)
+        if not is_hydrotest_section_profile(probe_tokens):
+            continue
+        results.append(
+            parse_hydrotest_section_profile_image(
+                oriented_img,
+                path.name,
+                page_idx=pno,
+                initial_tokens=probe_tokens,
+                orientation_deg=deg,
             )
+        )
     return results

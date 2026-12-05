@@ -30,7 +30,7 @@ from hidrostatik_test.services.report_ocr import (
 )
 
 from ..core.errors import AppError
-from ..core.timeutil import utcnow
+from ..core.timeutil import as_float, utcnow
 from ..models import HydroSession
 from . import dossier as dossier_service
 from . import projects as project_service
@@ -1372,6 +1372,39 @@ def _assemble_scan_response(
                 pt_row["plan_z_m"] = coords[1]
         top_profile_points.append(pt_row)
 
+    top_wt_segments: list[dict[str, float]] = []
+    for seg in wt_segments or []:
+        try:
+            s_k = round(float(seg["start_kp_m"]), 2)
+            e_k = round(float(seg["end_kp_m"]), 2)
+            wt_v = round(float(seg["wall_thickness_mm"]), 2)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if e_k > s_k + 0.05 and wt_v > 0.0:
+            top_wt_segments.append({"start_kp_m": s_k, "end_kp_m": e_k, "wall_thickness_mm": wt_v})
+    top_wt_segments.sort(key=lambda item: item["start_kp_m"])
+
+    top_landmarks: list[dict[str, Any]] = []
+    seen_top_lms: list[tuple[float, str, str]] = []
+    for lm_kp, lm_kind, lm_label in landmarks or []:
+        if any(abs(s - lm_kp) < 25.0 and k == lm_kind for s, k, _ in seen_top_lms):
+            continue
+        seen_top_lms.append((lm_kp, lm_kind, lm_label))
+        extra = (landmark_extras or {}).get((lm_kp, lm_kind, lm_label), ("", None))
+        el_v = _interpolate_elevation(profile_points, lm_kp)
+        lm_item: dict[str, Any] = {
+            "kp_m": round(lm_kp, 2),
+            "kp": format_kp(lm_kp),
+            "kind": lm_kind,
+            "label": lm_label,
+            "elevation_m": round(el_v, 2) if el_v is not None else None,
+            "protection_type": extra[0] or "",
+        }
+        if extra[1] is not None and extra[1] > 0.0:
+            lm_item["span_m"] = round(extra[1], 2)
+        top_landmarks.append(lm_item)
+    top_landmarks.sort(key=lambda item: float(item["kp_m"]))
+
     resp: dict[str, Any] = {
         "strategy": strategy,
         "station_count": len(sorted_stations),
@@ -1391,6 +1424,8 @@ def _assemble_scan_response(
             "smys_mpa": smys_mpa,
         },
         "profile_points": top_profile_points,
+        "wt_segments": top_wt_segments,
+        "landmarks": top_landmarks,
         "draft_sections": draft_sections,
         "continuity_ok": len(continuity_issues) == 0,
         "continuity_issues": continuity_issues,
@@ -2691,8 +2726,36 @@ def _extract_pdf_text_fitz(pdf_path: str) -> list[str] | None:
 _MISSING_DP_WARNING = "Paftada tasarım basıncı (DP) bulunamadı; kesit kaydı öncesi tasarım basıncını manuel olarak girin."
 
 
-def _warn_missing_design_pressure(parsed: dict[str, Any]) -> dict[str, Any]:
-    """Append an explicit warning when draft sections lack a parsed design pressure."""
+def _classify_sheet_kind(
+    parsed: dict[str, Any],
+    profile_mode: str = "auto",
+) -> tuple[str, str]:
+    """Classify parsed plan-profile output into Mod 1 (master alignment) vs Mod 2 (hydrotest sections)."""
+    norm_mode = (profile_mode or "auto").strip().lower()
+    if norm_mode == "detailed_plan_profile":
+        return ("detailed_plan_profile", "master_alignment_only")
+    if norm_mode == "hydrotest_section_profile":
+        return ("hydrotest_section_profile", "create_sections")
+
+    method = str(parsed.get("extraction_method") or "")
+    strategy = str(parsed.get("strategy") or "")
+    if method == "ocr-hydrotest-profile" or strategy in {"cad_profile", "explicit"}:
+        return ("hydrotest_section_profile", "create_sections")
+    if strategy == "auto_split" and method in {
+        "pdf-vector-band",
+        "dxf-ezdxf",
+        "dwg-libredwg-ezdxf",
+        "text-layer",
+        "pdf-text-layer",
+    }:
+        return ("detailed_plan_profile", "master_alignment_only")
+    return ("hydrotest_section_profile", "create_sections")
+
+
+def _warn_missing_design_pressure(
+    parsed: dict[str, Any], *, profile_mode: str = "auto"
+) -> dict[str, Any]:
+    """Append missing-DP warning and attach Mod 1 / Mod 2 sheet classification metadata."""
     drafts = parsed.get("draft_sections") or []
     pipe_meta = parsed.get("pipe_meta") or {}
     if (
@@ -2703,6 +2766,9 @@ def _warn_missing_design_pressure(parsed: dict[str, Any]) -> dict[str, Any]:
         warnings = parsed.setdefault("warnings", [])
         if _MISSING_DP_WARNING not in warnings:
             warnings.append(_MISSING_DP_WARNING)
+    sheet_kind, commit_mode = _classify_sheet_kind(parsed, profile_mode)
+    parsed["detected_sheet_kind"] = sheet_kind
+    parsed["recommended_commit_mode"] = commit_mode
     return parsed
 
 
@@ -2862,17 +2928,34 @@ def _build_scanned_profile_response(
         and r.end_kp_m > r.start_kp_m + 5.0
         and (r.end_kp_m - r.start_kp_m) <= 20_000.0
     ]
-    if len(section_results) == len(valid_results):
-        for idx, r in enumerate(section_results, start=1):
-            assert r.start_kp_m is not None and r.end_kp_m is not None
+    if extraction_method == "ocr-hydrotest-profile" or section_results:
+        for idx, r in enumerate(valid_results, start=1):
+            s_val = r.start_kp_m
+            e_val = r.end_kp_m
+            inferred = False
+            if s_val is None or e_val is None or e_val <= s_val + 5.0 or (e_val - s_val) > 20_000.0:
+                if len(r.points) >= 2 and r.points[-1].kp_m > r.points[0].kp_m + 5.0:
+                    s_val = r.points[0].kp_m
+                    e_val = r.points[-1].kp_m
+                    inferred = True
+            if s_val is None or e_val is None or e_val <= s_val + 5.0 or (e_val - s_val) > 20_000.0:
+                continue
             sec_lbl = (
                 dossier_service.normalize_section_no(r.section_name)
                 if r.section_name
                 else f"K-{idx:02d}"
             ) or f"K-{idx:02d}"
-            spans.append((sec_lbl, round(r.start_kp_m, 1), round(r.end_kp_m, 1)))
+            spans.append((sec_lbl, round(s_val, 1), round(e_val, 1)))
+            if inferred:
+                inferred_msg = (
+                    f"{sec_lbl}: Sayfada açık başlangıç/bitiş KP etiketi tam okunamadığı için "
+                    f"profil noktalarından ({format_kp(s_val)} – {format_kp(e_val)}) çıkarıldı."
+                )
+                if inferred_msg not in warnings:
+                    warnings.append(inferred_msg)
         spans.sort(key=lambda item: item[1])
-    else:
+
+    if not spans:
         combined_text = "\n".join(text_dumps) or fallback_text
         single_lbl = _extract_single_section_label(combined_text, file_name)
         if single_lbl and (sorted_stations[-1] - sorted_stations[0]) <= 20_000.0:
@@ -3131,9 +3214,13 @@ def scan_plan_profile_upload(
     max_section_length_m: float = 12_000.0,
     max_elevation_diff_m: float | None = None,
     language: str | None = None,
+    profile_mode: str = "auto",
     max_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Yüklenen Plan-Profil PDF/CAD/görsel dosyasını okur ve taslak kesitleri üretir."""
+    """Yüklenen Plan-Profil PDF/CAD/görsel dosyasını okur ve taslak kesitleri / ana güzergâhı üretir."""
+    safe_mode = (profile_mode or "auto").strip().lower()
+    if safe_mode not in {"auto", "detailed_plan_profile", "hydrotest_section_profile"}:
+        safe_mode = "auto"
     safe_name, ext, tmp_path = stage_plan_profile_upload(
         file_name=file_name,
         stream=stream,
@@ -3192,7 +3279,7 @@ def scan_plan_profile_upload(
             parsed["file_name"] = safe_name
             parsed["page_count"] = 1
             parsed["extraction_method"] = method
-            return _warn_missing_design_pressure(parsed)
+            return _warn_missing_design_pressure(parsed, profile_mode=safe_mode)
         finally:
             for p in (tmp_path, dxf_tmp_path):
                 if p:
@@ -3207,7 +3294,7 @@ def scan_plan_profile_upload(
     sideways_parsed: dict[str, Any] | None = None
     raster_ocr_error: ReportOcrError | None = None
     try:
-        if ext == ".pdf":
+        if ext == ".pdf" and safe_mode != "hydrotest_section_profile":
             sideways_parsed = _extract_sideways_cad_plan_profile(
                 tmp_path,
                 safe_name=safe_name,
@@ -3215,7 +3302,29 @@ def scan_plan_profile_upload(
                 max_elevation_diff_m=max_elevation_diff_m,
             )
             if sideways_parsed is not None:
-                return _warn_missing_design_pressure(sideways_parsed)
+                return _warn_missing_design_pressure(sideways_parsed, profile_mode=safe_mode)
+
+        if (
+            ext == ".pdf"
+            and safe_mode == "hydrotest_section_profile"
+            and extract_text is _DEFAULT_EXTRACT_TEXT
+        ):
+            forced_scanned = _try_scanned_profile_fallback(
+                tmp_path,
+                ext,
+                safe_name=safe_name,
+                text_parsed={},
+                full_text="",
+                max_section_length_m=max_section_length_m,
+                max_elevation_diff_m=max_elevation_diff_m,
+            )
+            if forced_scanned is not None:
+                forced_scanned["file_name"] = safe_name
+                if "page_count" not in forced_scanned:
+                    forced_scanned["page_count"] = (
+                        len(forced_scanned.get("draft_sections") or []) or 1
+                    )
+                return _warn_missing_design_pressure(forced_scanned, profile_mode=safe_mode)
 
         fitz_pages = (
             _extract_pdf_text_fitz(tmp_path)
@@ -3371,7 +3480,193 @@ def scan_plan_profile_upload(
         parsed["detected_project_name"] = dossier_service.extract_project_name_from_text(
             full_text, max_lines=None
         )
-    return _warn_missing_design_pressure(parsed)
+    return _warn_missing_design_pressure(parsed, profile_mode=safe_mode)
+
+
+def _normalize_alignment_points(
+    raw_points: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    pts: list[dict[str, Any]] = []
+    for raw in raw_points or []:
+        if not isinstance(raw, dict):
+            continue
+        kp_val = as_float(raw.get("kp_m") if raw.get("kp_m") is not None else raw.get("station_m"))
+        el_val = as_float(raw.get("elevation_m"))
+        if kp_val is None or el_val is None:
+            continue
+        entry: dict[str, Any] = {
+            "kp_m": round(kp_val, 2),
+            "elevation_m": round(el_val, 3),
+        }
+        px = as_float(raw.get("plan_x_m"))
+        pz = as_float(raw.get("plan_z_m"))
+        if px is not None and pz is not None and math.isfinite(px) and math.isfinite(pz):
+            entry["plan_x_m"] = round(px, 3)
+            entry["plan_z_m"] = round(pz, 3)
+        pts.append(entry)
+    pts.sort(key=lambda item: float(item["kp_m"]))
+    dedup: list[dict[str, Any]] = []
+    for item in pts:
+        if not dedup or abs(float(item["kp_m"]) - float(dedup[-1]["kp_m"])) > 0.5:
+            dedup.append(item)
+        else:
+            prev_has_plan = dedup[-1].get("plan_x_m") is not None
+            cur_has_plan = item.get("plan_x_m") is not None
+            if cur_has_plan or not prev_has_plan:
+                dedup[-1] = item
+    return dedup
+
+
+def save_project_master_alignment(
+    db: OrmSession,
+    *,
+    workspace_hash: str,
+    project_id: str,
+    alignment: dict[str, Any],
+    commit: bool = True,
+) -> dict[str, Any]:
+    """Projenin Ana Güzergâh Referansını (kot, kurp, et kalınlığı, geçişler) kaydeder/birleştirir."""
+    project = project_service.get_project(db, project_id, workspace_hash)
+    defaults = copy.deepcopy(project.defaults) if isinstance(project.defaults, dict) else {}
+    existing = defaults.get("master_alignment")
+    if not isinstance(existing, dict):
+        existing = {}
+
+    merged_pts = _normalize_alignment_points(
+        [*(existing.get("profile_points") or []), *(alignment.get("profile_points") or [])]
+    )
+
+    wt_by_key: dict[tuple[float, float], dict[str, float]] = {}
+    for seg in [*(existing.get("wt_segments") or []), *(alignment.get("wt_segments") or [])]:
+        if not isinstance(seg, dict):
+            continue
+        s_k = as_float(seg.get("start_kp_m"))
+        e_k = as_float(seg.get("end_kp_m"))
+        wt_v = as_float(seg.get("wall_thickness_mm"))
+        if (
+            s_k is not None
+            and e_k is not None
+            and wt_v is not None
+            and e_k > s_k + 0.05
+            and wt_v > 0
+        ):
+            key = (round(s_k, 2), round(e_k, 2))
+            wt_by_key[key] = {
+                "start_kp_m": key[0],
+                "end_kp_m": key[1],
+                "wall_thickness_mm": round(wt_v, 2),
+            }
+    merged_wt = sorted(wt_by_key.values(), key=lambda item: item["start_kp_m"])
+
+    merged_lms: list[dict[str, Any]] = []
+    for lm in [*(existing.get("landmarks") or []), *(alignment.get("landmarks") or [])]:
+        if not isinstance(lm, dict):
+            continue
+        kp_v = as_float(lm.get("kp_m"))
+        lbl = str(lm.get("label") or "").strip()
+        if kp_v is None or not lbl:
+            continue
+        kind_v = str(lm.get("kind") or "crossing").strip() or "crossing"
+        if any(
+            abs(float(prev["kp_m"]) - kp_v) < 20.0 and prev["kind"] == kind_v for prev in merged_lms
+        ):
+            continue
+        el_v = as_float(lm.get("elevation_m"))
+        span_v = as_float(lm.get("span_m"))
+        lm_row: dict[str, Any] = {
+            "kp_m": round(kp_v, 2),
+            "kp": str(lm.get("kp") or format_kp(kp_v)),
+            "kind": kind_v,
+            "label": lbl,
+            "elevation_m": round(el_v, 2) if el_v is not None else None,
+            "protection_type": str(lm.get("protection_type") or "").strip().upper(),
+        }
+        if span_v is not None and span_v > 0.0:
+            lm_row["span_m"] = round(span_v, 2)
+        merged_lms.append(lm_row)
+    merged_lms.sort(key=lambda item: float(item["kp_m"]))
+
+    min_kp_cands = [
+        v
+        for v in (
+            as_float(existing.get("min_kp_m")),
+            as_float(alignment.get("min_kp_m")),
+            float(merged_pts[0]["kp_m"]) if merged_pts else None,
+        )
+        if v is not None
+    ]
+    max_kp_cands = [
+        v
+        for v in (
+            as_float(existing.get("max_kp_m")),
+            as_float(alignment.get("max_kp_m")),
+            float(merged_pts[-1]["kp_m"]) if merged_pts else None,
+        )
+        if v is not None
+    ]
+    min_kp_m = round(min(min_kp_cands), 2) if min_kp_cands else None
+    max_kp_m = round(max(max_kp_cands), 2) if max_kp_cands else None
+    total_length_m = (
+        round(max(0.0, max_kp_m - min_kp_m), 2)
+        if min_kp_m is not None and max_kp_m is not None
+        else 0.0
+    )
+
+    raw_ex_meta = existing.get("pipe_meta")
+    ex_meta: dict[str, Any] = raw_ex_meta if isinstance(raw_ex_meta, dict) else {}
+    raw_in_meta = alignment.get("pipe_meta")
+    in_meta: dict[str, Any] = raw_in_meta if isinstance(raw_in_meta, dict) else {}
+    merged_meta = {**ex_meta, **{k: v for k, v in in_meta.items() if v not in (None, "")}}
+
+    src_files = list(
+        dict.fromkeys(
+            [
+                *(str(s) for s in (existing.get("source_files") or []) if str(s).strip()),
+                *(str(s) for s in (alignment.get("source_files") or []) if str(s).strip()),
+            ]
+        )
+    )
+
+    saved_alignment: dict[str, Any] = {
+        "sheet_kind": str(
+            alignment.get("sheet_kind") or existing.get("sheet_kind") or "detailed_plan_profile"
+        ),
+        "source_files": src_files,
+        "min_kp_m": min_kp_m,
+        "max_kp_m": max_kp_m,
+        "total_length_m": total_length_m,
+        "pipe_meta": merged_meta,
+        "profile_points": merged_pts[:2000],
+        "wt_segments": merged_wt[:256],
+        "landmarks": merged_lms[:256],
+        "updated_at": utcnow().isoformat(),
+    }
+    defaults["master_alignment"] = saved_alignment
+    project.defaults = defaults
+    if total_length_m > 0.0:
+        project.pipeline_length_m = total_length_m
+    project.updated_at = utcnow()
+    db.add(project)
+    if commit:
+        db.commit()
+        db.refresh(project)
+    else:
+        db.flush()
+
+    return {
+        "sheet_kind": saved_alignment["sheet_kind"],
+        "source_files": src_files,
+        "min_kp_m": min_kp_m,
+        "max_kp_m": max_kp_m,
+        "total_length_m": total_length_m,
+        "point_count": len(saved_alignment["profile_points"]),
+        "wt_segment_count": len(saved_alignment["wt_segments"]),
+        "landmark_count": len(saved_alignment["landmarks"]),
+        "has_plan_coords": sum(
+            1 for pt in saved_alignment["profile_points"] if pt.get("plan_x_m") is not None
+        )
+        >= 2,
+    }
 
 
 def create_sections_from_drafts(
@@ -3380,6 +3675,7 @@ def create_sections_from_drafts(
     workspace_hash: str,
     project_id: str,
     drafts: list[dict[str, Any]],
+    master_alignment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Onaylanan taslak kesitleri seçili proje altında veritabanına kaydeder veya günceller."""
     project = project_service.get_project(db, project_id, workspace_hash)
@@ -3682,6 +3978,14 @@ def create_sections_from_drafts(
             existing_by_no[norm_sec_key] = created
             saved_sessions.append(created)
 
+    if master_alignment:
+        save_project_master_alignment(
+            db,
+            workspace_hash=workspace_hash,
+            project_id=project_id,
+            alignment=master_alignment,
+            commit=False,
+        )
     db.commit()
     created_items: list[dict[str, Any]] = []
     for sess in saved_sessions:

@@ -92,6 +92,7 @@ class PlanProfileScanQueue:
         max_section_length_m: float = 12_000.0,
         max_elevation_diff_m: float | None = None,
         language: str | None = None,
+        profile_mode: str = "auto",
         max_bytes: int | None = None,
     ) -> dict[str, Any]:
         """Validate upload synchronously and enqueue heavy plan-profile parsing."""
@@ -135,6 +136,7 @@ class PlanProfileScanQueue:
                         max_section_length_m=max_section_length_m,
                         max_elevation_diff_m=max_elevation_diff_m,
                         language=language,
+                        profile_mode=profile_mode,
                         max_bytes=max_bytes,
                     )
                 with session_factory() as wdb:

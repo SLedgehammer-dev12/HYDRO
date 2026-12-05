@@ -30,7 +30,13 @@ import { api } from "../../../lib/api";
 import { useAppStore } from "../../../store/useAppStore";
 import { formatKp, mergePlanProfileScans, parseKpMeters, pickBestDetectedProjectName } from "../../../lib/kp";
 import { num } from "../../../lib/format";
-import type { DraftSectionItem, PlanProfileScanResponse } from "../../../lib/types";
+import type {
+  DraftSectionItem,
+  MasterAlignmentPayload,
+  PlanProfileCommitMode,
+  PlanProfileMode,
+  PlanProfileScanResponse,
+} from "../../../lib/types";
 
 type QueueStatus = "pending" | "scanning" | "done" | "error";
 
@@ -77,11 +83,15 @@ export default function PlanProfilePanel() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgressText, setScanProgressText] = useState("");
   const [scannedDoneCount, setScannedDoneCount] = useState(0);
+  const [profileMode, setProfileMode] = useState<PlanProfileMode>("auto");
+  const [commitMode, setCommitMode] = useState<PlanProfileCommitMode>("create_sections");
   const [maxSectionLengthM, setMaxSectionLengthM] = useState<number>(12000);
   const [maxElevDiffM, setMaxElevDiffM] = useState<string>("");
   const [scanResult, setScanResult] = useState<PlanProfileScanResponse | null>(null);
   const [draftRows, setDraftRows] = useState<DraftSectionItem[]>([]);
+  const [masterAlignment, setMasterAlignment] = useState<MasterAlignmentPayload | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
+  const [savedMasterAlignment, setSavedMasterAlignment] = useState(false);
 
   const fileInputId = useId();
   const appendInputId = useId();
@@ -125,7 +135,10 @@ export default function PlanProfilePanel() {
     setFileQueue([]);
     setScanResult(null);
     setDraftRows([]);
+    setMasterAlignment(null);
+    setCommitMode("create_sections");
     setCreatedCount(null);
+    setSavedMasterAlignment(false);
     setScanProgressText("");
     setScannedDoneCount(0);
   }
@@ -158,6 +171,7 @@ export default function PlanProfilePanel() {
           file: item.file,
           maxSectionLengthM,
           maxElevationDiffM: validElev,
+          profileMode,
         });
         completedScans.push(res);
         setFileQueue((prev) =>
@@ -230,16 +244,29 @@ export default function PlanProfilePanel() {
       }
     }
 
-    const { mergedScan, drafts } = mergePlanProfileScans(completedScans, targetExisting);
+    const {
+      mergedScan,
+      drafts,
+      masterAlignment: mergedAlignment,
+    } = mergePlanProfileScans(completedScans, targetExisting);
     setScanResult(mergedScan);
     setDraftRows(drafts);
+    setMasterAlignment(mergedAlignment);
+    const nextCommitMode: PlanProfileCommitMode =
+      mergedScan.recommended_commit_mode ?? "create_sections";
+    setCommitMode(nextCommitMode);
+    setSavedMasterAlignment(false);
     setScanProgressText(
-      `${completedScans.length} / ${fileQueue.length} pafta tarandı · ${drafts.length} taslak test bölümü birleştirildi.`,
+      nextCommitMode === "master_alignment_only"
+        ? `${completedScans.length} / ${fileQueue.length} detaylı plan-profil paftası tarandı · Ana Güzergâh Referansı hazır (${drafts.length} yedek bölünme).`
+        : `${completedScans.length} / ${fileQueue.length} pafta tarandı · ${drafts.length} taslak test bölümü birleştirildi.`,
     );
     pushToast(
       "success",
       completedScans.length > 1 ? "Paftalar sırayla tarandı" : "Pafta tarandı",
-      `${completedScans.length} paftadan toplam ${drafts.length} taslak test bölümü (${strategyLabel(mergedScan.strategy)}) çıkarıldı.`,
+      nextCommitMode === "master_alignment_only"
+        ? `${completedScans.length} detaylı plan-profil paftasından Ana Güzergâh Referansı (${mergedScan.elevation_point_count} kot noktası) çıkarıldı.`
+        : `${completedScans.length} paftadan toplam ${drafts.length} taslak test bölümü (${strategyLabel(mergedScan.strategy)}) çıkarıldı.`,
     );
   }
 
@@ -350,17 +377,20 @@ export default function PlanProfilePanel() {
       pushToast("error", "Proje adı gerekli", "Yeni proje için bir ad girin.");
       return;
     }
-    if (draftRows.length > 0) {
+    if (draftRows.length > 0 || (commitMode === "master_alignment_only" && masterAlignment)) {
       commitPlanProfile.mutate(
         {
           project_id: null,
           project_name: newProjectName.trim(),
           project_code: newProjectCode.trim() || null,
-          sections: draftRows,
+          commit_mode: commitMode,
+          sections: commitMode === "master_alignment_only" ? [] : draftRows,
+          master_alignment: masterAlignment,
         },
         {
           onSuccess: (res) => {
             setCreatedCount(res.created_count + (res.updated_count ?? 0));
+            setSavedMasterAlignment(Boolean(res.master_alignment_saved));
             setTargetProjectId(res.project.id);
             setProject(res.project);
             setShowNewProject(false);
@@ -402,8 +432,12 @@ export default function PlanProfilePanel() {
   }
 
   function commitSectionsToProject() {
-    if (draftRows.length === 0) {
+    if (commitMode === "create_sections" && draftRows.length === 0) {
       pushToast("error", "Kesit yok", "Oluşturulacak en az bir test bölümü olmalıdır.");
+      return;
+    }
+    if (commitMode === "master_alignment_only" && !masterAlignment) {
+      pushToast("error", "Referans yok", "Ana güzergâh referansı için en az bir pafta taranmalıdır.");
       return;
     }
     const useNewProject = projectMode === "new" || showNewProject;
@@ -422,11 +456,14 @@ export default function PlanProfilePanel() {
         project_id: useNewProject ? null : selectedProject?.id ?? null,
         project_name: useNewProject ? newProjectName.trim() : null,
         project_code: useNewProject && newProjectCode.trim() ? newProjectCode.trim() : null,
-        sections: draftRows,
+        commit_mode: commitMode,
+        sections: commitMode === "master_alignment_only" ? [] : draftRows,
+        master_alignment: masterAlignment,
       },
       {
         onSuccess: (res) => {
           setCreatedCount(res.created_count + (res.updated_count ?? 0));
+          setSavedMasterAlignment(Boolean(res.master_alignment_saved));
           setTargetProjectId(res.project.id);
           setProject(res.project);
           setShowNewProject(false);
@@ -586,6 +623,41 @@ export default function PlanProfilePanel() {
                 ) : null}
               </div>
             ) : null}
+
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-medium text-[var(--text-soft)]">
+                Pafta Tipi
+              </span>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pafta Tipi">
+                {(
+                  [
+                    { id: "auto", label: "Otomatik" },
+                    { id: "detailed_plan_profile", label: "Detaylı Plan-Profil" },
+                    { id: "hydrotest_section_profile", label: "Hidrostatik Test Profili" },
+                  ] as const
+                ).map((opt) => {
+                  const active = profileMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isScanning}
+                      onClick={() => setProfileMode(opt.id)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "border-[var(--primary)] bg-[var(--primary)]/12 text-[var(--primary)]"
+                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-soft)] hover:border-[var(--primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[10.5px] text-[var(--text-muted)]">
+                Detaylı Plan-Profil paftaları Ana Güzergâh Referansı olarak kaydedilir; test raporları yüklendikçe KP ve yükseklikler otomatik doğrulanır.
+              </p>
+            </div>
 
             <FieldGrid cols={2}>
               <NumberField
@@ -816,7 +888,42 @@ export default function PlanProfilePanel() {
             />
           </div>
 
-          {scanResult.strategy === "cad_profile" || scanResult.strategy === "explicit" ? (
+          {scanResult.detected_sheet_kind === "detailed_plan_profile" ? (
+            <InlineNotice
+              tone="info"
+              title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh Referansı)"
+            >
+              <div className="space-y-2 text-[11.5px]">
+                <p>
+                  Bu pafta kurp noktaları, et kalınlığı ve güzergâh profili içeren{" "}
+                  <strong>Detaylı Plan-Profil</strong> olarak algılandı. Ana güzergâh referansı
+                  olarak kaydedildiğinde test raporları / dosyalar yüklendikçe her kesitin 2D/3D
+                  kot profili otomatik dilimlenir ve KP / yükseklik değerleri (±5 m / ±25 m, ±2 m /
+                  ±10 m) doğrulanır.
+                </p>
+                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    checked={commitMode === "create_sections"}
+                    onChange={(e) =>
+                      setCommitMode(e.target.checked ? "create_sections" : "master_alignment_only")
+                    }
+                    className="h-3.5 w-3.5 accent-[var(--primary)]"
+                  />
+                  Otomatik taslak kesit (section) de üret ({draftRows.length} adet)
+                </label>
+              </div>
+            </InlineNotice>
+          ) : scanResult.detected_sheet_kind === "hydrotest_section_profile" ? (
+            <InlineNotice tone="info" title="Mod 2: Hidrostatik Test Profil Paftası">
+              <p className="text-[11.5px]">
+                Paftadan çıkarılan {draftRows.length} adet test bölümü ({scanResult.min_kp} →{" "}
+                {scanResult.max_kp}), kot profili ve et kalınlığı segmentleri doğrudan bölüm olarak
+                oluşturulur; aynı zamanda yüklenen raporlar için Ana Güzergâh Referansı da
+                kaydedilir.
+              </p>
+            </InlineNotice>
+          ) : scanResult.strategy === "cad_profile" || scanResult.strategy === "explicit" ? (
             <InlineNotice tone="info" title="Pafta Üzerindeki Gerçek Bölüm Sınırları Okundu">
               <p className="text-[11.5px]">
                 Otomatik uzunluk bölmesi kullanılmadı; {draftRows.length} adet test bölümünün başlangıç ve bitiş KP noktaları doğrudan pafta sınırlarından çıkarıldı.
@@ -835,7 +942,21 @@ export default function PlanProfilePanel() {
           ) : null}
 
           {createdCount !== null ? (
-            <InlineNotice tone="success" title={`${createdCount} Test Bölümü (Section) veritabanına kaydedildi`}>
+            <InlineNotice
+              tone="success"
+              title={
+                savedMasterAlignment && createdCount === 0
+                  ? "Ana Güzergâh Referansı projeye kaydedildi"
+                  : `${createdCount} Test Bölümü (Section) veritabanına kaydedildi`
+              }
+            >
+              {savedMasterAlignment && createdCount === 0 ? (
+                <p className="text-[11.5px]">
+                  Detaylı plan-profil kotları, yatay kurp koordinatları ve et kalınlığı verileri
+                  proje referansı olarak kaydedildi. 2D/3D sahnede önizleyebilir veya test
+                  raporlarını yüklemeye geçebilirsiniz.
+                </p>
+              ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
@@ -872,15 +993,19 @@ export default function PlanProfilePanel() {
                   variant="primary"
                   icon={commitPlanProfile.isPending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                   disabled={
-                    draftRows.length === 0 ||
+                    (commitMode === "create_sections"
+                      ? draftRows.length === 0
+                      : !masterAlignment) ||
                     commitPlanProfile.isPending ||
                     ((projectMode === "new" || showNewProject) ? !newProjectName.trim() : !selectedProject)
                   }
                   onClick={commitSectionsToProject}
                 >
                   {commitPlanProfile.isPending
-                    ? "Oluşturuluyor..."
-                    : `${draftRows.length} Bölümü + 11 Form Slotunu Oluştur`}
+                    ? "Kaydediliyor..."
+                    : commitMode === "master_alignment_only"
+                      ? "Ana Güzergâh Referansını Kaydet"
+                      : `${draftRows.length} Bölümü + 11 Form Slotunu Oluştur`}
                 </Button>
               </div>
             }

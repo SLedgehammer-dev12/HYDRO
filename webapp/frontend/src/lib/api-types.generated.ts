@@ -1856,6 +1856,11 @@ export interface components {
              * @default 12000
              */
             max_section_length_m: number;
+            /**
+             * Profile Mode
+             * @default auto
+             */
+            profile_mode: string;
         };
         /** Body_scan_single_form_api_sessions__session_id__forms__form_code__scan_post */
         Body_scan_single_form_api_sessions__session_id__forms__form_code__scan_post: {
@@ -2153,6 +2158,68 @@ export interface components {
             /** Schema Version */
             schema_version?: number | null;
         };
+        /** MasterAlignmentIn */
+        MasterAlignmentIn: {
+            /** Landmarks */
+            landmarks?: components["schemas"]["MasterAlignmentLandmarkIn"][];
+            /** Max Kp M */
+            max_kp_m?: number | null;
+            /** Min Kp M */
+            min_kp_m?: number | null;
+            /** Pipe Meta */
+            pipe_meta?: {
+                [key: string]: unknown;
+            };
+            /** Profile Points */
+            profile_points?: components["schemas"]["MasterAlignmentPointIn"][];
+            /**
+             * Sheet Kind
+             * @default detailed_plan_profile
+             * @enum {string}
+             */
+            sheet_kind: "detailed_plan_profile" | "hydrotest_section_profile";
+            /** Source Files */
+            source_files?: string[];
+            /** Wt Segments */
+            wt_segments?: components["schemas"]["SectionWallSegmentIn"][];
+        };
+        /** MasterAlignmentLandmarkIn */
+        MasterAlignmentLandmarkIn: {
+            /** Elevation M */
+            elevation_m?: number | null;
+            /**
+             * Kind
+             * @default crossing
+             */
+            kind: string;
+            /**
+             * Kp
+             * @default
+             */
+            kp: string;
+            /** Kp M */
+            kp_m: number;
+            /** Label */
+            label: string;
+            /**
+             * Protection Type
+             * @default
+             */
+            protection_type: string;
+            /** Span M */
+            span_m?: number | null;
+        };
+        /** MasterAlignmentPointIn */
+        MasterAlignmentPointIn: {
+            /** Elevation M */
+            elevation_m: number;
+            /** Kp M */
+            kp_m: number;
+            /** Plan X M */
+            plan_x_m?: number | null;
+            /** Plan Z M */
+            plan_z_m?: number | null;
+        };
         /** OcrApplyRequest */
         OcrApplyRequest: {
             /** Fields */
@@ -2248,6 +2315,13 @@ export interface components {
         };
         /** PlanProfileCommitRequest */
         PlanProfileCommitRequest: {
+            /**
+             * Commit Mode
+             * @default create_sections
+             * @enum {string}
+             */
+            commit_mode: "create_sections" | "master_alignment_only";
+            master_alignment?: components["schemas"]["MasterAlignmentIn"] | null;
             /** Project Code */
             project_code?: string | null;
             /** Project Id */
@@ -2255,7 +2329,7 @@ export interface components {
             /** Project Name */
             project_name?: string | null;
             /** Sections */
-            sections: components["schemas"]["DraftSectionIn"][];
+            sections?: components["schemas"]["DraftSectionIn"][];
         };
         /** PressureHoldReadingIn */
         PressureHoldReadingIn: {

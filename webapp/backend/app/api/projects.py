@@ -195,6 +195,7 @@ def scan_plan_profile(
     max_section_length_m: float = Form(default=12_000.0),
     max_elevation_diff_m: float | None = Form(default=None),
     language: str | None = Form(default=None),
+    profile_mode: str = Form(default="auto"),
     async_mode: bool = Form(default=False),
     db: OrmSession = Depends(get_db),
     workspace: Workspace = Depends(get_workspace),
@@ -210,6 +211,7 @@ def scan_plan_profile(
             max_section_length_m=max_section_length_m,
             max_elevation_diff_m=max_elevation_diff_m,
             language=language,
+            profile_mode=profile_mode,
             max_bytes=settings.max_upload_bytes,
         )
         response.status_code = 202
@@ -221,6 +223,7 @@ def scan_plan_profile(
         max_section_length_m=max_section_length_m,
         max_elevation_diff_m=max_elevation_diff_m,
         language=language,
+        profile_mode=profile_mode,
         max_bytes=settings.max_upload_bytes,
     )
     payload["similar_projects"] = dossier_service.find_similar_projects(
@@ -246,13 +249,13 @@ def commit_plan_profile(
     db: OrmSession = Depends(get_db),
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:
+    from ..core.errors import validation_error
+
     if payload.project_id:
         project = project_service.get_project(db, payload.project_id, workspace.hash)
     else:
         name = (payload.project_name or "").strip()
         if not name:
-            from ..core.errors import validation_error
-
             raise validation_error(
                 "Hedef proje secilmeli veya yeni proje adi girilmelidir.",
                 field="project_name",
@@ -262,12 +265,48 @@ def commit_plan_profile(
             workspace.hash,
             {"name": name, "code": (payload.project_code or "").strip(), "client": "BOTAŞ"},
         )
+
+    master_dict = payload.master_alignment.model_dump() if payload.master_alignment else None
+    if payload.commit_mode == "master_alignment_only":
+        if not master_dict or len(master_dict.get("profile_points") or []) < 2:
+            raise validation_error(
+                "Ana güzergâh referansı kaydetmek için en az 2 kot noktası gereklidir.",
+                field="master_alignment",
+            )
+        summary = plan_profile_service.save_project_master_alignment(
+            db,
+            workspace_hash=workspace.hash,
+            project_id=project.id,
+            alignment=master_dict,
+            commit=True,
+        )
+        return json_safe(
+            {
+                "project_id": project.id,
+                "created_count": 0,
+                "updated_count": 0,
+                "items": [],
+                "master_alignment_saved": True,
+                "master_alignment_summary": summary,
+                "project": project_service.serialize_project(
+                    project, project_service.section_count(db, project.id)
+                ),
+            }
+        )
+
+    if not payload.sections:
+        raise validation_error(
+            "Kesit oluşturmak için en az bir taslak kesit gereklidir.",
+            field="sections",
+        )
     result = plan_profile_service.create_sections_from_drafts(
         db,
         workspace_hash=workspace.hash,
         project_id=project.id,
         drafts=[item.model_dump() for item in payload.sections],
+        master_alignment=master_dict,
     )
+    result["master_alignment_saved"] = bool(master_dict)
     result["project"] = project_service.serialize_project(
         project, project_service.section_count(db, project.id)
     )

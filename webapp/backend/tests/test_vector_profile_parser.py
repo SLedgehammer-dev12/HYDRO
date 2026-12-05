@@ -219,3 +219,281 @@ def test_multipage_scanned_pdf_not_hijacked_by_sideways_cad() -> None:
         )
         is None
     )
+
+
+@pytest.mark.skipif(
+    not (_TEST_SHEETS_DIR / "0-4000.pdf").exists()
+    or not (_TEST_SHEETS_DIR / "scan_gizem.yildizhan_2026-12-03-10-17-42.pdf").exists(),
+    reason="Reference test_sheets PDFs not present on host",
+)
+def test_pypdfium2_fallbacks_without_fitz(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "fitz", None)
+
+    scan_pdf = _TEST_SHEETS_DIR / "scan_gizem.yildizhan_2026-12-03-10-17-42.pdf"
+    images = list(sp_ocr._iter_pdf_page_images(str(scan_pdf), dpi=100, max_pages=1))
+    assert len(images) == 1
+    page_idx, img = images[0]
+    assert page_idx == 0
+    assert img.width > 500 and img.height > 500
+
+    vec_pdf = _TEST_SHEETS_DIR / "0-4000.pdf"
+    vec_res = vpp.parse_vector_profile_pdf(str(vec_pdf))
+    assert vec_res is not None
+    assert len(vec_res.points) >= 150
+    assert len(vec_res.wt_segments) >= 3
+    assert len(vec_res.horizontal_curves) >= 4
+
+
+def test_build_scanned_profile_response_partial_kp_recovery() -> None:
+    sections = [
+        sp_ocr.ScannedProfileResult(
+            filename="page1.pdf",
+            parser_mode="hydrotest_section_profile",
+            section_name="BÖLÜM 13",
+            start_kp_m=24000.0,
+            end_kp_m=25500.0,
+            od_mm=406.4,
+            material_grade="API-5L X52",
+            smys_mpa=360.0,
+            points=[
+                sp_ocr.ProfilePoint(kp_m=24000.0, ground_elev_m=100.0),
+                sp_ocr.ProfilePoint(kp_m=25500.0, ground_elev_m=120.0),
+            ],
+        ),
+        sp_ocr.ScannedProfileResult(
+            filename="page2.pdf",
+            parser_mode="hydrotest_section_profile",
+            section_name="BÖLÜM 14",
+            start_kp_m=None,
+            end_kp_m=None,
+            od_mm=406.4,
+            points=[
+                sp_ocr.ProfilePoint(kp_m=25500.0, ground_elev_m=120.0),
+                sp_ocr.ProfilePoint(kp_m=26250.0, ground_elev_m=135.0),
+                sp_ocr.ProfilePoint(kp_m=27000.0, ground_elev_m=110.0),
+            ],
+        ),
+        sp_ocr.ScannedProfileResult(
+            filename="page3.pdf",
+            parser_mode="hydrotest_section_profile",
+            section_name="BÖLÜM 15",
+            start_kp_m=27000.0,
+            end_kp_m=28500.0,
+            od_mm=406.4,
+            points=[
+                sp_ocr.ProfilePoint(kp_m=27000.0, ground_elev_m=110.0),
+                sp_ocr.ProfilePoint(kp_m=28500.0, ground_elev_m=105.0),
+            ],
+        ),
+    ]
+    res = pp._build_scanned_profile_response(
+        sections,
+        max_section_length_m=12_000.0,
+        max_elevation_diff_m=None,
+        pipe_meta_fallback={
+            "outside_diameter_mm": 406.4,
+            "wall_thickness_mm": 8.74,
+            "design_pressure_bar": None,
+            "material_grade": "API-5L X52",
+            "smys_mpa": 360.0,
+        },
+        file_name="partial_test.pdf",
+        fallback_text="",
+        extraction_method="ocr-hydrotest-profile",
+    )
+    assert res is not None
+    assert res["strategy"] == "explicit"
+    assert len(res["draft_sections"]) == 3
+    assert res["draft_sections"][1]["start_kp"] == "25+500"
+    assert res["draft_sections"][1]["end_kp"] == "27+000"
+    pp._warn_missing_design_pressure(res, profile_mode="auto")
+    assert res["detected_sheet_kind"] == "hydrotest_section_profile"
+    assert res["recommended_commit_mode"] == "create_sections"
+
+
+def test_mod1_master_alignment_scene_and_dossier_slicing_validation(
+    client: TestClient,
+    headers: dict[str, str],
+) -> None:
+    commit_payload = {
+        "project_id": None,
+        "project_name": "Mod1 Master Alignment Test",
+        "project_code": "MOD1-TST",
+        "commit_mode": "master_alignment_only",
+        "sections": [],
+        "master_alignment": {
+            "sheet_kind": "detailed_plan_profile",
+            "source_files": ["0-4000.pdf"],
+            "min_kp_m": 0.0,
+            "max_kp_m": 4000.0,
+            "pipe_meta": {
+                "outside_diameter_mm": 609.6,
+                "wall_thickness_mm": 7.92,
+                "design_pressure_bar": 75.0,
+                "material_grade": "API-5L X60",
+                "smys_mpa": 415.0,
+            },
+            "profile_points": [
+                {"kp_m": 0.0, "elevation_m": 100.0, "plan_x_m": 0.0, "plan_z_m": 0.0},
+                {"kp_m": 1000.0, "elevation_m": 120.0, "plan_x_m": 1000.0, "plan_z_m": 0.0},
+                {"kp_m": 2000.0, "elevation_m": 150.0, "plan_x_m": 1950.0, "plan_z_m": 180.0},
+                {"kp_m": 3000.0, "elevation_m": 110.0, "plan_x_m": 2900.0, "plan_z_m": 260.0},
+                {"kp_m": 4000.0, "elevation_m": 130.0, "plan_x_m": 3900.0, "plan_z_m": 260.0},
+            ],
+            "wt_segments": [
+                {"start_kp_m": 0.0, "end_kp_m": 2000.0, "wall_thickness_mm": 7.92},
+                {"start_kp_m": 2000.0, "end_kp_m": 4000.0, "wall_thickness_mm": 9.52},
+            ],
+            "landmarks": [
+                {
+                    "kp_m": 1500.0,
+                    "kp": "1+500",
+                    "kind": "crossing",
+                    "label": "Karayolu Geçişi",
+                    "elevation_m": 135.0,
+                },
+                {
+                    "kp_m": 2500.0,
+                    "kp": "2+500",
+                    "kind": "river",
+                    "label": "Dere Geçişi",
+                    "elevation_m": 130.0,
+                },
+            ],
+        },
+    }
+    res = client.post("/api/projects/plan-profile/commit", json=commit_payload, headers=headers)
+    assert res.status_code == 201, res.text
+    commit_data = res.json()
+    assert commit_data["created_count"] == 0
+    assert commit_data["master_alignment_saved"] is True
+    proj_id = commit_data["project"]["id"]
+
+    scene_res = client.get(f"/api/projects/{proj_id}/scene", headers=headers)
+    assert scene_res.status_code == 200, scene_res.text
+    scene = scene_res.json()
+    assert scene["section_count"] == 0
+    assert scene["master_alignment_preview"] is True
+    assert len(scene["profile_points"]) == 5
+    assert len(scene["plan_points"]) == 5
+    assert [round(seg["wt_mm"], 2) for seg in scene["segments"]] == pytest.approx([7.92, 9.52])
+    assert len(scene["landmarks"]) == 2
+
+    # Now create a session in DB matching KP 1+000..2+500 and test dossier slicing & tolerances
+    from app import db as app_db
+    from app.core.security import workspace_hash
+    from app.core.timeutil import utcnow
+    from app.models import HydroSession
+    from app.services import dossier as dossier_service
+    from app.services.projects import new_uuid
+
+    ws_hash = workspace_hash(headers["X-Session-ID"])
+    factory = app_db.get_sessionmaker()
+    with factory() as sdb:
+        # 1) Exact match inside master alignment bounds (1+000 .. 2+500)
+        sess = HydroSession(
+            id=new_uuid(),
+            workspace_id_hash=ws_hash,
+            project_id=proj_id,
+            name="BÖLÜM 1",
+            status="active",
+            revision=1,
+            inputs={
+                "geometry": {
+                    "outside_diameter_mm": 609.6,
+                    "wall_thickness_mm": 7.92,
+                    "length_m": 1500.0,
+                },
+                "section_meta": {"section_no": "BÖLÜM 1", "start_kp": "1+000", "end_kp": "2+500"},
+                "section_profile": {},
+            },
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        sdb.add(sess)
+        sdb.flush()
+
+        inputs_ok: dict = dict(sess.inputs)
+        findings_ok = dossier_service._apply_master_alignment_and_validate(
+            sdb,
+            sess,
+            inputs_ok,
+            merged_header={
+                "start_kp": "1+000",
+                "end_kp": "2+500",
+                "lowest_elevation_m": 120.0,
+                "highest_elevation_m": 150.0,
+            },
+            header_hint={
+                "start_kp": "1+000",
+                "end_kp": "2+500",
+                "lowest_elevation_m": 120.0,
+                "highest_elevation_m": 150.0,
+            },
+            filled_by_code={},
+        )
+        assert findings_ok == []
+        assert inputs_ok["alignment_check"]["status"] == "ok"
+        assert len(inputs_ok["profile_points"]) >= 3
+        assert any(pt.get("plan_x_m") is not None for pt in inputs_ok["profile_points"])
+        assert [round(s["wall_thickness_mm"], 2) for s in inputs_ok["segments"]] == pytest.approx(
+            [7.92, 9.52]
+        )
+        assert any(lm["label"] == "Karayolu Geçişi" for lm in inputs_ok["landmarks"])
+
+        # 2) KP warning (>5m) + elevation warning (>2m)
+        inputs_warn: dict = dict(sess.inputs)
+        findings_warn = dossier_service._apply_master_alignment_and_validate(
+            sdb,
+            sess,
+            inputs_warn,
+            merged_header={"start_kp": "1+010", "end_kp": "2+500"},
+            header_hint={"start_kp": "1+010", "end_kp": "2+500", "lowest_elevation_m": 124.0},
+            filled_by_code={},
+        )
+        codes_warn = {f["code"]: f["status"] for f in findings_warn}
+        assert codes_warn.get("alignment_kp_mismatch") == "warning"
+        assert codes_warn.get("alignment_elev_mismatch") == "warning"
+
+        # 3) KP fail (>25m) + elevation fail (>10m)
+        inputs_fail: dict = dict(sess.inputs)
+        findings_fail = dossier_service._apply_master_alignment_and_validate(
+            sdb,
+            sess,
+            inputs_fail,
+            merged_header={"start_kp": "1+040", "end_kp": "2+500"},
+            header_hint={"start_kp": "1+040", "end_kp": "2+500", "lowest_elevation_m": 136.0},
+            filled_by_code={},
+        )
+        codes_fail = {f["code"]: f["status"] for f in findings_fail}
+        assert codes_fail.get("alignment_kp_mismatch") == "failed"
+        assert codes_fail.get("alignment_elev_mismatch") == "failed"
+
+        # 4) Out of range KP (5+000..6+000 vs 0+000..4+000)
+        sess_oor = HydroSession(
+            id=new_uuid(),
+            workspace_id_hash=ws_hash,
+            project_id=proj_id,
+            name="BÖLÜM OOR",
+            status="active",
+            revision=1,
+            inputs={
+                "section_meta": {"section_no": "BÖLÜM OOR", "start_kp": "5+000", "end_kp": "6+000"}
+            },
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        inputs_oor: dict = dict(sess_oor.inputs)
+        findings_oor = dossier_service._apply_master_alignment_and_validate(
+            sdb,
+            sess_oor,
+            inputs_oor,
+            merged_header={"start_kp": "5+000", "end_kp": "6+000"},
+            header_hint={"start_kp": "5+000", "end_kp": "6+000"},
+            filled_by_code={},
+        )
+        assert any(
+            f["code"] == "alignment_out_of_range" and f["status"] == "failed" for f in findings_oor
+        )

@@ -678,6 +678,7 @@ export const api = {
       file: File;
       maxSectionLengthM?: number;
       maxElevationDiffM?: number | null;
+      profileMode?: import("./types").PlanProfileMode;
     },
     signal?: AbortSignal,
   ): Promise<PlanProfileScanResponse> => {
@@ -686,6 +687,9 @@ export const api = {
     form.append("max_section_length_m", String(params.maxSectionLengthM ?? 12000));
     if (params.maxElevationDiffM !== null && params.maxElevationDiffM !== undefined) {
       form.append("max_elevation_diff_m", String(params.maxElevationDiffM));
+    }
+    if (params.profileMode) {
+      form.append("profile_mode", params.profileMode);
     }
     const lowerName = params.file.name.toLowerCase();
     const useAsync =

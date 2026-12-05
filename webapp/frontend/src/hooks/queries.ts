@@ -591,7 +591,12 @@ export function useScanPlanProfile() {
   return useMutation<
     import("../lib/types").PlanProfileScanResponse,
     Error,
-    { file: File; maxSectionLengthM?: number; maxElevationDiffM?: number | null }
+    {
+      file: File;
+      maxSectionLengthM?: number;
+      maxElevationDiffM?: number | null;
+      profileMode?: import("../lib/types").PlanProfileMode;
+    }
   >({
     mutationFn: async (params) => api.scanPlanProfile(params),
     onError: (error) => {
@@ -636,13 +641,23 @@ export function useCommitPlanProfile() {
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
       void queryClient.invalidateQueries({ queryKey: ["session-forms"] });
       void queryClient.invalidateQueries({ queryKey: ["project-scene"] });
-      useAppStore
-        .getState()
-        .pushToast(
-          "success",
-          "Plan-profil kesitleri kaydedildi",
-          `${data.project.name} projesine ${data.created_count} kesit ve her biri için 11 boş BOTAŞ formu oluşturuldu.`,
-        );
+      if (data.created_count === 0 && data.master_alignment_saved) {
+        useAppStore
+          .getState()
+          .pushToast(
+            "success",
+            "Ana güzergâh referansı kaydedildi",
+            `${data.project.name} projesine ana güzergâh referansı kaydedildi.`,
+          );
+      } else {
+        useAppStore
+          .getState()
+          .pushToast(
+            "success",
+            "Plan-profil kesitleri kaydedildi",
+            `${data.project.name} projesine ${data.created_count} kesit ve her biri için 11 boş BOTAŞ formu oluşturuldu.`,
+          );
+      }
     },
     onError: (error) => {
       useAppStore.getState().pushToast("error", "Plan-profil kaydedilemedi", error.message);

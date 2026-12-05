@@ -917,17 +917,72 @@ export interface UpdateManagerStatus {
   job: UpdateJobState;
 }
 
+export type PlanProfileMode =
+  | "auto"
+  | "detailed_plan_profile"
+  | "hydrotest_section_profile";
+
+export type PlanProfileCommitMode =
+  | "create_sections"
+  | "master_alignment_only";
+
+export interface MasterAlignmentPointPayload {
+  kp_m: number;
+  elevation_m: number;
+  plan_x_m?: number | null;
+  plan_z_m?: number | null;
+}
+
+export interface MasterAlignmentLandmarkPayload {
+  kp_m: number;
+  kp?: string;
+  kind: string;
+  label: string;
+  elevation_m?: number | null;
+  protection_type?: string;
+  span_m?: number | null;
+}
+
+export interface MasterAlignmentPayload {
+  sheet_kind: "detailed_plan_profile" | "hydrotest_section_profile";
+  source_files: string[];
+  min_kp_m?: number | null;
+  max_kp_m?: number | null;
+  pipe_meta: {
+    outside_diameter_mm: number | null;
+    wall_thickness_mm: number | null;
+    design_pressure_bar: number | null;
+    material_grade: string;
+    smys_mpa: number | null;
+  };
+  profile_points: MasterAlignmentPointPayload[];
+  wt_segments: WallSegmentItem[];
+  landmarks: MasterAlignmentLandmarkPayload[];
+}
+
 export interface PlanProfileCommitRequest {
   project_id?: string | null;
   project_name?: string | null;
   project_code?: string | null;
+  commit_mode?: PlanProfileCommitMode;
   sections: Array<Partial<DraftSectionItem>>;
+  master_alignment?: MasterAlignmentPayload | null;
 }
 
 export interface PlanProfileCommitResponse {
   project_id: string;
   created_count: number;
   updated_count?: number;
+  master_alignment_saved?: boolean;
+  master_alignment_summary?: {
+    sheet_kind?: string;
+    point_count?: number;
+    wt_segment_count?: number;
+    landmark_count?: number;
+    min_kp?: string;
+    max_kp?: string;
+    total_length_m?: number;
+  } | null;
   items: SessionListItem[];
   project: Project;
 }
@@ -937,6 +992,8 @@ export interface PlanProfileScanResponse {
   page_count: number;
   extraction_method: string;
   strategy: "cad_profile" | "explicit" | "auto_split";
+  detected_sheet_kind?: "detailed_plan_profile" | "hydrotest_section_profile";
+  recommended_commit_mode?: PlanProfileCommitMode;
   station_count: number;
   elevation_point_count: number;
   min_kp: string;
@@ -956,6 +1013,14 @@ export interface PlanProfileScanResponse {
     plan_x_m?: number | null;
     plan_z_m?: number | null;
   }>;
+  wt_segments?: WallSegmentItem[];
+  landmarks?: Array<
+    SectionLandmarkItem & {
+      kp_m?: number;
+      protection_type?: string;
+      span_m?: number | null;
+    }
+  >;
   horizontal_curves_count?: number;
   draft_sections: DraftSectionItem[];
   continuity_ok: boolean;

@@ -4,10 +4,11 @@ import {
   evaluateSegmentConsistency,
   extractKpFromLocation,
   formatKp,
+  mergePlanProfileScans,
   normalizeKpText,
   parseKpMeters,
 } from "./kp";
-import type { SegmentRow, SessionListItem } from "./types";
+import type { PlanProfileScanResponse, SegmentRow, SessionListItem } from "./types";
 
 function makeSession(
   id: string,
@@ -119,5 +120,81 @@ describe("KP continuity and segment checks", () => {
     });
     expect(mismatch.status).toBe("fail");
     expect(mismatch.lengthMatchesSection).toBe(false);
+  });
+
+  it("merges detailed plan-profile scans into masterAlignment with WT, landmarks, and 3D plan coords", () => {
+    const scan1: PlanProfileScanResponse = {
+      file_name: "0-4000.pdf",
+      page_count: 1,
+      extraction_method: "pdf-vector-band",
+      strategy: "auto_split",
+      detected_sheet_kind: "detailed_plan_profile",
+      recommended_commit_mode: "master_alignment_only",
+      station_count: 2,
+      elevation_point_count: 2,
+      min_kp: "0+000",
+      max_kp: "2+000",
+      total_length_m: 2000,
+      pipe_meta: {
+        outside_diameter_mm: 609.6,
+        wall_thickness_mm: 7.92,
+        design_pressure_bar: 75,
+        material_grade: "API-5L X60",
+        smys_mpa: 415,
+      },
+      profile_points: [
+        { kp: "0+000", station_m: 0, elevation_m: 100, plan_x_m: 0, plan_z_m: 0 },
+        { kp: "2+000", station_m: 2000, elevation_m: 140, plan_x_m: 1950, plan_z_m: 180 },
+      ],
+      wt_segments: [{ start_kp_m: 0, end_kp_m: 2000, wall_thickness_mm: 7.92 }],
+      landmarks: [
+        {
+          station_m: 1500,
+          kp_m: 1500,
+          kp: "1+500",
+          kind: "crossing",
+          label: "Karayolu Geçişi",
+          elevation_m: 130,
+        },
+      ],
+      draft_sections: [
+        {
+          section_no: "K-01",
+          start_kp: "0+000",
+          end_kp: "2+000",
+          start_m: 0,
+          end_m: 2000,
+          length_m: 2000,
+          description: "Oto",
+          start_elevation_m: 100,
+          end_elevation_m: 140,
+          highest_elevation_m: 140,
+          lowest_elevation_m: 100,
+          outside_diameter_mm: 609.6,
+          wall_thickness_mm: 7.92,
+          design_pressure_bar: 75,
+          material_grade: "API-5L X60",
+          smys_mpa: 415,
+          prev_end_kp: null,
+          continuity_ok: true,
+          continuity_note: "Başlangıç",
+        },
+      ],
+      continuity_ok: true,
+      continuity_issues: [],
+      warnings: [],
+    };
+
+    const { mergedScan, masterAlignment } = mergePlanProfileScans([scan1]);
+    expect(mergedScan.detected_sheet_kind).toBe("detailed_plan_profile");
+    expect(mergedScan.recommended_commit_mode).toBe("master_alignment_only");
+    expect(mergedScan.profile_points[1].plan_z_m).toBe(180);
+    expect(mergedScan.wt_segments).toHaveLength(1);
+    expect(mergedScan.landmarks).toHaveLength(1);
+    expect(masterAlignment).not.toBeNull();
+    expect(masterAlignment?.sheet_kind).toBe("detailed_plan_profile");
+    expect(masterAlignment?.profile_points[1].plan_x_m).toBe(1950);
+    expect(masterAlignment?.wt_segments[0].wall_thickness_mm).toBe(7.92);
+    expect(masterAlignment?.landmarks[0].label).toBe("Karayolu Geçişi");
   });
 });

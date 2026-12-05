@@ -5,11 +5,14 @@ import { num } from "../../lib/format";
 import { mergePlanProfileScans, parseKpMeters } from "../../lib/kp";
 import type {
   DraftSectionItem,
+  MasterAlignmentPayload,
+  PlanProfileCommitMode,
+  PlanProfileMode,
   PlanProfileScanResponse,
   Project,
   SessionListItem,
 } from "../../lib/types";
-import { useCreateDraftSectionsBatch } from "../../hooks/queries";
+import { useCommitPlanProfile } from "../../hooks/queries";
 import { useAppStore } from "../../store/useAppStore";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -37,16 +40,19 @@ export function PlanProfileScanModal({
   rawSections: SessionListItem[];
 }) {
   const pushToast = useAppStore((state) => state.pushToast);
-  const createDraftBatch = useCreateDraftSectionsBatch();
+  const commitPlanProfile = useCommitPlanProfile();
 
   const [scanQueue, setScanQueue] = useState<QueuedSheet[]>([]);
   const [isScanningSheets, setIsScanningSheets] = useState(false);
   const [scanProgressText, setScanProgressText] = useState("");
   const [scannedDoneCount, setScannedDoneCount] = useState(0);
+  const [profileMode, setProfileMode] = useState<PlanProfileMode>("auto");
+  const [commitMode, setCommitMode] = useState<PlanProfileCommitMode>("create_sections");
   const [maxSectionLenM, setMaxSectionLenM] = useState<number | null>(12_000);
   const [maxElevDiffM, setMaxElevDiffM] = useState<number | null>(180);
   const [scanResult, setScanResult] = useState<PlanProfileScanResponse | null>(null);
   const [editableDrafts, setEditableDrafts] = useState<DraftSectionItem[]>([]);
+  const [masterAlignment, setMasterAlignment] = useState<MasterAlignmentPayload | null>(null);
 
   const modalScanInputId = useId();
   const modalAppendInputId = useId();
@@ -57,8 +63,11 @@ export function PlanProfileScanModal({
       setIsScanningSheets(false);
       setScanProgressText("");
       setScannedDoneCount(0);
+      setProfileMode("auto");
+      setCommitMode("create_sections");
       setScanResult(null);
       setEditableDrafts([]);
+      setMasterAlignment(null);
     }
   }, [open]);
 
@@ -113,6 +122,7 @@ export function PlanProfileScanModal({
           file: item.file,
           maxSectionLengthM: maxSectionLenM ?? 12_000,
           maxElevationDiffM: maxElevDiffM,
+          profileMode,
         });
         results.push(res);
         setScanQueue((prev) =>
@@ -140,11 +150,21 @@ export function PlanProfileScanModal({
       return;
     }
 
-    const { mergedScan, drafts } = mergePlanProfileScans(results, rawSections);
+    const {
+      mergedScan,
+      drafts,
+      masterAlignment: mergedAlignment,
+    } = mergePlanProfileScans(results, rawSections);
     setScanResult(mergedScan);
     setEditableDrafts(drafts);
+    setMasterAlignment(mergedAlignment);
+    const nextCommitMode: PlanProfileCommitMode =
+      mergedScan.recommended_commit_mode ?? "create_sections";
+    setCommitMode(nextCommitMode);
     setScanProgressText(
-      `${results.length} / ${scanQueue.length} pafta tarandı · ${drafts.length} taslak hazır.`,
+      nextCommitMode === "master_alignment_only"
+        ? `${results.length} / ${scanQueue.length} detaylı plan-profil tarandı · Ana Güzergâh Referansı hazır.`
+        : `${results.length} / ${scanQueue.length} pafta tarandı · ${drafts.length} taslak hazır.`,
     );
   }
 
@@ -186,11 +206,15 @@ export function PlanProfileScanModal({
   }
 
   function commitDraftSections() {
-    if (!selected || editableDrafts.length === 0) return;
-    createDraftBatch.mutate(
+    if (!selected) return;
+    if (commitMode === "create_sections" && editableDrafts.length === 0) return;
+    if (commitMode === "master_alignment_only" && !masterAlignment) return;
+    commitPlanProfile.mutate(
       {
-        projectId: selected.id,
-        sections: editableDrafts,
+        project_id: selected.id,
+        commit_mode: commitMode,
+        sections: commitMode === "master_alignment_only" ? [] : editableDrafts,
+        master_alignment: masterAlignment,
       },
       {
         onSuccess: () => onClose(),
@@ -198,15 +222,21 @@ export function PlanProfileScanModal({
     );
   }
 
+  const canCommitModal =
+    Boolean(selected) &&
+    (commitMode === "master_alignment_only"
+      ? Boolean(masterAlignment)
+      : editableDrafts.length > 0);
+
   return (
     <Modal
       open={open}
-      dismissible={!isScanningSheets && !createDraftBatch.isPending}
+      dismissible={!isScanningSheets && !commitPlanProfile.isPending}
       onClose={() => {
-        if (!isScanningSheets && !createDraftBatch.isPending) onClose();
+        if (!isScanningSheets && !commitPlanProfile.isPending) onClose();
       }}
       title="Plan-Profil Paftalarından Taslak Kesit (Section) Üret"
-      description="Tek bir toplu paftayı veya her test bölümünün ayrı paftalarını sırayla tarayarak uç uca eşleşen taslak kesitler oluşturun."
+      description="Tek bir toplu paftayı veya her test bölümünün ayrı paftalarını sırayla tarayarak Ana Güzergâh Referansı veya uç uca eşleşen taslak kesitler oluşturun."
       className="max-w-4xl max-h-[88vh] overflow-y-auto"
       footer={
         <>
@@ -225,14 +255,16 @@ export function PlanProfileScanModal({
                 ? `${scanQueue.length} Paftayı Sırayla Tara & Birleştir`
                 : "Paftayı Tara ve Taslakları Üret"}
           </Button>
-          {editableDrafts.length > 0 ? (
+          {canCommitModal ? (
             <Button
               variant="primary"
               icon={<CheckCircle2 size={14} />}
-              loading={createDraftBatch.isPending}
+              loading={commitPlanProfile.isPending}
               onClick={commitDraftSections}
             >
-              Taslakları Projeye Kaydet ({editableDrafts.length} kesit)
+              {commitMode === "master_alignment_only"
+                ? "Ana Güzergâh Referansını Kaydet"
+                : `Taslakları Projeye Kaydet (${editableDrafts.length} kesit)`}
             </Button>
           ) : null}
         </>
@@ -375,6 +407,38 @@ export function PlanProfileScanModal({
             </div>
           ) : null}
 
+          <div className="space-y-1.5">
+            <span className="block text-[11px] font-medium text-[var(--text-soft)]">
+              Pafta Tipi
+            </span>
+            <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pafta Tipi">
+              {(
+                [
+                  { id: "auto", label: "Otomatik" },
+                  { id: "detailed_plan_profile", label: "Detaylı Plan-Profil" },
+                  { id: "hydrotest_section_profile", label: "Hidrostatik Test Profili" },
+                ] as const
+              ).map((opt) => {
+                const active = profileMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isScanningSheets}
+                    onClick={() => setProfileMode(opt.id)}
+                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "border-[var(--primary)] bg-[var(--primary)]/12 text-[var(--primary)]"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-soft)] hover:border-[var(--primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <FieldGrid cols={2}>
             <NumberField
               label="Hedef maks. kesit boyu"
@@ -418,6 +482,38 @@ export function PlanProfileScanModal({
                   : "KP farkı var"}
               </Badge>
             </div>
+
+            {scanResult.detected_sheet_kind === "detailed_plan_profile" ? (
+              <InlineNotice
+                tone="info"
+                title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh Referansı)"
+              >
+                <div className="space-y-1.5 text-[11px]">
+                  <p>
+                    Güzergâh kotları, kurplar ve et kalınlıkları projenin Ana Güzergâh Referansına
+                    kaydedilir; test raporları yüklendikçe KP ve yükseklikler otomatik doğrulanır.
+                  </p>
+                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
+                    <input
+                      type="checkbox"
+                      checked={commitMode === "create_sections"}
+                      onChange={(e) =>
+                        setCommitMode(
+                          e.target.checked ? "create_sections" : "master_alignment_only",
+                        )
+                      }
+                      className="h-3.5 w-3.5 accent-[var(--primary)]"
+                    />
+                    Otomatik taslak kesit (section) de üret ({editableDrafts.length} adet)
+                  </label>
+                </div>
+              </InlineNotice>
+            ) : scanResult.detected_sheet_kind === "hydrotest_section_profile" ? (
+              <InlineNotice tone="info" title="Mod 2: Hidrostatik Test Profil Paftası">
+                Test bölümleri ve yükseklik değerleri paftadan çıkarıldı; Ana Güzergâh Referansı da
+                projeye kaydedilecek.
+              </InlineNotice>
+            ) : null}
 
             {scanResult.warnings.length > 0 ? (
               <InlineNotice tone="warning" title="Tarama notu">

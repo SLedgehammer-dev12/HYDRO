@@ -669,7 +669,7 @@ def _extract_wt_band_from_words(
         xc = 0.5 * (float(w[0]) + float(w[2]))
         yc = 0.5 * (float(w[1]) + float(w[3]))
         if xc <= x0_kp + 60.0 and (
-            "KALINLIĞI" in t_up or "KALINLIGI" in t_up or "THICKNESS" in t_up
+            "KALINLIĞI" in t_up or "KALINLIGI" in t_up or "KALINLI" in t_up or "THICKNESS" in t_up
         ):
             anchors.append((xc, yc))
 
@@ -851,6 +851,150 @@ def _extract_some_curves_from_text(text: str) -> list[HorizontalCurve]:
     return curves
 
 
+def _pdfium_rect_to_topleft(
+    rect: tuple[float, float, float, float],
+    mediabox: tuple[float, float, float, float],
+    rotation: int,
+) -> tuple[float, float, float, float]:
+    l_x, b_y, r_x, t_y = rect
+    ml, mb, mr, mt = mediabox
+    rot = rotation % 360
+    if rot == 90:
+        x0, y0, x1, y1 = b_y - mb, l_x - ml, t_y - mb, r_x - ml
+    elif rot == 180:
+        x0, y0, x1, y1 = mr - r_x, b_y - mb, mr - l_x, t_y - mb
+    elif rot == 270:
+        x0, y0, x1, y1 = mt - t_y, mr - r_x, mt - b_y, mr - l_x
+    else:
+        x0, y0, x1, y1 = l_x - ml, mt - t_y, r_x - ml, mt - b_y
+    return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+
+def _iter_vector_pdf_page_words(
+    path: Path,
+    *,
+    max_pages: int,
+) -> list[tuple[str, list[tuple[Any, ...]]]]:
+    """Extract (page_text, normalized_words) from vector PDF via fitz or pypdfium2 fallback."""
+    pages_out: list[tuple[str, list[tuple[Any, ...]]]] = []
+    if importlib.util.find_spec("fitz") is not None:
+        import fitz
+
+        try:
+            doc = fitz.open(str(path))
+        except Exception:
+            return []
+        try:
+            if doc.is_encrypted or len(doc) == 0:
+                return []
+            for page_idx in range(min(len(doc), max_pages)):
+                page = doc[page_idx]
+                txt = normalize_turkish_mojibake(page.get_text("text") or "")
+                if len(txt.strip()) < 40:
+                    continue
+                words = _normalized_page_words(page, fitz)
+                if not words:
+                    continue
+                page_txt = _words_to_visual_lines(words) if (page.rotation % 360) != 0 else txt
+                pages_out.append((page_txt, words))
+        finally:
+            doc.close()
+        return pages_out
+
+    if importlib.util.find_spec("pypdfium2") is None:
+        return []
+    import pypdfium2 as pdfium
+
+    try:
+        pdf_doc = pdfium.PdfDocument(str(path))
+    except Exception:
+        return []
+
+    try:
+        for page_idx in range(min(len(pdf_doc), max_pages)):
+            page = pdf_doc[page_idx]
+            try:
+                mb_raw = page.get_mediabox()
+                mediabox = (
+                    float(mb_raw[0]),
+                    float(mb_raw[1]),
+                    float(mb_raw[2]),
+                    float(mb_raw[3]),
+                )
+                rot = int(page.get_rotation())
+                tp = page.get_textpage()
+                try:
+                    n_chars = tp.count_chars()
+                    raw_txt = normalize_turkish_mojibake(tp.get_text_range(0, n_chars) or "")
+                    char_raw = tp.get_text_range(0, n_chars) if n_chars > 0 else ""
+                    pdfium_words: list[tuple[Any, ...]] = []
+                    cur_chars: list[str] = []
+                    wx0 = wy0 = wx1 = wy1 = 0.0
+                    prev_cx = prev_cy = 0.0
+                    prev_h = 8.0
+
+                    def _flush_word() -> None:
+                        if not cur_chars:
+                            return
+                        w_txt = normalize_turkish_mojibake("".join(cur_chars)).strip()
+                        cur_chars.clear()
+                        if w_txt:
+                            pdfium_words.append((wx0, wy0, wx1, wy1, w_txt, 0, 0, 0))
+
+                    for c_idx in range(min(n_chars, len(char_raw))):
+                        ch = char_raw[c_idx]
+                        if ch.isspace():
+                            _flush_word()
+                            continue
+                        cb = tp.get_charbox(c_idx)
+                        cx0, cy0, cx1, cy1 = _pdfium_rect_to_topleft(
+                            (float(cb[0]), float(cb[1]), float(cb[2]), float(cb[3])),
+                            mediabox,
+                            rot,
+                        )
+                        if cx1 - cx0 <= 0.01 and cy1 - cy0 <= 0.01:
+                            continue
+                        ccy = 0.5 * (cy0 + cy1)
+                        ch_h = max(4.0, cy1 - cy0)
+                        if not cur_chars:
+                            cur_chars.append(ch)
+                            wx0, wy0, wx1, wy1 = cx0, cy0, cx1, cy1
+                            prev_cx, prev_cy, prev_h = cx1, ccy, ch_h
+                        else:
+                            gap = cx0 - prev_cx
+                            if (
+                                abs(ccy - prev_cy) > max(4.5, 0.7 * max(prev_h, ch_h))
+                                or gap > max(3.5, 0.45 * max(prev_h, ch_h))
+                                or gap < -max(8.0, 1.2 * max(prev_h, ch_h))
+                            ):
+                                _flush_word()
+                                cur_chars.append(ch)
+                                wx0, wy0, wx1, wy1 = cx0, cy0, cx1, cy1
+                            else:
+                                cur_chars.append(ch)
+                                wx0 = min(wx0, cx0)
+                                wy0 = min(wy0, cy0)
+                                wx1 = max(wx1, cx1)
+                                wy1 = max(wy1, cy1)
+                            prev_cx, prev_cy, prev_h = cx1, ccy, ch_h
+                    _flush_word()
+                finally:
+                    tp.close()
+            finally:
+                page.close()
+            if not pdfium_words and len(raw_txt.strip()) < 40:
+                continue
+            if not pdfium_words:
+                continue
+            page_txt = _words_to_visual_lines(pdfium_words) if (rot % 360) != 0 else raw_txt
+            pages_out.append((page_txt, pdfium_words))
+    except Exception:
+        return []
+    finally:
+        pdf_doc.close()
+    return pages_out
+
+
 def parse_vector_profile_pdf(
     pdf_path: str | Path,
     *,
@@ -858,53 +1002,33 @@ def parse_vector_profile_pdf(
     max_pages: int = 50,
 ) -> VectorProfileResult | None:
     """Extract X-aligned KP->elevation bands, WT segments, and SOME curves from vector PDFs."""
-    if importlib.util.find_spec("fitz") is None:
-        return None
-    import fitz
-
     path = Path(pdf_path)
     safe_name = file_name or path.name
-    all_words: list[tuple[Any, ...]] = []
+    page_items = _iter_vector_pdf_page_words(path, max_pages=max_pages)
+    if not page_items:
+        return None
+
     text_parts: list[str] = []
     raw_points: list[ProfilePoint] = []
     warnings: list[str] = []
     all_curves: list[HorizontalCurve] = []
     wt_segments: list[dict[str, float]] = []
 
-    try:
-        doc = fitz.open(str(path))
-    except Exception:
-        return None
-
-    try:
-        if doc.is_encrypted or len(doc) == 0:
-            return None
-        for page_idx in range(min(len(doc), max_pages)):
-            page = doc[page_idx]
-            txt = normalize_turkish_mojibake(page.get_text("text") or "")
-            if len(txt.strip()) < 40:
-                continue
-            words = _normalized_page_words(page, fitz)
-            if not words:
-                continue
-            all_words.extend(words)
-            page_txt = _words_to_visual_lines(words) if (page.rotation % 360) != 0 else txt
-            text_parts.append(page_txt)
-            band_pts = _extract_vector_text_bands_from_words(words, safe_name)
-            if len(band_pts) >= 5:
-                cleaned_pts, san_warns = sanitize_profile_points(band_pts, safe_name)
-                if cleaned_pts:
-                    raw_points.extend(cleaned_pts)
-                    warnings.extend(san_warns)
-                    p_min = cleaned_pts[0].kp_m
-                    p_max = cleaned_pts[-1].kp_m
-                    wt_segments.extend(_extract_wt_band_from_words(words, safe_name, p_min, p_max))
-                    curves_page = _extract_some_table_from_words(words, p_min, p_max)
-                    if not curves_page:
-                        curves_page = _extract_some_curves_from_text(page_txt)
-                    all_curves.extend(curves_page)
-    finally:
-        doc.close()
+    for page_txt, words in page_items:
+        text_parts.append(page_txt)
+        band_pts = _extract_vector_text_bands_from_words(words, safe_name)
+        if len(band_pts) >= 5:
+            cleaned_pts, san_warns = sanitize_profile_points(band_pts, safe_name)
+            if cleaned_pts:
+                raw_points.extend(cleaned_pts)
+                warnings.extend(san_warns)
+                p_min = cleaned_pts[0].kp_m
+                p_max = cleaned_pts[-1].kp_m
+                wt_segments.extend(_extract_wt_band_from_words(words, safe_name, p_min, p_max))
+                curves_page = _extract_some_table_from_words(words, p_min, p_max)
+                if not curves_page:
+                    curves_page = _extract_some_curves_from_text(page_txt)
+                all_curves.extend(curves_page)
 
     if len(raw_points) < 5:
         return None

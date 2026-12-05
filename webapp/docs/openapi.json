@@ -314,6 +314,11 @@
             "default": 12000.0,
             "title": "Max Section Length M",
             "type": "number"
+          },
+          "profile_mode": {
+            "default": "auto",
+            "title": "Profile Mode",
+            "type": "string"
           }
         },
         "required": [
@@ -1181,6 +1186,188 @@
         "title": "MappingProfileUpdate",
         "type": "object"
       },
+      "MasterAlignmentIn": {
+        "properties": {
+          "landmarks": {
+            "items": {
+              "$ref": "#/components/schemas/MasterAlignmentLandmarkIn"
+            },
+            "maxItems": 256,
+            "title": "Landmarks",
+            "type": "array"
+          },
+          "max_kp_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Kp M"
+          },
+          "min_kp_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Kp M"
+          },
+          "pipe_meta": {
+            "additionalProperties": true,
+            "title": "Pipe Meta",
+            "type": "object"
+          },
+          "profile_points": {
+            "items": {
+              "$ref": "#/components/schemas/MasterAlignmentPointIn"
+            },
+            "maxItems": 2000,
+            "title": "Profile Points",
+            "type": "array"
+          },
+          "sheet_kind": {
+            "default": "detailed_plan_profile",
+            "enum": [
+              "detailed_plan_profile",
+              "hydrotest_section_profile"
+            ],
+            "title": "Sheet Kind",
+            "type": "string"
+          },
+          "source_files": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Source Files",
+            "type": "array"
+          },
+          "wt_segments": {
+            "items": {
+              "$ref": "#/components/schemas/SectionWallSegmentIn"
+            },
+            "maxItems": 256,
+            "title": "Wt Segments",
+            "type": "array"
+          }
+        },
+        "title": "MasterAlignmentIn",
+        "type": "object"
+      },
+      "MasterAlignmentLandmarkIn": {
+        "properties": {
+          "elevation_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elevation M"
+          },
+          "kind": {
+            "default": "crossing",
+            "maxLength": 32,
+            "title": "Kind",
+            "type": "string"
+          },
+          "kp": {
+            "default": "",
+            "maxLength": 40,
+            "title": "Kp",
+            "type": "string"
+          },
+          "kp_m": {
+            "maximum": 10000000.0,
+            "minimum": -1000.0,
+            "title": "Kp M",
+            "type": "number"
+          },
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "protection_type": {
+            "default": "",
+            "maxLength": 24,
+            "title": "Protection Type",
+            "type": "string"
+          },
+          "span_m": {
+            "anyOf": [
+              {
+                "maximum": 50000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span M"
+          }
+        },
+        "required": [
+          "kp_m",
+          "label"
+        ],
+        "title": "MasterAlignmentLandmarkIn",
+        "type": "object"
+      },
+      "MasterAlignmentPointIn": {
+        "properties": {
+          "elevation_m": {
+            "maximum": 10000.0,
+            "minimum": -500.0,
+            "title": "Elevation M",
+            "type": "number"
+          },
+          "kp_m": {
+            "maximum": 10000000.0,
+            "minimum": -1000.0,
+            "title": "Kp M",
+            "type": "number"
+          },
+          "plan_x_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan X M"
+          },
+          "plan_z_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Z M"
+          }
+        },
+        "required": [
+          "kp_m",
+          "elevation_m"
+        ],
+        "title": "MasterAlignmentPointIn",
+        "type": "object"
+      },
       "OcrApplyRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1444,6 +1631,25 @@
       },
       "PlanProfileCommitRequest": {
         "properties": {
+          "commit_mode": {
+            "default": "create_sections",
+            "enum": [
+              "create_sections",
+              "master_alignment_only"
+            ],
+            "title": "Commit Mode",
+            "type": "string"
+          },
+          "master_alignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MasterAlignmentIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "project_code": {
             "anyOf": [
               {
@@ -1484,14 +1690,10 @@
               "$ref": "#/components/schemas/DraftSectionIn"
             },
             "maxItems": 100,
-            "minItems": 1,
             "title": "Sections",
             "type": "array"
           }
         },
-        "required": [
-          "sections"
-        ],
         "title": "PlanProfileCommitRequest",
         "type": "object"
       },

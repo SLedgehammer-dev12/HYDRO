@@ -1,10 +1,14 @@
 import type {
   DraftSectionItem,
+  MasterAlignmentLandmarkPayload,
+  MasterAlignmentPayload,
+  PlanProfileCommitMode,
   PlanProfileScanResponse,
   SectionMeta,
   SegmentRow,
   SessionListItem,
   SimilarProjectCandidate,
+  WallSegmentItem,
 } from "./types";
 
 /**
@@ -652,7 +656,11 @@ function normalizeSectionKey(raw: string): string {
 export function mergePlanProfileScans(
   scans: PlanProfileScanResponse[],
   existingSessions: SessionListItem[] = [],
-): { mergedScan: PlanProfileScanResponse; drafts: DraftSectionItem[] } {
+): {
+  mergedScan: PlanProfileScanResponse;
+  drafts: DraftSectionItem[];
+  masterAlignment: MasterAlignmentPayload | null;
+} {
   if (scans.length === 0) {
     return {
       mergedScan: {
@@ -660,6 +668,8 @@ export function mergePlanProfileScans(
         page_count: 0,
         extraction_method: "",
         strategy: "explicit",
+        detected_sheet_kind: "hydrotest_section_profile",
+        recommended_commit_mode: "create_sections",
         station_count: 0,
         elevation_point_count: 0,
         min_kp: "0+000",
@@ -673,12 +683,15 @@ export function mergePlanProfileScans(
           smys_mpa: null,
         },
         profile_points: [],
+        wt_segments: [],
+        landmarks: [],
         draft_sections: [],
         continuity_ok: true,
         continuity_issues: [],
         warnings: [],
       },
       drafts: [],
+      masterAlignment: null,
     };
   }
 
@@ -820,27 +833,85 @@ export function mergePlanProfileScans(
     }
   }
 
-  // Tüm kot noktalarını station_m sırasıyla birleştir
+  // Tüm kot noktalarını station_m sırasıyla birleştir (varsa plan_x_m / plan_z_m koru)
   const rawPts = scans
     .flatMap((s) => s.profile_points ?? [])
     .filter((p) => Number.isFinite(p.station_m) && Number.isFinite(p.elevation_m))
     .sort((a, b) => a.station_m - b.station_m);
-  const mergedPoints: Array<{ kp: string; station_m: number; elevation_m: number }> = [];
+  const mergedPoints: Array<{
+    kp: string;
+    station_m: number;
+    elevation_m: number;
+    plan_x_m?: number | null;
+    plan_z_m?: number | null;
+  }> = [];
   for (const pt of rawPts) {
     const last = mergedPoints[mergedPoints.length - 1];
+    const nextPt = {
+      kp: pt.kp || formatKp(pt.station_m),
+      station_m: pt.station_m,
+      elevation_m: pt.elevation_m,
+      ...(pt.plan_x_m != null && pt.plan_z_m != null
+        ? { plan_x_m: pt.plan_x_m, plan_z_m: pt.plan_z_m }
+        : {}),
+    };
     if (!last || Math.abs(pt.station_m - last.station_m) > 0.5) {
-      mergedPoints.push({
-        kp: pt.kp || formatKp(pt.station_m),
-        station_m: pt.station_m,
-        elevation_m: pt.elevation_m,
-      });
-    } else {
-      mergedPoints[mergedPoints.length - 1] = {
-        kp: pt.kp || formatKp(pt.station_m),
-        station_m: pt.station_m,
-        elevation_m: pt.elevation_m,
-      };
+      mergedPoints.push(nextPt);
+    } else if (nextPt.plan_x_m != null || last.plan_x_m == null) {
+      mergedPoints[mergedPoints.length - 1] = nextPt;
     }
+  }
+
+  // Et kalınlığı (WT) segmentlerini birleştir
+  const wtMap = new Map<string, WallSegmentItem>();
+  for (const seg of scans.flatMap((s) => s.wt_segments ?? [])) {
+    if (
+      !Number.isFinite(seg.start_kp_m) ||
+      !Number.isFinite(seg.end_kp_m) ||
+      !Number.isFinite(seg.wall_thickness_mm) ||
+      seg.end_kp_m <= seg.start_kp_m + 0.05 ||
+      seg.wall_thickness_mm <= 0
+    ) {
+      continue;
+    }
+    const s = Math.round(seg.start_kp_m * 100) / 100;
+    const e = Math.round(seg.end_kp_m * 100) / 100;
+    wtMap.set(`${s}:${e}`, {
+      start_kp_m: s,
+      end_kp_m: e,
+      wall_thickness_mm: Math.round(seg.wall_thickness_mm * 100) / 100,
+    });
+  }
+  const mergedWtSegments = Array.from(wtMap.values()).sort(
+    (a, b) => a.start_kp_m - b.start_kp_m,
+  );
+
+  // Özel geçiş / kurp / tesis işaretlerini birleştir
+  const mergedLandmarks: NonNullable<PlanProfileScanResponse["landmarks"]> = [];
+  const rawLandmarks = scans
+    .flatMap((s) => s.landmarks ?? [])
+    .filter((lm) => Number.isFinite(lm.kp_m ?? lm.station_m) && Boolean(lm.label))
+    .sort((a, b) => (a.kp_m ?? a.station_m) - (b.kp_m ?? b.station_m));
+  for (const lm of rawLandmarks) {
+    const kpM = Math.round((lm.kp_m ?? lm.station_m) * 100) / 100;
+    const kind = lm.kind || "crossing";
+    if (
+      mergedLandmarks.some(
+        (prev) => Math.abs((prev.kp_m ?? prev.station_m) - kpM) < 20 && prev.kind === kind,
+      )
+    ) {
+      continue;
+    }
+    mergedLandmarks.push({
+      station_m: kpM,
+      kp_m: kpM,
+      kp: lm.kp || formatKp(kpM),
+      kind,
+      label: lm.label,
+      elevation_m: lm.elevation_m ?? null,
+      protection_type: lm.protection_type ?? "",
+      span_m: lm.span_m ?? null,
+    });
   }
 
   const pipeMeta = {
@@ -880,6 +951,71 @@ export function mergePlanProfileScans(
     scans.map((s) => s.detected_project_name),
   );
 
+  const detectedSheetKinds = scans
+    .map((s) => s.detected_sheet_kind)
+    .filter((k): k is "detailed_plan_profile" | "hydrotest_section_profile" => Boolean(k));
+  const detectedSheetKind: "detailed_plan_profile" | "hydrotest_section_profile" =
+    detectedSheetKinds.includes("hydrotest_section_profile")
+      ? "hydrotest_section_profile"
+      : detectedSheetKinds.includes("detailed_plan_profile")
+        ? "detailed_plan_profile"
+        : strategy === "cad_profile" || strategy === "explicit"
+          ? "hydrotest_section_profile"
+          : "detailed_plan_profile";
+
+  const recommendedCommitMode: PlanProfileCommitMode =
+    scans.length === 1 && scans[0].recommended_commit_mode
+      ? scans[0].recommended_commit_mode
+      : detectedSheetKind === "detailed_plan_profile"
+        ? "master_alignment_only"
+        : "create_sections";
+
+  const alignmentPoints = (() => {
+    if (mergedPoints.length <= 2000) return mergedPoints;
+    const step = (mergedPoints.length - 1) / 1999;
+    const idxs = new Set<number>([0, mergedPoints.length - 1]);
+    for (let i = 0; i < 2000; i += 1) {
+      idxs.add(Math.round(i * step));
+    }
+    return Array.from(idxs)
+      .sort((a, b) => a - b)
+      .map((idx) => mergedPoints[idx]);
+  })();
+
+  const alignmentLandmarks: MasterAlignmentLandmarkPayload[] = mergedLandmarks
+    .slice(0, 256)
+    .map((lm) => ({
+      kp_m: lm.kp_m ?? lm.station_m,
+      kp: lm.kp || formatKp(lm.kp_m ?? lm.station_m),
+      kind: lm.kind || "crossing",
+      label: lm.label,
+      elevation_m: lm.elevation_m ?? null,
+      protection_type: lm.protection_type ?? "",
+      span_m: lm.span_m ?? null,
+    }));
+
+  const minPointKp = mergedPoints.length ? mergedPoints[0].station_m : null;
+  const maxPointKp = mergedPoints.length ? mergedPoints[mergedPoints.length - 1].station_m : null;
+
+  const masterAlignment: MasterAlignmentPayload | null =
+    alignmentPoints.length >= 2 || mergedWtSegments.length > 0 || alignmentLandmarks.length > 0
+      ? {
+          sheet_kind: detectedSheetKind,
+          source_files: scans.map((s) => s.file_name).filter(Boolean).slice(0, 64),
+          min_kp_m: drafts.length ? Math.min(minM, minPointKp ?? minM) : minPointKp,
+          max_kp_m: drafts.length ? Math.max(maxM, maxPointKp ?? maxM) : maxPointKp,
+          pipe_meta: pipeMeta,
+          profile_points: alignmentPoints.map((pt) => ({
+            kp_m: pt.station_m,
+            elevation_m: pt.elevation_m,
+            plan_x_m: pt.plan_x_m ?? null,
+            plan_z_m: pt.plan_z_m ?? null,
+          })),
+          wt_segments: mergedWtSegments.slice(0, 256),
+          landmarks: alignmentLandmarks,
+        }
+      : null;
+
   return {
     mergedScan: {
       file_name:
@@ -889,6 +1025,8 @@ export function mergePlanProfileScans(
       page_count: scans.reduce((acc, s) => acc + (s.page_count || 0), 0),
       extraction_method: methods.join(" + ") || scans[0].extraction_method,
       strategy,
+      detected_sheet_kind: detectedSheetKind,
+      recommended_commit_mode: recommendedCommitMode,
       station_count: scans.reduce((acc, s) => acc + (s.station_count || 0), 0),
       elevation_point_count:
         mergedPoints.length || scans.reduce((acc, s) => acc + (s.elevation_point_count || 0), 0),
@@ -897,6 +1035,8 @@ export function mergePlanProfileScans(
       total_length_m: drafts.length ? Math.round(sumLen * 100) / 100 : scans[0].total_length_m,
       pipe_meta: pipeMeta,
       profile_points: mergedPoints,
+      wt_segments: mergedWtSegments,
+      landmarks: mergedLandmarks,
       draft_sections: drafts,
       continuity_ok: continuityIssues.length === 0,
       continuity_issues: continuityIssues,
@@ -905,6 +1045,7 @@ export function mergePlanProfileScans(
       similar_projects: Array.from(similarMap.values()).sort((a, b) => b.similarity - a.similarity),
     },
     drafts,
+    masterAlignment,
   };
 }
 

@@ -5033,6 +5033,293 @@ def _match_api_5l_grade_label(smys_mpa: float) -> str | None:
     return None
 
 
+def _align_worst_status(cur: str, nxt: str) -> str:
+    rank = {"ok": 0, "passed": 0, "warning": 1, "failed": 2}
+    return nxt if rank.get(nxt, 0) > rank.get(cur, 0) else cur
+
+
+def _apply_master_alignment_and_validate(
+    db: OrmSession,
+    session: HydroSession,
+    inputs: dict[str, Any],
+    merged_header: dict[str, Any],
+    header_hint: dict[str, Any],
+    filled_by_code: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Proje ana güzergâhını kesite dilimler (2D/3D) ve rapor KP/kot değerlerini doğrular."""
+    from . import plan_profile as plan_profile_service
+
+    project = db.get(Project, session.project_id) if session.project_id else None
+    defaults = project.defaults if project and isinstance(project.defaults, dict) else {}
+    raw_master = defaults.get("master_alignment") if isinstance(defaults, dict) else None
+    master: dict[str, Any] = raw_master if isinstance(raw_master, dict) else {}
+
+    existing_meta = session.inputs.get("section_meta") if isinstance(session.inputs, dict) else {}
+    existing_meta = existing_meta if isinstance(existing_meta, dict) else {}
+    existing_sp = session.inputs.get("section_profile") if isinstance(session.inputs, dict) else {}
+    existing_sp = existing_sp if isinstance(existing_sp, dict) else {}
+
+    ex_s_kp = plan_profile_service.parse_kp_meters(existing_meta.get("start_kp"))
+    ex_e_kp = plan_profile_service.parse_kp_meters(existing_meta.get("end_kp"))
+    hint_s_kp = plan_profile_service.parse_kp_meters(header_hint.get("start_kp"))
+    hint_e_kp = plan_profile_service.parse_kp_meters(header_hint.get("end_kp"))
+    eff_s_kp = plan_profile_service.parse_kp_meters(merged_header.get("start_kp"))
+    eff_e_kp = plan_profile_service.parse_kp_meters(merged_header.get("end_kp"))
+
+    findings: list[dict[str, Any]] = []
+    worst = "ok"
+
+    # 1) Mevcut kesit KP'si (ör. Mod 2 paftadan gelen) ile yeni rapor KP'si karşılaştırması
+    kp_deltas: list[tuple[str, float, float, float]] = []
+    if ex_s_kp is not None and hint_s_kp is not None:
+        d = abs(hint_s_kp - ex_s_kp)
+        if d > 5.0:
+            kp_deltas.append(("Başlangıç KP", ex_s_kp, hint_s_kp, d))
+    if ex_e_kp is not None and hint_e_kp is not None:
+        d = abs(hint_e_kp - ex_e_kp)
+        if d > 5.0:
+            kp_deltas.append(("Bitiş KP", ex_e_kp, hint_e_kp, d))
+    if kp_deltas:
+        max_kp_diff = max(item[3] for item in kp_deltas)
+        st = "failed" if max_kp_diff > 25.0 else "warning"
+        worst = _align_worst_status(worst, st)
+        findings.append(
+            {
+                "code": "alignment_kp_mismatch",
+                "title": "Plan-Profil Başlangıç/Bitiş KP Uyumu",
+                "status": st,
+                "message": "; ".join(
+                    f"{lbl}: pafta {plan_profile_service.format_kp(ex_v)}, "
+                    f"rapor {plan_profile_service.format_kp(rp_v)} (fark {df:.1f} m)"
+                    for lbl, ex_v, rp_v, df in kp_deltas
+                ),
+                "ref": "Plan-Profil Referans Kontrolü",
+                "expected": f"{existing_meta.get('start_kp') or ''} – {existing_meta.get('end_kp') or ''}".strip(
+                    " –"
+                ),
+                "actual": f"{header_hint.get('start_kp') or ''} – {header_hint.get('end_kp') or ''}".strip(
+                    " –"
+                ),
+            }
+        )
+
+    # 2) Proje Ana Güzergâh Referansı aralığı kontrolü ve 2D/3D dilimleme
+    master_pts_raw = master.get("profile_points") if isinstance(master, dict) else None
+    master_min = _finite_float(master.get("min_kp_m")) if master else None
+    master_max = _finite_float(master.get("max_kp_m")) if master else None
+
+    if eff_s_kp is not None and eff_e_kp is not None and eff_e_kp > eff_s_kp:
+        if master_min is not None and master_max is not None and master_max > master_min:
+            under_m = max(0.0, master_min - eff_s_kp)
+            over_m = max(0.0, eff_e_kp - master_max)
+            out_diff = max(under_m, over_m)
+            if out_diff > 5.0:
+                st = "failed" if out_diff > 25.0 else "warning"
+                worst = _align_worst_status(worst, st)
+                findings.append(
+                    {
+                        "code": "alignment_out_of_range",
+                        "title": "Proje Ana Güzergâh KP Aralığı",
+                        "status": st,
+                        "message": (
+                            f"Rapor KP aralığı ({plan_profile_service.format_kp(eff_s_kp)} – "
+                            f"{plan_profile_service.format_kp(eff_e_kp)}), proje pafta sınırları "
+                            f"({plan_profile_service.format_kp(master_min)} – "
+                            f"{plan_profile_service.format_kp(master_max)}) dışında ({out_diff:.1f} m)."
+                        ),
+                        "ref": "Proje Plan-Profil KP Aralığı",
+                        "expected": f"{plan_profile_service.format_kp(master_min)} – {plan_profile_service.format_kp(master_max)}",
+                        "actual": f"{plan_profile_service.format_kp(eff_s_kp)} – {plan_profile_service.format_kp(eff_e_kp)}",
+                    }
+                )
+
+    sliced_pts: list[dict[str, Any]] = []
+    master_pairs: list[tuple[float, float]] = []
+    master_plan_track: list[tuple[float, float, float]] = []
+    if isinstance(master_pts_raw, list) and len(master_pts_raw) >= 2:
+        for pt in master_pts_raw:
+            if not isinstance(pt, dict):
+                continue
+            kp_v = _finite_float(
+                pt.get("kp_m") if pt.get("kp_m") is not None else pt.get("station_m")
+            )
+            el_v = _finite_float(pt.get("elevation_m"))
+            if kp_v is None or el_v is None:
+                continue
+            master_pairs.append((kp_v, el_v))
+            px_v = _finite_float(pt.get("plan_x_m"))
+            pz_v = _finite_float(pt.get("plan_z_m"))
+            if px_v is not None and pz_v is not None:
+                master_plan_track.append((kp_v, px_v, pz_v))
+        master_pairs.sort(key=lambda item: item[0])
+        master_plan_track.sort(key=lambda item: item[0])
+
+    if (
+        len(master_pairs) >= 2
+        and eff_s_kp is not None
+        and eff_e_kp is not None
+        and eff_e_kp > eff_s_kp + 1.0
+    ):
+        # Overlap kontrolü: kesit pafta kapsamıyla en az 5m kesişiyorsa dilimle
+        overlap = min(eff_e_kp, master_pairs[-1][0]) - max(eff_s_kp, master_pairs[0][0])
+        if overlap >= 5.0:
+            sliced_pts = plan_profile_service._slice_section_profile_points(
+                master_pairs,
+                eff_s_kp,
+                eff_e_kp,
+                plan_track=master_plan_track or None,
+            )
+            cur_pts = inputs.get("profile_points")
+            if (
+                isinstance(sliced_pts, list)
+                and len(sliced_pts) >= 2
+                and (not isinstance(cur_pts, list) or len(cur_pts) < 4)
+            ):
+                inputs["profile_points"] = sliced_pts
+
+            # Et kalınlığı segmentleri dilimleme (mevcut segment yoksa)
+            sliced_wt, dom_wt = plan_profile_service._slice_wt_segments(
+                master.get("wt_segments") or [], eff_s_kp, eff_e_kp
+            )
+            geom = dict(inputs.get("geometry") or {})
+            sp = dict(inputs.get("section_profile") or {})
+            od_val = _finite_float(geom.get("outside_diameter_mm")) or _finite_float(
+                (master.get("pipe_meta") or {}).get("outside_diameter_mm")
+            )
+            if not geom.get("outside_diameter_mm") and od_val is not None:
+                geom["outside_diameter_mm"] = od_val
+            if not geom.get("wall_thickness_mm") and dom_wt is not None:
+                geom["wall_thickness_mm"] = dom_wt
+            if not geom.get("length_m"):
+                geom["length_m"] = round(eff_e_kp - eff_s_kp, 2)
+            inputs["geometry"] = geom
+
+            smys_val = _finite_float(sp.get("smys_mpa")) or _finite_float(
+                (master.get("pipe_meta") or {}).get("smys_mpa")
+            )
+            grade_val = str(
+                inputs.get("material_grade")
+                or (master.get("pipe_meta") or {}).get("material_grade")
+                or ""
+            ).strip()
+            if sliced_wt and not inputs.get("segments") and od_val is not None:
+                built_wt_segs: list[dict[str, Any]] = []
+                for ws in sliced_wt:
+                    loc_s = round(max(0.0, float(ws["start_kp_m"]) - eff_s_kp), 2)
+                    loc_e = round(min(eff_e_kp - eff_s_kp, float(ws["end_kp_m"]) - eff_s_kp), 2)
+                    if loc_e > loc_s + 0.05:
+                        seg_row: dict[str, Any] = {
+                            "outside_diameter_mm": round(od_val, 2),
+                            "wall_thickness_mm": round(float(ws["wall_thickness_mm"]), 2),
+                            "length_m": round(loc_e - loc_s, 2),
+                            "start_station_m": loc_s,
+                            "smys_mpa": smys_val or 450.0,
+                        }
+                        if grade_val:
+                            seg_row["material_grade"] = grade_val
+                        built_wt_segs.append(seg_row)
+                if built_wt_segs:
+                    inputs["segments"] = built_wt_segs
+
+            # Özel geçişler (landmarks) dilimleme (mevcut landmark yoksa)
+            if not inputs.get("landmarks") and isinstance(master.get("landmarks"), list):
+                lm_tuples: list[tuple[float, str, str]] = []
+                lm_extras: dict[tuple[float, str, str], tuple[str, float | None]] = {}
+                for lm in master["landmarks"]:
+                    if not isinstance(lm, dict):
+                        continue
+                    kp_v = _finite_float(lm.get("kp_m"))
+                    lbl = str(lm.get("label") or "").strip()
+                    if kp_v is None or not lbl:
+                        continue
+                    kind_v = str(lm.get("kind") or "crossing")
+                    key = (kp_v, kind_v, lbl)
+                    lm_tuples.append(key)
+                    lm_extras[key] = (
+                        str(lm.get("protection_type") or ""),
+                        _finite_float(lm.get("span_m")),
+                    )
+                if lm_tuples:
+                    sliced_lms = plan_profile_service._slice_section_landmarks(
+                        lm_tuples, master_pairs, eff_s_kp, eff_e_kp, extras_map=lm_extras
+                    )
+                    if sliced_lms:
+                        inputs["landmarks"] = sliced_lms
+
+    # 3) Yükseklik (Hmin / Hmax / başlangıç / bitiş kotu) tutarlılık kontrolü
+    ref_elevs: dict[str, float] = {}
+    if sliced_pts:
+        els = [float(pt["elevation_m"]) for pt in sliced_pts]
+        ref_elevs = {
+            "lowest_elevation_m": min(els),
+            "highest_elevation_m": max(els),
+            "start_elevation_m": els[0],
+            "end_elevation_m": els[-1],
+        }
+        sp_cur = dict(inputs.get("section_profile") or {})
+        for ek, ev in ref_elevs.items():
+            if sp_cur.get(ek) is None:
+                sp_cur[ek] = round(ev, 2)
+        inputs["section_profile"] = sp_cur
+    elif existing_sp:
+        for ek in (
+            "lowest_elevation_m",
+            "highest_elevation_m",
+            "start_elevation_m",
+            "end_elevation_m",
+        ):
+            sp_ev = _finite_float(existing_sp.get(ek))
+            if sp_ev is not None:
+                ref_elevs[ek] = sp_ev
+
+    if ref_elevs:
+        elev_labels = {
+            "lowest_elevation_m": "Hmin (En düşük kot)",
+            "highest_elevation_m": "Hmax (En yüksek kot)",
+            "start_elevation_m": "Başlangıç kotu",
+            "end_elevation_m": "Bitiş kotu",
+        }
+        elev_mismatches: list[tuple[str, float, float, float]] = []
+        for ek, lbl in elev_labels.items():
+            ref_v = ref_elevs.get(ek)
+            rep_v = _finite_float(header_hint.get(ek))
+            if rep_v is None and filled_by_code:
+                rep_v = _finite_float(merged_header.get(ek))
+            if ref_v is not None and rep_v is not None:
+                diff = abs(rep_v - ref_v)
+                if diff > 2.0:
+                    elev_mismatches.append((lbl, ref_v, rep_v, diff))
+        if elev_mismatches:
+            max_el_diff = max(item[3] for item in elev_mismatches)
+            st = "failed" if max_el_diff > 10.0 else "warning"
+            worst = _align_worst_status(worst, st)
+            findings.append(
+                {
+                    "code": "alignment_elev_mismatch",
+                    "title": "Plan-Profil Yükseklik (Kot) Uyumu",
+                    "status": st,
+                    "message": "; ".join(
+                        f"{lbl}: pafta {rf:.1f} m, rapor {rp:.1f} m (fark {df:.1f} m)"
+                        for lbl, rf, rp, df in elev_mismatches
+                    ),
+                    "ref": "Plan-Profil Kot Referans Kontrolü",
+                    "expected": f"Hmin {ref_elevs.get('lowest_elevation_m', 0):.1f} m / Hmax {ref_elevs.get('highest_elevation_m', 0):.1f} m",
+                    "actual": "; ".join(f"{lbl}={rp:.1f} m" for lbl, _, rp, _ in elev_mismatches),
+                }
+            )
+
+    if master or kp_deltas or findings:
+        inputs["alignment_check"] = {
+            "status": worst,
+            "findings": findings,
+            "master_min_kp_m": master_min,
+            "master_max_kp_m": master_max,
+            "sliced_point_count": len(sliced_pts),
+            "checked_at": iso_z(utcnow()),
+        }
+    return findings
+
+
 def _cumulative_recompute_section(
     db: OrmSession,
     session: HydroSession,
@@ -5190,6 +5477,40 @@ def _cumulative_recompute_section(
         if val is not None:
             _set_if_needed(sp, sp_key, float(val), overwrite_values)
     inputs["section_profile"] = sp
+
+    align_findings = _apply_master_alignment_and_validate(
+        db,
+        session,
+        inputs,
+        merged_header,
+        header_hint,
+        filled_by_code,
+    )
+    if align_findings and all_forms:
+        target_row = next(
+            (r for r in all_forms if r.status != "empty" and r.form_code == "test_data"),
+            next((r for r in all_forms if r.status != "empty"), None),
+        )
+        if target_row is not None:
+            row_ext = dict(target_row.extracted_data or {})
+            existing_fl = [
+                f
+                for f in (row_ext.get("findings") or [])
+                if isinstance(f, dict)
+                and str(f.get("code") or "")
+                not in {
+                    "alignment_kp_mismatch",
+                    "alignment_out_of_range",
+                    "alignment_elev_mismatch",
+                }
+            ]
+            row_ext["findings"] = existing_fl + align_findings
+            target_row.extracted_data = json_safe(row_ext)
+            flag_modified(target_row, "extracted_data")
+            if any(f["status"] == "failed" for f in align_findings):
+                target_row.status = "failed"
+            elif target_row.status not in {"failed", "warning"}:
+                target_row.status = "warning"
 
     if merged_header.get("location_class") and (
         overwrite_values or not inputs.get("location_class")
@@ -5364,6 +5685,7 @@ def _cumulative_recompute_section(
         "calculations": calcs,
         "merged_header": merged_header,
         "checked_count": checked_cnt,
+        "alignment_check": inputs.get("alignment_check"),
     }
 
 

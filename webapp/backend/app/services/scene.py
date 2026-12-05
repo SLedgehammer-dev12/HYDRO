@@ -735,6 +735,215 @@ def _thin_points(
     return [points[idx] for idx in sorted(keep)][:max_points]
 
 
+def _build_master_alignment_scene(
+    project: Any,
+    master: dict[str, Any],
+    format_kp: Callable[[float], str],
+) -> dict[str, Any] | None:
+    """Projede henüz kesit yoksa master_alignment referansından 2D/3D önizleme sahnesi üretir."""
+    raw_pts = master.get("profile_points")
+    if not isinstance(raw_pts, list) or len(raw_pts) < 2:
+        return None
+
+    global_pts: list[tuple[float, float]] = []
+    global_plan: list[tuple[float, float, float]] = []
+    for item in raw_pts:
+        if not isinstance(item, dict):
+            continue
+        sm = as_float(item.get("kp_m"))
+        if sm is None:
+            sm = as_float(item.get("station_m"))
+        el = as_float(item.get("elevation_m"))
+        if sm is None or el is None or not (math.isfinite(sm) and math.isfinite(el)):
+            continue
+        global_pts.append((sm, el))
+        px = as_float(item.get("plan_x_m"))
+        pz = as_float(item.get("plan_z_m"))
+        if px is not None and pz is not None and math.isfinite(px) and math.isfinite(pz):
+            global_plan.append((sm, px, pz))
+
+    if len(global_pts) < 2:
+        return None
+
+    global_pts.sort(key=lambda pt: pt[0])
+    dedup_pts: list[tuple[float, float]] = []
+    for sm, el in global_pts:
+        if not dedup_pts or abs(sm - dedup_pts[-1][0]) > 0.5:
+            dedup_pts.append((sm, round(el, 2)))
+        else:
+            dedup_pts[-1] = (sm, round(el, 2))
+    if len(dedup_pts) < 2:
+        return None
+
+    origin_kp_m = dedup_pts[0][0]
+    total_length_m = round(dedup_pts[-1][0] - origin_kp_m, 2)
+    if total_length_m <= 0.0:
+        return None
+
+    rel_pts: list[tuple[float, float]] = [(round(sm - origin_kp_m, 2), el) for sm, el in dedup_pts]
+
+    raw_pipe_meta = master.get("pipe_meta")
+    pipe_meta: dict[str, Any] = raw_pipe_meta if isinstance(raw_pipe_meta, dict) else {}
+    default_od = as_positive_float(pipe_meta.get("outside_diameter_mm")) or 1016.0
+    default_wt = as_positive_float(pipe_meta.get("wall_thickness_mm"))
+    default_pressure = as_positive_float(pipe_meta.get("design_pressure_bar"))
+    default_grade = str(pipe_meta.get("material_grade") or "")
+
+    required_xs: set[float] = {0.0, total_length_m}
+    raw_wt_in = master.get("wt_segments")
+    raw_wt = raw_wt_in if isinstance(raw_wt_in, list) else []
+    parsed_wt: list[tuple[float, float, float]] = []
+    for seg in raw_wt:
+        if not isinstance(seg, dict):
+            continue
+        s_m = as_float(seg.get("start_kp_m"))
+        if s_m is None:
+            s_m = as_float(seg.get("start_m"))
+        e_m = as_float(seg.get("end_kp_m"))
+        if e_m is None:
+            e_m = as_float(seg.get("end_m"))
+        wt_val = as_positive_float(seg.get("wall_thickness_mm"))
+        if s_m is None or e_m is None or wt_val is None or e_m <= s_m + 0.5:
+            continue
+        rs = round(max(0.0, s_m - origin_kp_m), 2)
+        re_ = round(min(total_length_m, e_m - origin_kp_m), 2)
+        if re_ > rs + 0.5:
+            parsed_wt.append((rs, re_, round(wt_val, 2)))
+            required_xs.add(rs)
+            required_xs.add(re_)
+
+    thinned_profile = _thin_points(rel_pts, 450, required_xs=required_xs)
+    elevation_at = _elevation_interpolator(thinned_profile or rel_pts)
+
+    segments: list[dict[str, Any]] = []
+    if parsed_wt:
+        parsed_wt.sort(key=lambda it: it[0])
+        for idx, (rs, re_, wt_val) in enumerate(parsed_wt, start=1):
+            segments.append(
+                {
+                    "id": f"master-seg-{idx}",
+                    "section_id": "master-alignment",
+                    "section_no": "Ana Güzergâh",
+                    "start_m": rs,
+                    "end_m": re_,
+                    "start_elevation_m": round(elevation_at(rs), 2),
+                    "end_elevation_m": round(elevation_at(re_), 2),
+                    "od_mm": default_od,
+                    "wt_mm": wt_val,
+                    "pressure_bar": default_pressure,
+                    "material_grade": default_grade,
+                }
+            )
+    else:
+        segments.append(
+            {
+                "id": "master-seg-1",
+                "section_id": "master-alignment",
+                "section_no": "Ana Güzergâh",
+                "start_m": 0.0,
+                "end_m": total_length_m,
+                "start_elevation_m": round(elevation_at(0.0), 2),
+                "end_elevation_m": round(elevation_at(total_length_m), 2),
+                "od_mm": default_od,
+                "wt_mm": default_wt,
+                "pressure_bar": default_pressure,
+                "material_grade": default_grade,
+            }
+        )
+
+    thinned_plan_points: list[list[float]] = []
+    if len(global_plan) >= 2:
+        global_plan.sort(key=lambda pt: pt[0])
+        rel_plan = [
+            (round(sm - origin_kp_m, 2), round(px, 3), round(pz, 3)) for sm, px, pz in global_plan
+        ]
+        if len(rel_plan) <= 450:
+            thinned_plan_points = [[d, x, z] for d, x, z in rel_plan]
+        else:
+            step = (len(rel_plan) - 1) / 449.0
+            idxs = sorted({0, len(rel_plan) - 1, *(int(round(i * step)) for i in range(450))})
+            thinned_plan_points = [[rel_plan[i][0], rel_plan[i][1], rel_plan[i][2]] for i in idxs]
+
+    landmarks: list[dict[str, Any]] = []
+    raw_lms_in = master.get("landmarks")
+    raw_lms = raw_lms_in if isinstance(raw_lms_in, list) else []
+    for lm in raw_lms:
+        if not isinstance(lm, dict):
+            continue
+        lm_kp = as_float(lm.get("kp_m"))
+        if lm_kp is None:
+            lm_kp = as_float(lm.get("station_m"))
+        if lm_kp is None:
+            continue
+        dist_m = round(lm_kp - origin_kp_m, 2)
+        if dist_m < -5.0 or dist_m > total_length_m + 5.0:
+            continue
+        clamped_d = max(0.0, min(total_length_m, dist_m))
+        lm_el = as_float(lm.get("elevation_m"))
+        landmarks.append(
+            {
+                "kind": str(lm.get("kind") or "point"),
+                "label": str(lm.get("label") or ""),
+                "distance_m": clamped_d,
+                "elevation_m": round(lm_el if lm_el is not None else elevation_at(clamped_d), 2),
+                "kp": str(lm.get("kp") or format_kp(origin_kp_m + clamped_d)),
+                "section_no": "Ana Güzergâh",
+            }
+        )
+
+    equipment: list[dict[str, Any]] = []
+    if len(thinned_profile) >= 3:
+        max_pt = max(thinned_profile, key=lambda pt: pt[1])
+        min_pt = min(thinned_profile, key=lambda pt: pt[1])
+        if 40.0 < max_pt[0] < total_length_m - 40.0:
+            equipment.append(
+                {
+                    "id": "eq-global-summit",
+                    "type": "gauge",
+                    "label": f"Zirve · {max_pt[1]:.1f} m (KP {format_kp(origin_kp_m + max_pt[0])})",
+                    "distance_m": round(max_pt[0], 1),
+                    "elevation_m": round(max_pt[1], 1),
+                    "status": "warning",
+                }
+            )
+        if 40.0 < min_pt[0] < total_length_m - 40.0 and abs(min_pt[0] - max_pt[0]) > 40.0:
+            equipment.append(
+                {
+                    "id": "eq-global-lowpoint",
+                    "type": "gauge",
+                    "label": f"Maks. Statik Yük · {min_pt[1]:.1f} m (KP {format_kp(origin_kp_m + min_pt[0])})",
+                    "distance_m": round(min_pt[0], 1),
+                    "elevation_m": round(min_pt[1], 1),
+                    "status": "pass",
+                }
+            )
+
+    payload: dict[str, Any] = {
+        "project_id": project.id,
+        "project_name": project.name,
+        "section_count": 0,
+        "total_length_m": total_length_m,
+        "continuity_ok": True,
+        "segments": segments,
+        "equipment": equipment,
+        "profile_points": [[pt[0], pt[1]] for pt in thinned_profile],
+        "plan_points": thinned_plan_points,
+        "landmarks": landmarks,
+        "start_kp_m": origin_kp_m,
+        "is_survey_profile": True,
+        "is_custom_equipment": False,
+        "master_alignment_preview": True,
+        "warnings": [
+            "Ana güzergâh referansı yüklendi; test bölümleri veya test raporları eklendikçe kesit bazlı KP ve yükseklik kontrolü yapılacaktır."
+        ],
+        "sections": [],
+    }
+    if default_pressure is not None:
+        payload["pressure_min_bar"] = default_pressure
+        payload["pressure_max_bar"] = default_pressure
+    return payload
+
+
 def build_project_scene(
     db: Any,
     project_id: str,
@@ -763,6 +972,12 @@ def build_project_scene(
     )
 
     if not rows:
+        defaults = project.defaults if isinstance(project.defaults, dict) else {}
+        master = defaults.get("master_alignment") if isinstance(defaults, dict) else None
+        if isinstance(master, dict) and isinstance(master.get("profile_points"), list):
+            preview = _build_master_alignment_scene(project, master, format_kp)
+            if preview is not None:
+                return preview
         return {
             "project_id": project.id,
             "project_name": project.name,

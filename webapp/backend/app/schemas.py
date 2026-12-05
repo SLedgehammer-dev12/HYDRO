@@ -458,11 +458,43 @@ class DraftSectionBatchCreate(StrictModel):
     sections: list[DraftSectionIn] = Field(min_length=1, max_length=100)
 
 
+class MasterAlignmentPointIn(StrictModel):
+    kp_m: float = Field(ge=-1000, le=10_000_000)
+    elevation_m: float = Field(ge=-500, le=10_000)
+    plan_x_m: float | None = None
+    plan_z_m: float | None = None
+
+
+class MasterAlignmentLandmarkIn(StrictModel):
+    kp_m: float = Field(ge=-1000, le=10_000_000)
+    kp: str = Field(default="", max_length=40)
+    kind: str = Field(default="crossing", max_length=32)
+    label: str = Field(min_length=1, max_length=120)
+    elevation_m: float | None = None
+    protection_type: str = Field(default="", max_length=24)
+    span_m: float | None = Field(default=None, ge=0, le=50_000)
+
+
+class MasterAlignmentIn(StrictModel):
+    sheet_kind: Literal["detailed_plan_profile", "hydrotest_section_profile"] = (
+        "detailed_plan_profile"
+    )
+    source_files: list[str] = Field(default_factory=list, max_length=64)
+    min_kp_m: float | None = None
+    max_kp_m: float | None = None
+    pipe_meta: dict[str, Any] = Field(default_factory=dict)
+    profile_points: list[MasterAlignmentPointIn] = Field(default_factory=list, max_length=2000)
+    wt_segments: list[SectionWallSegmentIn] = Field(default_factory=list, max_length=256)
+    landmarks: list[MasterAlignmentLandmarkIn] = Field(default_factory=list, max_length=256)
+
+
 class PlanProfileCommitRequest(StrictModel):
     project_id: str | None = None
     project_name: str | None = Field(default=None, max_length=200)
     project_code: str | None = Field(default=None, max_length=64)
-    sections: list[DraftSectionIn] = Field(min_length=1, max_length=100)
+    commit_mode: Literal["create_sections", "master_alignment_only"] = "create_sections"
+    sections: list[DraftSectionIn] = Field(default_factory=list, max_length=100)
+    master_alignment: MasterAlignmentIn | None = None
 
 
 class SessionDuplicate(StrictWriteModel):
@@ -596,6 +628,9 @@ __all__ = [
     "GeometryIn",
     "MappingProfileCreate",
     "MappingProfileUpdate",
+    "MasterAlignmentIn",
+    "MasterAlignmentLandmarkIn",
+    "MasterAlignmentPointIn",
     "OcrApplyRequest",
     "OcrApproveField",
     "OcrApproveRequest",
