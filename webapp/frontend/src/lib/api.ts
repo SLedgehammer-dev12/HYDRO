@@ -691,13 +691,14 @@ export const api = {
     const useAsync =
       lowerName.endsWith(".dwg") ||
       lowerName.endsWith(".dxf") ||
+      (lowerName.endsWith(".pdf") && params.file.size > 2 * 1024 * 1024) ||
       params.file.size > 10 * 1024 * 1024;
     if (!useAsync) {
       return apiFetch<PlanProfileScanResponse>("/projects/plan-profile/scan", {
         method: "POST",
         body: form,
         signal,
-        timeoutMs: 90_000,
+        timeoutMs: 180_000,
       });
     }
 
