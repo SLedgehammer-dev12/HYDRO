@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.9.2 (What's New)
+# Neler Yeni — HYDRO v2.9.3 (What's New)
 
-**Sürüm:** `v2.9.2` (`hidrostatik-test-v2.9.2`)  
-**Tarih:** 2026-12-04
+**Sürüm:** `v2.9.3` (`hidrostatik-test-v2.9.3`)  
+**Tarih:** 2026-12-05
+
+---
+
+### v2.9.3 Öne Çıkanlar
+- **Çok Sayfalı Taranmış Paftalarda Tam Kesit Çıkarma:** Çok sayfalı taranmış hidrostatik test profil PDF'lerinin tek kesit olarak erken sonlanması ve `He/Hmin` OCR kırpılma hatası giderildi; `2 MB` üzeri PDF'ler asenkron tarama kuyruğu (`scan-jobs`) ile zaman aşımına uğramadan tüm `BÖLÜM` kesitlerini çıkarır.
+- **Vektörel Plan-Profil & `SOME` Yatay Kurp Desteği:** Vektörel paftalardan X-hizalı KM/kot bantları, et kalınlığı geçişleri (`wt_segments`) ve `SOME` yatay kurp koordinatları otomatik ayrıştırılır.
+- **3B Kurplu 3D Görünüm, Et Kalınlığı Lejandı & Kamera Turu:** Boru hattı, arazi ve özel geçişler yatay kurp geometrisiyle (`3B Kurp` / `Düz Eksen`) görüntülenir; `Et Kalınlığı (mm)` renk modu ve hat boyunca otomatik `Tur` kamerası eklendi.
 
 ---
 

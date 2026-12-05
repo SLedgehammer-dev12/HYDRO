@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-04
-> **Dal:** `main` (`v2.9.2` — macOS & Windows Güncelleme Yönetimi Sağlamlaştırması)
-> **Son commit:** `hidrostatik-test-v2.9.2` (`v2.9.2` — macOS & Windows Güncelleme Denetimi, TLS Fallback & Yerinde Kurulum Düzeltmeleri)
+> **Son güncelleme:** 2026-12-05
+> **Dal:** `main` (`v2.9.3` — Çok Sayfalı/Vektörel Plan-Profil Okuma & 3B Kurplu 3D Görselleştirme)
+> **Son commit:** `hidrostatik-test-v2.9.3` (`v2.9.3` — Çok Sayfalı Tarama Düzeltmesi, Vektör `SOME`/Et Kalınlığı Ayrıştırıcı, 3B Kurp & Kamera Turu)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.9.2` / `2.9.2` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.9.3` / `2.9.3` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.9.3 - 2026-12-05
+
+### Added & Changed
+
+- **Vektörel Plan-Profil Bandı, Et Kalınlığı & `SOME` Yatay Kurp Ayrıştırıcısı (`vector_profile_parser.py`, `plan_profile.py`, `schemas.py`)**:
+  - BOTAŞ/benzeri vektörel alignment paftaları için X-hizalı KM/kot bantları, et kalınlığı geçişleri (`wt_segments`) ve `SOME` yatay kurp tablosu (`UTM` + `A` grad sapma açısı fallback'i ile `plan_x_m`, `plan_z_m`) ayrıştırma eklendi (`pdf-vector-band`).
+  - Taslak kesit kaydında (`create_sections_from_drafts`) `wt_segments` verisi doğrudan çok segmentli `inputs["segments"]` olarak kaydedilir ve `plan_x_m`/`plan_z_m` sahne verisine aktarılır.
+- **3D Kurplu Yatay Eksen, Et Kalınlığı Lejandı & Otomatik Kamera Turu (`scene.py`, `sceneModel.ts`, `SceneCrossings.tsx`, `SceneEquipment.tsx`, `SceneCamera.tsx`, `SceneOverlay.tsx`)**:
+  - `plan_points` verisi bulunan hatlar için boru hattı, arazi şeridi, mesnetler, ekipmanlar ve 9 özel geçiş tipi yerel yatay teğete göre 3B eğrisel eksende (`3B Kurp` / `Düz Eksen` geçişi) çizilir.
+  - Renk lejandına `Et Kalınlığı (mm)` modu ve araç çubuğuna hat boyunca otomatik `Kamera Turu (Tur)` eklendi.
+
+### Fixed
+
+- **Çok Sayfalı Taranmış Profil & `BÖLÜM 21` Kalibrasyon Düzeltmesi (`plan_profile.py`, `scanned_profile_ocr.py`, `api.ts`)**:
+  - `_extract_sideways_cad_plan_profile` artık yalnızca tek sayfalık PDF'lerde ve en az 4 kot noktası bulunduğunda devreye girerek 11+ sayfalık taranmış hidrostatik test profil PDF'lerinin erken tek bölümle kesilmesini önler (`scan_gizem...pdf` → `BÖLÜM 13`–`BÖLÜM 23` tam `11` bölüm).
+  - `_token_cleanliness` çok basamaklı `He/Hmin` etiketlerini kırpılmış token'lara göre tercih edecek şekilde düzeltildi; `2 MB` üzeri çok sayfalı PDF plan-profil taramaları frontend'de `90 s` senkron zaman aşımına takılmamak için `scan-jobs` asenkron kuyruğuna alındı.
+
 ## 2.9.2 - 2026-12-04
 
 ### Fixed
