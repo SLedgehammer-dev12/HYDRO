@@ -2096,6 +2096,8 @@ export interface components {
             test_date?: string | null;
             /** Wall Thickness Mm */
             wall_thickness_mm?: number | null;
+            /** Wt Segments */
+            wt_segments?: components["schemas"]["SectionWallSegmentIn"][];
         };
         /** GeometryIn */
         GeometryIn: {
@@ -2638,8 +2640,21 @@ export interface components {
         SectionProfilePointIn: {
             /** Elevation M */
             elevation_m: number;
+            /** Plan X M */
+            plan_x_m?: number | null;
+            /** Plan Z M */
+            plan_z_m?: number | null;
             /** Station M */
             station_m: number;
+        };
+        /** SectionWallSegmentIn */
+        SectionWallSegmentIn: {
+            /** End Kp M */
+            end_kp_m: number;
+            /** Start Kp M */
+            start_kp_m: number;
+            /** Wall Thickness Mm */
+            wall_thickness_mm: number;
         };
         /** SessionCreate */
         SessionCreate: {

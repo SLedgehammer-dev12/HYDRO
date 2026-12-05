@@ -2,9 +2,11 @@ import {
   Droplets,
   Eye,
   MapPin,
+  Navigation,
   Pause,
   Play,
   RotateCcw,
+  Route,
   Scissors,
   Tag,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import {
   numberFormat1,
   percentFormat,
   statusMeta,
+  type AxisMode,
   type CameraPreset,
   type ColorMode,
   type SceneRanges,
@@ -61,6 +64,11 @@ interface PresetToolbarProps {
   onPreset: (preset: CameraPreset) => void;
   verticalScale: VerticalScaleMode;
   onVerticalScale: (scale: VerticalScaleMode) => void;
+  hasPlanCoords: boolean;
+  axisMode: AxisMode;
+  onAxisModeChange: (mode: AxisMode) => void;
+  tourPlaying: boolean;
+  onTourToggle: () => void;
   translucentPipe: boolean;
   onTranslucentPipe: () => void;
   cutaway: boolean;
@@ -87,6 +95,11 @@ export function PresetToolbar({
   onPreset,
   verticalScale,
   onVerticalScale,
+  hasPlanCoords,
+  axisMode,
+  onAxisModeChange,
+  tourPlaying,
+  onTourToggle,
   translucentPipe,
   onTranslucentPipe,
   cutaway,
@@ -239,6 +252,40 @@ export function PresetToolbar({
             </button>
           </>
         ) : null}
+        {hasPlanCoords ? (
+          <button
+            type="button"
+            aria-label={
+              axisMode === "curved"
+                ? "Düz eksen görünümüne geç"
+                : "Yatay kurplu 3B eksen görünümüne geç"
+            }
+            aria-pressed={axisMode === "curved"}
+            className={`${BUTTON_BASE} ${axisMode === "curved" ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+            onClick={() => onAxisModeChange(axisMode === "curved" ? "straight" : "curved")}
+          >
+            <Route size={13} aria-hidden />
+            {axisMode === "curved" ? "3B Kurp" : "Düz Eksen"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-label={tourPlaying ? "Kamera turunu durdur" : "Hat boyunca kamera turunu başlat"}
+          aria-pressed={tourPlaying}
+          disabled={reducedMotion}
+          title={
+            reducedMotion
+              ? "Hareket azaltma açık; kamera turu devre dışı."
+              : "Boru hattı boyunca otomatik kamera gezisi"
+          }
+          className={`${BUTTON_BASE} ${
+            tourPlaying ? BUTTON_ACTIVE : BUTTON_IDLE
+          } disabled:cursor-not-allowed disabled:opacity-50`}
+          onClick={onTourToggle}
+        >
+          <Navigation size={13} aria-hidden />
+          {tourPlaying ? "Turu Durdur" : "Tur"}
+        </button>
         <button
           type="button"
           aria-label="Sahneyi sıfırla: kamera, kesit ve katmanlar varsayılana döner"
@@ -260,24 +307,36 @@ interface SceneLegendProps {
 }
 
 export function SceneLegend({ mode, onModeChange, ranges }: SceneLegendProps) {
-  const min = mode === "pressure" ? ranges.pressure.min : 0;
-  const max = mode === "pressure" ? ranges.pressure.max : 1;
+  const min =
+    mode === "pressure"
+      ? ranges.pressure.min
+      : mode === "wall_thickness"
+        ? ranges.wallThickness.min
+        : 0;
+  const max =
+    mode === "pressure"
+      ? ranges.pressure.max
+      : mode === "wall_thickness"
+        ? ranges.wallThickness.max
+        : 1;
   const mid = (min + max) / 2;
   const format = (value: number) =>
     mode === "pressure"
       ? `${numberFormat1.format(value)} bar`
-      : percentFormat.format(value);
+      : mode === "wall_thickness"
+        ? `${numberFormat1.format(value)} mm`
+        : percentFormat.format(value);
 
   return (
-    <div className="pointer-events-auto w-[228px] max-w-full rounded-xl border border-line/70 bg-ink-950/85 p-2 shadow-lg">
+    <div className="pointer-events-auto w-[272px] max-w-full rounded-xl border border-line/70 bg-ink-950/85 p-2 shadow-lg">
       <div className="flex items-center justify-between gap-1">
         <span className="text-[9px] uppercase tracking-[0.16em] text-mist-500">Lejant</span>
-        <div role="group" aria-label="Renk modu" className="flex gap-1">
+        <div role="group" aria-label="Renk modu" className="flex flex-wrap gap-1">
           <button
             type="button"
             aria-label="Basınca göre renklendir"
             aria-pressed={mode === "pressure"}
-            className={`rounded px-2.5 py-1 text-[11.5px] font-semibold ${
+            className={`rounded px-2 py-1 text-[11px] font-semibold ${
               mode === "pressure" ? "bg-cyan/15 text-cyan" : "text-mist-400 hover:text-mist-100"
             }`}
             onClick={() => onModeChange("pressure")}
@@ -288,18 +347,31 @@ export function SceneLegend({ mode, onModeChange, ranges }: SceneLegendProps) {
             type="button"
             aria-label="Kullanım oranına göre renklendir"
             aria-pressed={mode === "utilization"}
-            className={`rounded px-2.5 py-1 text-[11.5px] font-semibold ${
+            className={`rounded px-2 py-1 text-[11px] font-semibold ${
               mode === "utilization" ? "bg-cyan/15 text-cyan" : "text-mist-400 hover:text-mist-100"
             }`}
             onClick={() => onModeChange("utilization")}
           >
             Kullanım
           </button>
+          <button
+            type="button"
+            aria-label="Et kalınlığına göre renklendir"
+            aria-pressed={mode === "wall_thickness"}
+            className={`rounded px-2 py-1 text-[11px] font-semibold ${
+              mode === "wall_thickness"
+                ? "bg-cyan/15 text-cyan"
+                : "text-mist-400 hover:text-mist-100"
+            }`}
+            onClick={() => onModeChange("wall_thickness")}
+          >
+            Et Kalınlığı
+          </button>
         </div>
       </div>
       <div
         className="mt-1.5 h-2 rounded-full border border-black/30"
-        style={{ backgroundImage: legendGradient() }}
+        style={{ backgroundImage: legendGradient(mode) }}
         role="presentation"
       />
       <div className="numeric mt-1 flex justify-between text-[9px] text-mist-500">
@@ -308,7 +380,9 @@ export function SceneLegend({ mode, onModeChange, ranges }: SceneLegendProps) {
         <span>{format(max)}</span>
       </div>
       <p className="mt-1 hidden text-[9px] leading-snug text-mist-500 sm:block">
-        Yeşil güvenli, amber izleme, kırmızı sınır üstü. Veri yoksa segment gri kalır.
+        {mode === "wall_thickness"
+          ? "Camgöbeği ince, mor orta, amber kalın et. Veri yoksa gri kalır."
+          : "Yeşil güvenli, amber izleme, kırmızı sınır üstü. Veri yoksa segment gri kalır."}
       </p>
     </div>
   );

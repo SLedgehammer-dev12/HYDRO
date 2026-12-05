@@ -3,7 +3,7 @@ import { ContactShadows, Grid, Line } from "@react-three/drei";
 import * as THREE from "three";
 import SceneCrossings, { isSpecialCrossingKind } from "./SceneCrossings";
 import { SceneHtml } from "./SceneHtml";
-import type { SceneLayout } from "./sceneModel";
+import { TERRAIN_HALF_WIDTH, type SceneLayout } from "./sceneModel";
 
 interface SceneEnvironmentProps {
   layout: SceneLayout;
@@ -80,21 +80,24 @@ function Terrain({ layout }: { layout: SceneLayout }) {
 }
 
 function StationRuler({ layout, showLabels }: { layout: SceneLayout; showLabels: boolean }) {
-  const z = 8.2;
   const y = 0.025;
-  const points = useMemo(
-    () => [
-      new THREE.Vector3(-layout.span / 2, y, z),
-      new THREE.Vector3(layout.span / 2, y, z),
-    ],
-    [layout.span, z],
-  );
+  const isCurved = layout.axisMode === "curved";
+  const z = 8.2;
+  const points = useMemo(() => {
+    if (isCurved && layout.ticks.length >= 2) {
+      return layout.ticks.map((tick) => new THREE.Vector3(tick.position.x, y, tick.position.z));
+    }
+    return [new THREE.Vector3(-layout.span / 2, y, z), new THREE.Vector3(layout.span / 2, y, z)];
+  }, [isCurved, layout.span, layout.ticks]);
 
   return (
     <group>
       <Line points={points} color="#2b425f" lineWidth={1} transparent opacity={0.85} />
       {layout.ticks.map((tick) => (
-        <group key={tick.distance} position={[tick.position.x, y, z]}>
+        <group
+          key={tick.distance}
+          position={[tick.position.x, y, isCurved ? tick.position.z : z]}
+        >
           <mesh>
             <boxGeometry args={[0.02, 0.01, 0.22]} />
             <meshBasicMaterial color="#3d5878" />
@@ -190,7 +193,7 @@ function ElevationBackdropGrid({
 }) {
   if (!layout.elevationTicks.length) return null;
   const halfX = layout.span / 2;
-  const z = -7.2;
+  const z = Math.min(-7.2, layout.minZ - TERRAIN_HALF_WIDTH - 0.8);
 
   return (
     <group>

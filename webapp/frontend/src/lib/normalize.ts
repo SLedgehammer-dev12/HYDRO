@@ -158,7 +158,13 @@ function asProfilePoints(value: unknown): ProfilePointItem[] {
     const station = asNumber(row.station_m, null);
     const elevation = asNumber(row.elevation_m, null);
     if (station === null || elevation === null) continue;
-    points.push({ station_m: station, elevation_m: elevation });
+    const planX = asNumber(row.plan_x_m, null);
+    const planZ = asNumber(row.plan_z_m, null);
+    if (planX !== null && planZ !== null && Number.isFinite(planX) && Number.isFinite(planZ)) {
+      points.push({ station_m: station, elevation_m: elevation, plan_x_m: planX, plan_z_m: planZ });
+    } else {
+      points.push({ station_m: station, elevation_m: elevation });
+    }
   }
   return points.sort((a, b) => a.station_m - b.station_m);
 }

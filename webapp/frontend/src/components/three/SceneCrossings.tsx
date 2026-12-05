@@ -86,7 +86,7 @@ function CrossingLabel({
   if (!showLabels) return null;
   const prot = item.protectionType;
   return (
-    <SceneHtml position={[item.groundPoint.x, yHeight, 0]} center zIndexRange={[10, 0]}>
+    <SceneHtml position={[0, yHeight, 0]} center zIndexRange={[10, 0]}>
       <span
         className="inline-flex items-center gap-1 whitespace-nowrap rounded border border-line/65 bg-ink-950/88 px-1.5 py-0.5 text-[9.5px] font-medium text-mist-100 shadow-sm"
         style={{ borderLeftColor: item.color, borderLeftWidth: 2 }}
@@ -108,6 +108,8 @@ function CrossingLabel({
 function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: number }) {
   const prot = item.protectionType;
   const { pipePoint, groundPoint, pipeRadius, pipePitchRad } = item;
+  const localPipeY = pipePoint.y;
+  const localGroundY = groundPoint.y;
   const collarOffsets = useMemo(() => [-0.4, 0, 0.4], []);
 
   if (!prot) return null;
@@ -117,7 +119,7 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
     const jacketSize = pipeRadius * 2.45;
     return (
       <group>
-        <mesh position={pipePoint} rotation={[0, 0, pipePitchRad]}>
+        <mesh position={[0, localPipeY, 0]} rotation={[0, 0, pipePitchRad]}>
           <boxGeometry args={[jacketW, jacketSize, jacketSize]} />
           <meshStandardMaterial color="#94a3b8" roughness={0.86} metalness={0.08} />
         </mesh>
@@ -125,8 +127,8 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
           <mesh
             key={frac}
             position={[
-              pipePoint.x + frac * jacketW,
-              pipePoint.y + Math.sin(pipePitchRad) * (frac * jacketW),
+              frac * jacketW,
+              localPipeY + Math.sin(pipePitchRad) * (frac * jacketW),
               0,
             ]}
             rotation={[0, 0, pipePitchRad]}
@@ -148,7 +150,7 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
           return (
             <mesh
               key={frac}
-              position={[pipePoint.x + dx, pipePoint.y + Math.sin(pipePitchRad) * dx, 0]}
+              position={[dx, localPipeY + Math.sin(pipePitchRad) * dx, 0]}
               rotation={[0, 0, pipePitchRad]}
             >
               <boxGeometry args={[0.14, pipeRadius * 2.25, pipeRadius * 2.45]} />
@@ -165,7 +167,7 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
     const sleeveColor = prot === "HDD" ? "#0284c7" : "#475569";
     return (
       <group>
-        <mesh position={pipePoint} rotation={[0, 0, Math.PI / 2 + pipePitchRad]}>
+        <mesh position={[0, localPipeY, 0]} rotation={[0, 0, Math.PI / 2 + pipePitchRad]}>
           <cylinderGeometry
             args={[pipeRadius * 1.48, pipeRadius * 1.48, sleeveLen, 16, 1, true]}
           />
@@ -183,8 +185,8 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
               <mesh
                 key={side}
                 position={[
-                  pipePoint.x + side * sleeveLen * 0.52,
-                  groundPoint.y + 0.04,
+                  side * sleeveLen * 0.52,
+                  localGroundY + 0.04,
                   0,
                 ]}
               >
@@ -199,9 +201,9 @@ function PipeProtectionOverlay({ item, spanX }: { item: LayoutLandmark; spanX: n
 
   if (prot === "CS") {
     const slabW = Math.max(spanX * 0.92, 0.78);
-    const slabY = Math.min(groundPoint.y + 0.02, pipePoint.y + pipeRadius * 1.48);
+    const slabY = Math.min(localGroundY + 0.02, localPipeY + pipeRadius * 1.48);
     return (
-      <mesh position={[pipePoint.x, slabY, 0]} rotation={[0, 0, pipePitchRad * 0.5]}>
+      <mesh position={[0, slabY, 0]} rotation={[0, 0, pipePitchRad * 0.5]}>
         <boxGeometry args={[slabW, 0.09, 0.78]} />
         <meshStandardMaterial color="#cbd5e1" roughness={0.78} />
       </mesh>
@@ -243,7 +245,7 @@ function WaterCrossingItem({
   );
 
   const { bedGeo, surfaceGeo, bankGeos, stones } = useMemo(() => {
-    const cx = item.groundPoint.x;
+    const cx = 0;
     const ry = item.groundPoint.y;
 
     const offsetFn = meander
@@ -316,7 +318,7 @@ function WaterCrossingItem({
     }
 
     return { bedGeo: bed, surfaceGeo: surface, bankGeos: banks, stones: stoneList };
-  }, [baseWidth, isCanal, item.groundPoint.x, item.groundPoint.y, meander, visualKind]);
+  }, [baseWidth, isCanal, item.groundPoint.y, meander, visualKind]);
 
   useEffect(() => {
     return () => {
@@ -336,7 +338,7 @@ function WaterCrossingItem({
   const waterColor = visualKind === "river_hdd" ? "#0284c7" : "#0ea5e9";
 
   return (
-    <group>
+    <group position={[item.groundPoint.x, 0, item.groundPoint.z]} rotation={[0, item.yawRad, 0]}>
       <mesh geometry={bedGeo} receiveShadow>
         <meshStandardMaterial color={bedColor} roughness={0.92} side={THREE.DoubleSide} />
       </mesh>
@@ -389,7 +391,7 @@ function RoadOrRailCrossingItem({
   const deckW = isHighway ? 1.15 : isRail ? 0.95 : 0.78;
 
   const { deckGeo, centerLinePts, sleepers } = useMemo(() => {
-    const cx = item.groundPoint.x;
+    const cx = 0;
     const ry = item.groundPoint.y;
     const deck = buildTerrainStripGeometry(
       cx,
@@ -413,7 +415,7 @@ function RoadOrRailCrossingItem({
       }
     }
     return { deckGeo: deck, centerLinePts: pts, sleepers: sleeperZs };
-  }, [deckW, isRail, item.groundPoint.x, item.groundPoint.y]);
+  }, [deckW, isRail, item.groundPoint.y]);
 
   useEffect(() => {
     return () => {
@@ -424,7 +426,7 @@ function RoadOrRailCrossingItem({
   const deckColor = isHighway ? "#1e293b" : isRail ? "#57534e" : "#78716c";
 
   return (
-    <group>
+    <group position={[item.groundPoint.x, 0, item.groundPoint.z]} rotation={[0, item.yawRad, 0]}>
       <mesh geometry={deckGeo} receiveShadow>
         <meshStandardMaterial color={deckColor} roughness={0.88} side={THREE.DoubleSide} />
       </mesh>
@@ -441,7 +443,7 @@ function RoadOrRailCrossingItem({
       {isRail ? (
         <>
           {sleepers.map((sl, idx) => (
-            <mesh key={idx} position={[item.groundPoint.x, sl.y, sl.z]}>
+            <mesh key={idx} position={[0, sl.y, sl.z]}>
               <boxGeometry args={[0.62, 0.03, 0.14]} />
               <meshStandardMaterial color="#44403c" roughness={0.92} />
             </mesh>
@@ -471,7 +473,6 @@ function PowerLineCrossingItem({
   item: LayoutLandmark;
   showLabels: boolean;
 }) {
-  const cx = item.groundPoint.x;
   const ry = item.groundPoint.y;
   const pylonZ = TERRAIN_HALF_WIDTH * 0.72;
   const pylonH = 1.65;
@@ -493,20 +494,20 @@ function PowerLineCrossingItem({
         const sag = 4 * t * (1 - t);
         const yLin = topL * (1 - t) + topR * t;
         const y = yLin * (1 - 0.22 * sag) + midSag * 0.22 * sag - 0.24 * sag;
-        pts.push(new THREE.Vector3(cx + dx, y, z));
+        pts.push(new THREE.Vector3(dx, y, z));
       }
       return pts;
     });
     return { cables: list, poleTopY: Math.max(topL, topR) };
-  }, [armW, cx, pylonH, pylonZ, ry]);
+  }, [armW, pylonH, pylonZ, ry]);
 
   return (
-    <group>
+    <group position={[item.groundPoint.x, 0, item.groundPoint.z]} rotation={[0, item.yawRad, 0]}>
       {[-1, 1].map((side) => {
         const z = side * pylonZ;
         const baseY = terrainYAt(ry, z);
         return (
-          <group key={side} position={[cx, baseY, z]}>
+          <group key={side} position={[0, baseY, z]}>
             <mesh position={[0, pylonH * 0.5, 0]}>
               <cylinderGeometry args={[0.045, 0.085, pylonH, 8]} />
               <meshStandardMaterial color="#94a3b8" metalness={0.65} roughness={0.35} />
@@ -534,20 +535,19 @@ function TelecomOrForeignPipeItem({
   showLabels: boolean;
 }) {
   const isTelecom = item.landmark.kind === "telecom";
-  const cx = item.groundPoint.x;
   const ry = item.groundPoint.y;
 
   const conduitPts = useMemo(() => {
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= 20; i += 1) {
       const z = -CORRIDOR_Z + (2 * CORRIDOR_Z * i) / 20;
-      pts.push(new THREE.Vector3(cx, terrainYAt(ry, z) + (isTelecom ? 0.035 : 0.075), z));
+      pts.push(new THREE.Vector3(0, terrainYAt(ry, z) + (isTelecom ? 0.035 : 0.075), z));
     }
     return pts;
-  }, [cx, isTelecom, ry]);
+  }, [isTelecom, ry]);
 
   return (
-    <group>
+    <group position={[item.groundPoint.x, 0, item.groundPoint.z]} rotation={[0, item.yawRad, 0]}>
       <Line
         points={conduitPts}
         color={isTelecom ? "#f97316" : "#14b8a6"}
@@ -557,12 +557,12 @@ function TelecomOrForeignPipeItem({
         const z = side * (TERRAIN_HALF_WIDTH * 0.52);
         const by = terrainYAt(ry, z);
         return isTelecom ? (
-          <mesh key={side} position={[cx, by + 0.24, z]}>
+          <mesh key={side} position={[0, by + 0.24, z]}>
             <cylinderGeometry args={[0.035, 0.035, 0.48, 8]} />
             <meshStandardMaterial color="#f97316" roughness={0.55} />
           </mesh>
         ) : (
-          <mesh key={side} position={[cx, by + 0.09, z]} rotation={[0, 0, Math.PI / 2]}>
+          <mesh key={side} position={[0, by + 0.09, z]} rotation={[0, 0, Math.PI / 2]}>
             <cylinderGeometry args={[0.09, 0.09, 0.14, 12]} />
             <meshStandardMaterial color="#0f766e" metalness={0.5} roughness={0.4} />
           </mesh>

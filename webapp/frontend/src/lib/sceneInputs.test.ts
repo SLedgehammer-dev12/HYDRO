@@ -13,7 +13,7 @@ import {
   sectionsFromInputs,
   simplifyProfilePointsRdp,
 } from "./mock";
-import { buildSceneLayout } from "../components/three/sceneModel";
+import { buildSceneLayout, colorForSegment } from "../components/three/sceneModel";
 import { normalizeInputs, toApiInputs } from "./normalize";
 
 describe("3D real profile_points and equipment inputs", () => {
@@ -315,5 +315,61 @@ describe("3D real profile_points and equipment inputs", () => {
     expect(overviewLayout.segments[0].radius).toBeLessThanOrEqual(0.16);
     expect(detailLayout.verticalExaggeration).toBeGreaterThan(overviewLayout.verticalExaggeration);
     expect(overviewLayout.elevationTicks.length).toBeGreaterThan(0);
+  });
+
+  it("supports 3D curved horizontal alignment (plan_points) and wall_thickness color mode", () => {
+    const inputs = createDefaultInputs();
+    inputs.geometry = { outside_diameter_mm: 273.1, wall_thickness_mm: 5.2, length_m: 1000 };
+    inputs.segments = [
+      {
+        id: "seg-1",
+        nps_label: "",
+        schedule_label: "",
+        outside_diameter_mm: 273.1,
+        wall_thickness_mm: 5.2,
+        length_m: 500,
+        start_station_m: 0,
+      },
+      {
+        id: "seg-2",
+        nps_label: "",
+        schedule_label: "",
+        outside_diameter_mm: 273.1,
+        wall_thickness_mm: 9.5,
+        length_m: 500,
+        start_station_m: 500,
+      },
+    ];
+    inputs.profile_points = [
+      { station_m: 0, elevation_m: 100, plan_x_m: 0, plan_z_m: 0 },
+      { station_m: 500, elevation_m: 140, plan_x_m: 450, plan_z_m: 220 },
+      { station_m: 1000, elevation_m: 115, plan_x_m: 920, plan_z_m: 0 },
+    ];
+
+    const normalized = normalizeInputs(inputs);
+    expect(normalized.profile_points[1].plan_z_m).toBe(220);
+
+    const scene = buildSceneData(normalized, {});
+    expect(scene.plan_points).toHaveLength(3);
+
+    const curved = buildSceneLayout(scene, { axisMode: "curved" });
+    expect(curved.hasPlanCoords).toBe(true);
+    expect(curved.axisMode).toBe("curved");
+    expect(curved.segments.some((s) => Math.abs(s.end.z) > 0.5 || Math.abs(s.start.z) > 0.5)).toBe(
+      true,
+    );
+
+    const straight = buildSceneLayout(scene, { axisMode: "straight" });
+    expect(straight.hasPlanCoords).toBe(true);
+    expect(straight.axisMode).toBe("straight");
+    expect(straight.segments.every((s) => s.start.z === 0 && s.end.z === 0)).toBe(true);
+
+    const thinColor = colorForSegment(scene.segments[0], "wall_thickness", curved.ranges);
+    const thickColor = colorForSegment(
+      scene.segments[scene.segments.length - 1],
+      "wall_thickness",
+      curved.ranges,
+    );
+    expect(thinColor.getHexString()).not.toBe(thickColor.getHexString());
   });
 });

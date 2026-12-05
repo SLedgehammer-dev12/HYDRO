@@ -31,7 +31,8 @@ const SUPPORT_COUNT = 9;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
-export type ColorMode = "pressure" | "utilization";
+export type ColorMode = "pressure" | "utilization" | "wall_thickness";
+export type AxisMode = "curved" | "straight";
 export type CameraPreset = "overview" | "profile" | "pig" | "equipment" | "top";
 export type SceneViewMode = "overview" | "detail";
 export type VerticalScaleMode = "auto" | "1x" | "2x" | "4x";
@@ -53,6 +54,7 @@ export interface SectionBoundaryMark {
 export interface SceneLayoutOptions {
   mode?: SceneViewMode;
   verticalScaleMode?: VerticalScaleMode;
+  axisMode?: AxisMode;
 }
 
 export interface ResolvedScene {
@@ -234,6 +236,7 @@ export interface LayoutLandmark {
   groundPoint: THREE.Vector3;
   pipeRadius: number;
   pipePitchRad: number;
+  yawRad: number;
   protectionType: string;
   spanM: number;
   color: string;
@@ -261,6 +264,7 @@ export interface LayoutEquipment {
   pipePoint: THREE.Vector3;
   groundPoint: THREE.Vector3;
   side: number;
+  yawRad: number;
   radius: number;
 }
 
@@ -269,6 +273,7 @@ export interface SupportPost {
   baseY: number;
   topY: number;
   z: number;
+  yawRad?: number;
 }
 
 export interface TickMark {
@@ -298,14 +303,19 @@ export interface CameraView {
 export interface SceneRanges {
   pressure: { min: number; max: number };
   utilization: { min: number; max: number };
+  wallThickness: { min: number; max: number };
 }
 
 export interface SceneLayout {
   mode: SceneViewMode;
+  axisMode: AxisMode;
+  hasPlanCoords: boolean;
   verticalScaleMode: VerticalScaleMode;
   verticalExaggeration: number;
   totalLengthM: number;
   span: number;
+  minZ: number;
+  maxZ: number;
   center: THREE.Vector3;
   minElevationM: number;
   maxElevationM: number;
@@ -325,6 +335,8 @@ export interface SceneLayout {
   terrain: TerrainMesh;
   views: Record<"overview" | "profile" | "top", CameraView>;
   stationToX: (distance: number) => number;
+  stationToXZ: (distance: number) => [number, number];
+  tangentXZ: (distance: number) => [number, number];
   elevationToY: (elevation: number) => number;
   segmentAt: (distance: number) => LayoutSegment;
   sample: (distance: number, target: THREE.Vector3) => THREE.Vector3;
@@ -423,7 +435,7 @@ function rampColor(fraction: number, target: THREE.Color): THREE.Color {
 function buildTerrain(
   layout: Omit<SceneLayout, "terrain">,
 ): TerrainMesh {
-  const { totalLengthM, profile, stationToX, elevationToY, isSurveyProfile } = layout;
+  const { totalLengthM, profile, stationToXZ, tangentXZ, elevationToY, isSurveyProfile } = layout;
   const terrainDrop = isSurveyProfile ? 0.22 : 0.45;
   const samples = isSurveyProfile ? 160 : 84;
   const lanes = [-1, -0.62, -0.28, 0, 0.28, 0.62, 1];
@@ -451,13 +463,18 @@ function buildTerrain(
     ridgeY = Math.min(ridgeY, pipeSample.y - terrainDrop);
     ridgeY = Math.max(ridgeY, 0.04);
     const elevationFraction = (elevation - minElevation) / elevationRange;
+    const [centerX, centerZ] = stationToXZ(distance);
+    const [tx, tz] = tangentXZ(distance);
+    const nx = -tz;
+    const nz = tx;
 
     for (let laneIndex = 0; laneIndex < lanes.length; laneIndex += 1) {
       const lane = lanes[laneIndex];
       const falloff = Math.pow(Math.abs(lane), 1.35);
       const y = ridgeY * (1 - falloff) + 0.02 * falloff;
-      const x = stationToX(distance);
-      const z = lane * TERRAIN_HALF_WIDTH;
+      const offset = lane * TERRAIN_HALF_WIDTH;
+      const x = centerX + nx * offset;
+      const z = centerZ + nz * offset;
       positions.push(x, y, z);
 
       rampColor(elevationFraction, temp);
@@ -477,13 +494,20 @@ function buildTerrain(
       }
     }
 
-    const centerX = stationToX(distance);
-    ridgeLine.push(new THREE.Vector3(centerX, ridgeY + 0.015, 0));
+    ridgeLine.push(new THREE.Vector3(centerX, ridgeY + 0.015, centerZ));
     edgeLineLeft.push(
-      new THREE.Vector3(centerX, ridgeY * 0.475 + 0.02, -TERRAIN_HALF_WIDTH * 0.62),
+      new THREE.Vector3(
+        centerX - nx * TERRAIN_HALF_WIDTH * 0.62,
+        ridgeY * 0.475 + 0.02,
+        centerZ - nz * TERRAIN_HALF_WIDTH * 0.62,
+      ),
     );
     edgeLineRight.push(
-      new THREE.Vector3(centerX, ridgeY * 0.475 + 0.02, TERRAIN_HALF_WIDTH * 0.62),
+      new THREE.Vector3(
+        centerX + nx * TERRAIN_HALF_WIDTH * 0.62,
+        ridgeY * 0.475 + 0.02,
+        centerZ + nz * TERRAIN_HALF_WIDTH * 0.62,
+      ),
     );
   }
 
@@ -496,18 +520,110 @@ function buildTerrain(
   return { geometry, ridgeLine, edgeLineLeft, edgeLineRight };
 }
 
+function buildPlanTrack(
+  data: SceneData,
+  totalLengthM: number,
+): {
+  hasPlanCoords: boolean;
+  points: Array<{ distance: number; x: number; z: number }>;
+  minZ: number;
+  maxZ: number;
+} {
+  const raw = Array.isArray(data.plan_points) ? data.plan_points : [];
+  const valid = raw
+    .filter(
+      (pt): pt is [number, number, number] =>
+        Array.isArray(pt) &&
+        pt.length >= 3 &&
+        Number.isFinite(pt[0]) &&
+        Number.isFinite(pt[1]) &&
+        Number.isFinite(pt[2]),
+    )
+    .map((pt) => ({
+      distance: clamp(pt[0], 0, totalLengthM),
+      px: pt[1],
+      pz: pt[2],
+    }))
+    .sort((a, b) => a.distance - b.distance);
+
+  if (valid.length < 2) {
+    return { hasPlanCoords: false, points: [], minZ: 0, maxZ: 0 };
+  }
+
+  const p0 = valid[0];
+  const pN = valid[valid.length - 1];
+  const chordDx = pN.px - p0.px;
+  const chordDz = pN.pz - p0.pz;
+  const chordAngle = Math.hypot(chordDx, chordDz) > 1e-3 ? Math.atan2(chordDz, chordDx) : 0;
+  const cosA = Math.cos(-chordAngle);
+  const sinA = Math.sin(-chordAngle);
+
+  const rotated = valid.map((pt) => {
+    const dx = pt.px - p0.px;
+    const dz = pt.pz - p0.pz;
+    return {
+      distance: pt.distance,
+      rx: dx * cosA - dz * sinA,
+      rz: dx * sinA + dz * cosA,
+    };
+  });
+
+  let minRx = Infinity;
+  let maxRx = -Infinity;
+  let minRz = Infinity;
+  let maxRz = -Infinity;
+  for (const pt of rotated) {
+    if (pt.rx < minRx) minRx = pt.rx;
+    if (pt.rx > maxRx) maxRx = pt.rx;
+    if (pt.rz < minRz) minRz = pt.rz;
+    if (pt.rz > maxRz) maxRz = pt.rz;
+  }
+  const spanRx = Math.max(1e-3, maxRx - minRx);
+  const spanRz = Math.max(0, maxRz - minRz);
+  if (spanRz <= 0.5) {
+    return { hasPlanCoords: false, points: [], minZ: 0, maxZ: 0 };
+  }
+
+  const midRx = 0.5 * (minRx + maxRx);
+  const midRz = 0.5 * (minRz + maxRz);
+  const planScale = DISPLAY_SPAN / Math.max(spanRx, spanRz);
+  const scaled = rotated.map((pt) => ({
+    distance: pt.distance,
+    x: (pt.rx - midRx) * planScale,
+    z: (pt.rz - midRz) * planScale,
+  }));
+
+  if (scaled[0].distance > 0) {
+    scaled.unshift({ distance: 0, x: scaled[0].x, z: scaled[0].z });
+  }
+  if (scaled[scaled.length - 1].distance < totalLengthM) {
+    const last = scaled[scaled.length - 1];
+    scaled.push({ distance: totalLengthM, x: last.x, z: last.z });
+  }
+
+  let sMinZ = 0;
+  let sMaxZ = 0;
+  for (const pt of scaled) {
+    if (pt.z < sMinZ) sMinZ = pt.z;
+    if (pt.z > sMaxZ) sMaxZ = pt.z;
+  }
+  return { hasPlanCoords: true, points: scaled, minZ: sMinZ, maxZ: sMaxZ };
+}
+
 function buildViews(
   center: THREE.Vector3,
   span: number,
   verticalSpan: number,
+  zSpan = 0,
 ): SceneLayout["views"] {
   const relief = Math.max(1.5, verticalSpan);
+  const depthPad = Math.max(0, zSpan * 0.55);
   return {
     overview: {
       position: new THREE.Vector3(
         center.x + span * 0.09,
-        center.y + Math.max(span * 0.42, relief * 0.95),
-        span * 0.98 + relief * 0.25,
+        center.y + Math.max(span * 0.42, relief * 0.95) + depthPad * 0.25,
+        span * 0.98 + relief * 0.25 + depthPad,
       ),
       target: center.clone().add(new THREE.Vector3(0, 0.15, 0)),
     },
@@ -515,15 +631,15 @@ function buildViews(
       position: new THREE.Vector3(
         center.x,
         center.y + span * 0.03,
-        span * 1.04 + relief * 0.3,
+        span * 1.04 + relief * 0.3 + depthPad,
       ),
-      target: new THREE.Vector3(center.x, center.y, 0),
+      target: new THREE.Vector3(center.x, center.y, center.z),
     },
     top: {
       position: new THREE.Vector3(
         center.x + 0.01,
-        Math.max(span * 1.08, center.y + span * 0.95),
-        span * 0.28,
+        Math.max(span * 1.08, center.y + span * 0.95) + depthPad * 0.65,
+        center.z + span * 0.28,
       ),
       target: center.clone(),
     },
@@ -536,6 +652,7 @@ export function buildSceneLayout(
 ): SceneLayout {
   const mode: SceneViewMode = options.mode ?? "detail";
   const verticalScaleMode: VerticalScaleMode = options.verticalScaleMode ?? "auto";
+  const requestedAxisMode: AxisMode = options.axisMode ?? "curved";
   const cleanedSegments = data.segments.filter(
     (segment) => Number.isFinite(segment.start_m) && Number.isFinite(segment.end_m),
   );
@@ -549,6 +666,12 @@ export function buildSceneLayout(
   );
   const totalLengthM = Math.max(10, lastEnd, profileDistance);
   const stationScale = DISPLAY_SPAN / totalLengthM;
+
+  const planTrack = buildPlanTrack(data, totalLengthM);
+  const hasPlanCoords = planTrack.hasPlanCoords;
+  const axisMode: AxisMode = hasPlanCoords && requestedAxisMode === "curved" ? "curved" : "straight";
+  const minZ = axisMode === "curved" ? planTrack.minZ : 0;
+  const maxZ = axisMode === "curved" ? planTrack.maxZ : 0;
 
   const elevationValues: number[] = [];
   for (const segment of cleanedSegments) {
@@ -581,22 +704,57 @@ export function buildSceneLayout(
   const verticalScale = targetHeight / elevationRangeM;
   const verticalExaggeration = verticalScale / stationScale;
 
-  const stationToX = (distance: number): number =>
-    (distance - totalLengthM / 2) * stationScale;
+  const stationToXZ = (distance: number): [number, number] => {
+    if (axisMode !== "curved" || !hasPlanCoords) {
+      return [(distance - totalLengthM / 2) * stationScale, 0];
+    }
+    const pts = planTrack.points;
+    if (distance <= pts[0].distance) return [pts[0].x, pts[0].z];
+    const last = pts[pts.length - 1];
+    if (distance >= last.distance) return [last.x, last.z];
+    for (let i = 1; i < pts.length; i += 1) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      if (distance <= b.distance) {
+        const span = b.distance - a.distance;
+        const t = span > 1e-6 ? (distance - a.distance) / span : 0;
+        return [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t];
+      }
+    }
+    return [last.x, last.z];
+  };
+  const tangentXZ = (distance: number): [number, number] => {
+    if (axisMode !== "curved" || !hasPlanCoords) {
+      return [1, 0];
+    }
+    const step = Math.max(1, totalLengthM * 0.004);
+    const d0 = clamp(distance - step, 0, totalLengthM);
+    const d1 = clamp(distance + step, 0, totalLengthM);
+    const [x0, z0] = stationToXZ(d0);
+    const [x1, z1] = stationToXZ(d1);
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len <= 1e-6) return [1, 0];
+    return [dx / len, dz / len];
+  };
+  const stationToX = (distance: number): number => stationToXZ(distance)[0];
   const elevationToY = (elevation: number): number =>
     GROUND_LIFT + (elevation - minElevationM) * verticalScale;
 
   const segments: LayoutSegment[] = cleanedSegments.map((segment, index) => {
     const [distanceStart, distanceEnd] = stationOf(segment);
+    const [sx, sz] = stationToXZ(finite(segment.start_m, 0));
+    const [ex, ez] = stationToXZ(finite(segment.end_m, totalLengthM));
     const start = new THREE.Vector3(
-      stationToX(finite(segment.start_m, 0)),
+      sx,
       elevationToY(finite(segment.start_elevation_m, minElevationM)),
-      0,
+      sz,
     );
     const end = new THREE.Vector3(
-      stationToX(finite(segment.end_m, totalLengthM)),
+      ex,
       elevationToY(finite(segment.end_elevation_m, minElevationM)),
-      0,
+      ez,
     );
     const direction = end.clone().sub(start);
     if (direction.lengthSq() < 1e-8) direction.set(1, 0, 0);
@@ -661,30 +819,41 @@ export function buildSceneLayout(
     const distance = (index / profileSamples) * totalLengthM;
     const elevation = elevationFromProfile(profilePairsValue, distance);
     const pipe = sample(distance, new THREE.Vector3());
+    const [rx, rz] = stationToXZ(distance);
     profile.push({
       distance,
       elevation,
       ridge: new THREE.Vector3(
-        stationToX(distance),
+        rx,
         Math.max(0.04, Math.min(elevationToY(elevation), pipe.y - terrainDrop)),
-        0,
+        rz,
       ),
     });
   }
 
   const centerY =
     (elevationToY(minElevationM) + elevationToY(maxElevationM)) / 2 + 0.2;
-  const center = new THREE.Vector3(0, centerY, 0);
+  const center = new THREE.Vector3(0, centerY, axisMode === "curved" ? 0.5 * (minZ + maxZ) : 0);
 
   const equipment: LayoutEquipment[] = (data.equipment ?? []).map((item) => {
     const distance = clamp(finite(item.distance_m, 0), 0, totalLengthM);
     const pipePoint = sample(distance, new THREE.Vector3());
     const equipmentSide = equipmentSideFor(item);
+    const [tx, tz] = tangentXZ(distance);
+    const yawRad = axisMode === "curved" ? Math.atan2(-tz, tx) : 0;
+    const nx = -tz;
+    const nz = tx;
+    const lat = equipmentSide * 1.15;
     return {
       equipment: item,
       pipePoint,
-      groundPoint: new THREE.Vector3(pipePoint.x, groundYAt(distance), equipmentSide * 1.15),
+      groundPoint: new THREE.Vector3(
+        pipePoint.x + nx * lat,
+        groundYAt(distance),
+        pipePoint.z + nz * lat,
+      ),
       side: equipmentSide,
+      yawRad,
       radius: segmentAt(distance).radius,
     };
   });
@@ -702,12 +871,18 @@ export function buildSceneLayout(
     : pressureValues.length
       ? Math.max(...pressureValues)
       : 1;
+  const wtValues = cleanedSegments
+    .map((segment) => segment.wall_thickness_mm)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0);
+  const wtMin = wtValues.length ? Math.min(...wtValues) : 0;
+  const wtMax = wtValues.length ? Math.max(...wtValues) : wtMin;
   const ranges: SceneRanges = {
     pressure: {
       min: pressureMin,
       max: pressureMax > pressureMin ? pressureMax : pressureMin + 1,
     },
     utilization: { min: 0, max: 1 },
+    wallThickness: { min: wtMin, max: wtMax },
   };
 
   const supports: SupportPost[] = [];
@@ -717,8 +892,15 @@ export function buildSceneLayout(
     const segment = segmentAt(distance);
     const baseY = groundYAt(distance);
     const topY = pipe.y - segment.radius * 0.85;
+    const [tx, tz] = tangentXZ(distance);
     if (topY - baseY > 0.08) {
-      supports.push({ x: pipe.x, baseY, topY, z: 0 });
+      supports.push({
+        x: pipe.x,
+        baseY,
+        topY,
+        z: pipe.z,
+        yawRad: axisMode === "curved" ? Math.atan2(-tz, tx) : 0,
+      });
     }
   }
 
@@ -733,13 +915,19 @@ export function buildSceneLayout(
   if (tickDistances[tickDistances.length - 1] < totalLengthM) {
     tickDistances.push(totalLengthM);
   }
+  const rulerZ = axisMode === "curved" ? maxZ + TERRAIN_HALF_WIDTH * 0.82 + 1.1 : TERRAIN_HALF_WIDTH * 0.82 + 1.1;
   for (const distance of tickDistances) {
+    const [tx, tz] = tangentXZ(distance);
+    const [px, pz] = stationToXZ(distance);
+    const nx = -tz;
+    const nz = tx;
+    const latOffset = TERRAIN_HALF_WIDTH * 0.82 + 1.1;
     ticks.push({
       distance,
       position: new THREE.Vector3(
-        stationToX(distance),
+        axisMode === "curved" ? px + nx * latOffset : stationToX(distance),
         0.03,
-        TERRAIN_HALF_WIDTH * 0.82 + 1.1,
+        axisMode === "curved" ? pz + nz * latOffset : rulerZ,
       ),
       label:
         typeof data.start_kp_m === "number" && Number.isFinite(data.start_kp_m)
@@ -789,13 +977,18 @@ export function buildSceneLayout(
       typeof landmark.span_m === "number" && Number.isFinite(landmark.span_m)
         ? Math.max(0, landmark.span_m)
         : 0;
+    const [tx, tz] = tangentXZ(d);
+    const yawRad = axisMode === "curved" ? Math.atan2(-tz, tx) : 0;
+    const nx = -tz;
+    const nz = tx;
     return {
       landmark,
-      position: new THREE.Vector3(pipePoint.x, groundY, -1.65),
+      position: new THREE.Vector3(pipePoint.x - nx * 1.65, groundY, pipePoint.z - nz * 1.65),
       pipePoint,
-      groundPoint: new THREE.Vector3(pipePoint.x, groundY, 0),
+      groundPoint: new THREE.Vector3(pipePoint.x, groundY, pipePoint.z),
       pipeRadius: seg.radius,
       pipePitchRad,
+      yawRad,
       protectionType,
       spanM,
       color: landmarkColor(landmark.kind),
@@ -836,10 +1029,14 @@ export function buildSceneLayout(
   const verticalSpan = elevationToY(maxElevationM) - elevationToY(minElevationM);
   const partial: Omit<SceneLayout, "terrain"> = {
     mode,
+    axisMode,
+    hasPlanCoords,
     verticalScaleMode,
     verticalExaggeration,
     totalLengthM,
     span: DISPLAY_SPAN,
+    minZ,
+    maxZ,
     center,
     minElevationM,
     maxElevationM,
@@ -856,8 +1053,10 @@ export function buildSceneLayout(
     elevationTicks,
     sectionBoundaries,
     profile,
-    views: buildViews(center, DISPLAY_SPAN, verticalSpan),
+    views: buildViews(center, DISPLAY_SPAN, verticalSpan, maxZ - minZ),
     stationToX,
+    stationToXZ,
+    tangentXZ,
     elevationToY,
     segmentAt,
     sample,
@@ -916,6 +1115,13 @@ const UTILIZATION_STOPS: Array<[number, string]> = [
   [1, "#fb7185"],
 ];
 
+const WALL_THICKNESS_STOPS: Array<[number, string]> = [
+  [0, "#38bdf8"],
+  [0.35, "#34d399"],
+  [0.65, "#a855f7"],
+  [1, "#f59e0b"],
+];
+
 const UNKNOWN_COLOR = new THREE.Color("#5b7189");
 
 /** Green → amber → red. Unknown data stays neutral instead of pretending to be safe. */
@@ -924,6 +1130,18 @@ export function colorForSegment(
   mode: ColorMode,
   ranges: SceneRanges,
 ): THREE.Color {
+  if (mode === "wall_thickness") {
+    const wt = segment.wall_thickness_mm;
+    if (typeof wt !== "number" || !Number.isFinite(wt) || wt <= 0) {
+      return UNKNOWN_COLOR.clone();
+    }
+    const span = ranges.wallThickness.max - ranges.wallThickness.min;
+    if (span <= 1e-6) {
+      return new THREE.Color("#38bdf8");
+    }
+    const fraction = clamp((wt - ranges.wallThickness.min) / span, 0, 1);
+    return colorFromStops(fraction, WALL_THICKNESS_STOPS);
+  }
   if (mode === "utilization") {
     const utilization = segment.utilization;
     if (typeof utilization !== "number" || !Number.isFinite(utilization)) {
@@ -956,8 +1174,9 @@ function colorFromStops(
   return new THREE.Color(stops[stops.length - 1][1]);
 }
 
-export function legendGradient(): string {
-  return `linear-gradient(90deg, ${UTILIZATION_STOPS.map(
+export function legendGradient(mode: ColorMode = "utilization"): string {
+  const stops = mode === "wall_thickness" ? WALL_THICKNESS_STOPS : UTILIZATION_STOPS;
+  return `linear-gradient(90deg, ${stops.map(
     ([stop, color]) => `${color} ${Math.round(stop * 100)}%`,
   ).join(", ")})`;
 }

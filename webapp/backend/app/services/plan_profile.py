@@ -19,7 +19,7 @@ from typing import Any, BinaryIO, Sequence
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
-from hidrostatik_test.services import scanned_profile_ocr
+from hidrostatik_test.services import scanned_profile_ocr, vector_profile_parser
 from hidrostatik_test.services.report_ocr import (
     SPREADSHEET_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
@@ -1145,10 +1145,35 @@ def _dedupe_landmarks(raw: list[tuple[float, str, str]]) -> list[tuple[float, st
     return kept
 
 
+def _interp_plan_coord(
+    plan_track: Sequence[tuple[float, float, float]],
+    target_kp: float,
+) -> tuple[float, float] | None:
+    if len(plan_track) < 2:
+        return None
+    if target_kp <= plan_track[0][0]:
+        return (round(plan_track[0][1], 3), round(plan_track[0][2], 3))
+    if target_kp >= plan_track[-1][0]:
+        return (round(plan_track[-1][1], 3), round(plan_track[-1][2], 3))
+    for i in range(1, len(plan_track)):
+        k0, x0, z0 = plan_track[i - 1]
+        k1, x1, z1 = plan_track[i]
+        if target_kp <= k1:
+            span = k1 - k0
+            frac = (target_kp - k0) / span if span > 1e-6 else 0.0
+            return (
+                round(x0 + frac * (x1 - x0), 3),
+                round(z0 + frac * (z1 - z0), 3),
+            )
+    return (round(plan_track[-1][1], 3), round(plan_track[-1][2], 3))
+
+
 def _slice_section_profile_points(
     profile_points: list[tuple[float, float]],
     s_m: float,
     e_m: float,
+    *,
+    plan_track: Sequence[tuple[float, float, float]] | None = None,
 ) -> list[dict[str, float]]:
     if len(profile_points) < 2 or e_m <= s_m:
         return []
@@ -1175,7 +1200,16 @@ def _slice_section_profile_points(
             for slot in range(1, slots + 1):
                 keep.add(min(len(ordered) - 1, round(slot * step)))
         ordered = [ordered[idx] for idx in sorted(keep)][:120]
-    return [{"station_m": d, "elevation_m": z} for d, z in ordered]
+    out: list[dict[str, float]] = []
+    for d, z in ordered:
+        entry: dict[str, float] = {"station_m": d, "elevation_m": z}
+        if plan_track:
+            coords = _interp_plan_coord(plan_track, s_m + d)
+            if coords is not None:
+                entry["plan_x_m"] = coords[0]
+                entry["plan_z_m"] = coords[1]
+        out.append(entry)
+    return out
 
 
 def _slice_section_landmarks(
@@ -1214,6 +1248,35 @@ def _slice_section_landmarks(
     return result
 
 
+def _slice_wt_segments(
+    wt_segments: Sequence[dict[str, float]] | None,
+    s_m: float,
+    e_m: float,
+) -> tuple[list[dict[str, float]], float | None]:
+    if not wt_segments or e_m <= s_m:
+        return ([], None)
+    sliced: list[dict[str, float]] = []
+    totals: dict[float, float] = defaultdict(float)
+    for seg in wt_segments:
+        seg_s = max(s_m, float(seg["start_kp_m"]))
+        seg_e = min(e_m, float(seg["end_kp_m"]))
+        wt_val = round(float(seg["wall_thickness_mm"]), 2)
+        if seg_e > seg_s + 0.05 and wt_val > 0.0:
+            sliced.append(
+                {
+                    "start_kp_m": round(seg_s, 2),
+                    "end_kp_m": round(seg_e, 2),
+                    "wall_thickness_mm": wt_val,
+                }
+            )
+            totals[wt_val] += seg_e - seg_s
+    if not sliced:
+        return ([], None)
+    sliced.sort(key=lambda item: item["start_kp_m"])
+    dominant_wt = max(totals, key=lambda wt: (totals[wt], wt)) if totals else None
+    return (sliced, dominant_wt)
+
+
 def _assemble_scan_response(
     *,
     strategy: str,
@@ -1229,6 +1292,9 @@ def _assemble_scan_response(
     warnings: list[str],
     landmarks: list[tuple[float, str, str]] | None = None,
     landmark_extras: dict[tuple[float, str, str], tuple[str, float | None]] | None = None,
+    wt_segments: Sequence[dict[str, float]] | None = None,
+    plan_track: Sequence[tuple[float, float, float]] | None = None,
+    horizontal_curves_count: int = 0,
 ) -> dict[str, Any]:
     """Taslak kesit listesini, ardışık KP süreklilik kontrolünü ve çıktı sözlüğünü kurar."""
     draft_sections: list[dict[str, Any]] = []
@@ -1264,35 +1330,49 @@ def _assemble_scan_response(
                 )
                 continuity_issues.append(continuity_note)
 
-        draft_sections.append(
-            {
-                "section_no": sec_no,
-                "start_kp": start_kp_str,
-                "end_kp": end_kp_str,
-                "start_m": s_m,
-                "end_m": e_m,
-                "length_m": length_m,
-                "description": f"Plan-Profil Taslak Kesit {sec_no} (KP {start_kp_str} – {end_kp_str})",
-                "start_elevation_m": elevs["start_elevation_m"],
-                "end_elevation_m": elevs["end_elevation_m"],
-                "highest_elevation_m": elevs["highest_elevation_m"],
-                "lowest_elevation_m": elevs["lowest_elevation_m"],
-                "outside_diameter_mm": outside_diameter_mm,
-                "wall_thickness_mm": wall_thickness_mm,
-                "design_pressure_bar": design_pressure_bar,
-                "material_grade": material_grade,
-                "smys_mpa": smys_mpa,
-                "prev_end_kp": prev_end_kp,
-                "continuity_ok": continuity_ok,
-                "continuity_note": continuity_note,
-                "profile_points": _slice_section_profile_points(profile_points, s_m, e_m),
-                "landmarks": _slice_section_landmarks(
-                    landmarks, profile_points, s_m, e_m, extras_map=landmark_extras
-                ),
-            }
-        )
+        sliced_wt, dom_wt = _slice_wt_segments(wt_segments, s_m, e_m)
+        sec_draft: dict[str, Any] = {
+            "section_no": sec_no,
+            "start_kp": start_kp_str,
+            "end_kp": end_kp_str,
+            "start_m": s_m,
+            "end_m": e_m,
+            "length_m": length_m,
+            "description": f"Plan-Profil Taslak Kesit {sec_no} (KP {start_kp_str} – {end_kp_str})",
+            "start_elevation_m": elevs["start_elevation_m"],
+            "end_elevation_m": elevs["end_elevation_m"],
+            "highest_elevation_m": elevs["highest_elevation_m"],
+            "lowest_elevation_m": elevs["lowest_elevation_m"],
+            "outside_diameter_mm": outside_diameter_mm,
+            "wall_thickness_mm": dom_wt if dom_wt is not None else wall_thickness_mm,
+            "design_pressure_bar": design_pressure_bar,
+            "material_grade": material_grade,
+            "smys_mpa": smys_mpa,
+            "prev_end_kp": prev_end_kp,
+            "continuity_ok": continuity_ok,
+            "continuity_note": continuity_note,
+            "profile_points": _slice_section_profile_points(
+                profile_points, s_m, e_m, plan_track=plan_track
+            ),
+            "landmarks": _slice_section_landmarks(
+                landmarks, profile_points, s_m, e_m, extras_map=landmark_extras
+            ),
+        }
+        if sliced_wt:
+            sec_draft["wt_segments"] = sliced_wt
+        draft_sections.append(sec_draft)
 
-    return {
+    top_profile_points: list[dict[str, Any]] = []
+    for st, el in profile_points[:500]:
+        pt_row: dict[str, Any] = {"kp": format_kp(st), "station_m": st, "elevation_m": el}
+        if plan_track:
+            coords = _interp_plan_coord(plan_track, st)
+            if coords is not None:
+                pt_row["plan_x_m"] = coords[0]
+                pt_row["plan_z_m"] = coords[1]
+        top_profile_points.append(pt_row)
+
+    resp: dict[str, Any] = {
         "strategy": strategy,
         "station_count": len(sorted_stations),
         "elevation_point_count": len(profile_points),
@@ -1310,15 +1390,15 @@ def _assemble_scan_response(
             "material_grade": material_grade,
             "smys_mpa": smys_mpa,
         },
-        "profile_points": [
-            {"kp": format_kp(st), "station_m": st, "elevation_m": el}
-            for st, el in profile_points[:500]
-        ],
+        "profile_points": top_profile_points,
         "draft_sections": draft_sections,
         "continuity_ok": len(continuity_issues) == 0,
         "continuity_issues": continuity_issues,
         "warnings": warnings,
     }
+    if horizontal_curves_count > 0:
+        resp["horizontal_curves_count"] = horizontal_curves_count
+    return resp
 
 
 _CAD_SECTION_LABEL_RE = re.compile(
@@ -1797,7 +1877,7 @@ def _extract_sideways_cad_plan_profile(
         except Exception:
             return None
         try:
-            if len(doc) < 1:
+            if len(doc) != 1:
                 return None
             page = doc[0]
             rect = page.rect
@@ -1815,7 +1895,7 @@ def _extract_sideways_cad_plan_profile(
         pypdf = importlib.import_module("pypdf")
         try:
             reader = pypdf.PdfReader(pdf_path)
-            if len(reader.pages) < 1:
+            if len(reader.pages) != 1:
                 return None
             page0 = reader.pages[0]
             page_width = float(page0.mediabox.width)
@@ -1915,6 +1995,9 @@ def _extract_sideways_cad_plan_profile(
                         warnings=[],
                     )
                     _apply_activity_elevations_to_single_draft(parsed, elevs)
+
+    if parsed.get("elevation_point_count", 0) < 4:
+        return None
 
     parsed["file_name"] = safe_name
     parsed["page_count"] = page_count
@@ -2723,6 +2806,7 @@ def _build_scanned_profile_response(
     warnings: list[str] = []
     text_dumps: list[str] = []
 
+    all_wt_segments: list[dict[str, float]] = []
     for r in valid_results:
         for pt in r.points:
             kp_r = round(pt.kp_m, 1)
@@ -2732,6 +2816,15 @@ def _build_scanned_profile_response(
             all_stations_set.add(round(r.start_kp_m, 1))
         if r.end_kp_m is not None:
             all_stations_set.add(round(r.end_kp_m, 1))
+        for seg in r.wt_segments:
+            if seg.end_kp_m > seg.start_kp_m + 0.05 and seg.wall_thickness_mm > 0.0:
+                all_wt_segments.append(
+                    {
+                        "start_kp_m": round(seg.start_kp_m, 2),
+                        "end_kp_m": round(seg.end_kp_m, 2),
+                        "wall_thickness_mm": round(seg.wall_thickness_mm, 2),
+                    }
+                )
         for feat in r.features:
             lbl = f"{feat.name} ({feat.protection_type})" if feat.protection_type else feat.name
             key = (round(feat.kp_start_m, 1), feat.feature_type, lbl)
@@ -2832,6 +2925,7 @@ def _build_scanned_profile_response(
         warnings=warnings,
         landmarks=landmarks or None,
         landmark_extras=landmark_extras or None,
+        wt_segments=all_wt_segments or None,
     )
     resp["extraction_method"] = extraction_method
     proj_name = dossier_service.extract_project_name_from_text(
@@ -2926,6 +3020,110 @@ def _try_scanned_profile_fallback(
     return None
 
 
+def _build_vector_band_response(
+    vec_res: vector_profile_parser.VectorProfileResult | None,
+    *,
+    text_parsed: dict[str, Any],
+    full_text: str,
+    max_section_length_m: float,
+    max_elevation_diff_m: float | None,
+    file_name: str,
+) -> dict[str, Any] | None:
+    """vector_profile_parser sonucunu API taslak kesit yanitina donusturur."""
+    if vec_res is None or len(vec_res.points) < 5:
+        return None
+
+    pt_map: dict[float, float] = {}
+    plan_track: list[tuple[float, float, float]] = []
+    all_stations_set: set[float] = set()
+    for pt in vec_res.points:
+        kp_r = round(pt.kp_m, 2)
+        pt_map[kp_r] = round(pt.ground_elev_m, 3)
+        all_stations_set.add(kp_r)
+        if pt.plan_x_m is not None and pt.plan_z_m is not None:
+            plan_track.append((kp_r, round(pt.plan_x_m, 3), round(pt.plan_z_m, 3)))
+
+    profile_points = sorted(pt_map.items(), key=lambda item: item[0])
+    sorted_stations = sorted(all_stations_set)
+    if len(profile_points) < 5 or len(sorted_stations) < 2:
+        return None
+
+    max_len = max(500.0, min(float(max_section_length_m or 12_000.0), 20_000.0))
+    max_elev_diff = (
+        float(max_elevation_diff_m)
+        if max_elevation_diff_m is not None and max_elevation_diff_m > 0
+        else None
+    )
+
+    warnings: list[str] = list(dict.fromkeys(vec_res.warnings))
+    strategy = "explicit"
+    spans: list[tuple[str, float, float]] = []
+    if text_parsed.get("strategy") == "explicit" and text_parsed.get("draft_sections"):
+        spans = [
+            (str(sec["section_no"]), float(sec["start_m"]), float(sec["end_m"]))
+            for sec in text_parsed["draft_sections"]
+            if float(sec["end_m"]) > float(sec["start_m"]) + 1.0
+        ]
+    if not spans:
+        combined_text = vec_res.full_text or full_text
+        single_lbl = _extract_single_section_label(combined_text, file_name)
+        if single_lbl and (sorted_stations[-1] - sorted_stations[0]) <= 20_000.0:
+            spans = [(single_lbl, sorted_stations[0], sorted_stations[-1])]
+        else:
+            strategy = "auto_split"
+            spans, split_warnings = _auto_split_spans(
+                sorted_stations=sorted_stations,
+                profile_points=profile_points,
+                max_len=max_len,
+                max_elev_diff=max_elev_diff,
+            )
+            warnings.extend(split_warnings)
+
+    pipe_fb = dict(text_parsed.get("pipe_meta") or {})
+    od_mm = vec_res.od_mm or pipe_fb.get("outside_diameter_mm")
+    wt_mm = vec_res.wall_thickness_mm or pipe_fb.get("wall_thickness_mm")
+    design_p = vec_res.design_pressure_bar or pipe_fb.get("design_pressure_bar")
+    grade_str = str(pipe_fb.get("material_grade") or "")
+    smys_mpa = pipe_fb.get("smys_mpa")
+    if (not grade_str or smys_mpa is None) and vec_res.material_grade:
+        m_gr = _GRADE_RE.search(vec_res.material_grade)
+        grade_key = re.sub(r"\s+", "", m_gr.group(1).upper()) if m_gr else ""
+        if grade_key in _GRADE_SMYS_MAP:
+            mapped_grade, mapped_smys = _GRADE_SMYS_MAP[grade_key]
+            grade_str = grade_str or mapped_grade
+            smys_mpa = smys_mpa or mapped_smys
+        else:
+            grade_str = grade_str or vec_res.material_grade
+    if smys_mpa is None:
+        smys_mpa = vec_res.smys_mpa
+
+    resp = _assemble_scan_response(
+        strategy=strategy,
+        spans=spans,
+        sorted_stations=sorted_stations,
+        profile_points=profile_points,
+        max_len=max_len,
+        outside_diameter_mm=od_mm,
+        wall_thickness_mm=wt_mm,
+        design_pressure_bar=design_p,
+        material_grade=grade_str,
+        smys_mpa=smys_mpa,
+        warnings=list(dict.fromkeys(warnings)),
+        wt_segments=vec_res.wt_segments or None,
+        plan_track=plan_track or None,
+        horizontal_curves_count=len(vec_res.horizontal_curves),
+    )
+    resp["extraction_method"] = "pdf-vector-band"
+    proj_name = dossier_service.extract_project_name_from_text(
+        vec_res.full_text or full_text, max_lines=None
+    )
+    if proj_name:
+        resp["detected_project_name"] = proj_name
+    elif text_parsed.get("detected_project_name"):
+        resp["detected_project_name"] = text_parsed["detected_project_name"]
+    return resp
+
+
 def scan_plan_profile_upload(
     *,
     file_name: str | None,
@@ -3004,6 +3202,7 @@ def scan_plan_profile_upload(
                         pass
 
     cad_parsed: dict[str, Any] | None = None
+    vector_parsed: dict[str, Any] | None = None
     scanned_parsed: dict[str, Any] | None = None
     sideways_parsed: dict[str, Any] | None = None
     raster_ocr_error: ReportOcrError | None = None
@@ -3111,8 +3310,26 @@ def scan_plan_profile_upload(
                 file_name=safe_name,
                 max_section_length_m=max_section_length_m,
             )
+        if ext == ".pdf" and cad_parsed is None and extract_text is _DEFAULT_EXTRACT_TEXT:
+            vec_res = vector_profile_parser.parse_vector_profile_pdf(tmp_path, file_name=safe_name)
+            if vec_res is not None and len(vec_res.points) >= 5:
+                text_pt_count = int(text_parsed.get("elevation_point_count") or 0)
+                if (
+                    len(vec_res.points) > text_pt_count
+                    or vec_res.wt_segments
+                    or vec_res.horizontal_curves
+                ):
+                    vector_parsed = _build_vector_band_response(
+                        vec_res,
+                        text_parsed=text_parsed,
+                        full_text=full_text,
+                        max_section_length_m=max_section_length_m,
+                        max_elevation_diff_m=max_elevation_diff_m,
+                        file_name=safe_name,
+                    )
         if (
             cad_parsed is None
+            and vector_parsed is None
             and extract_text is _DEFAULT_EXTRACT_TEXT
             and (text_parsed.get("elevation_point_count", 0) < 2 or raster_ocr_error is not None)
         ):
@@ -3138,6 +3355,9 @@ def scan_plan_profile_upload(
     if cad_parsed is not None:
         parsed = cad_parsed
         extraction_method = "pdf-cad-vector"
+    elif vector_parsed is not None:
+        parsed = vector_parsed
+        extraction_method = str(vector_parsed.get("extraction_method") or "pdf-vector-band")
     elif scanned_parsed is not None:
         parsed = scanned_parsed
         extraction_method = str(scanned_parsed.get("extraction_method") or "ocr-profile-band")
@@ -3256,13 +3476,55 @@ def create_sections_from_drafts(
             el_val = _parse_float(str(pt.get("elevation_m")))
             if st_val is None or el_val is None:
                 continue
-            raw_pts.append(
-                {
-                    "station_m": round(max(0.0, min(length_m, st_val)), 2),
-                    "elevation_m": round(el_val, 2),
-                }
+            pt_entry: dict[str, float] = {
+                "station_m": round(max(0.0, min(length_m, st_val)), 2),
+                "elevation_m": round(el_val, 2),
+            }
+            px_val = (
+                _parse_float(str(pt.get("plan_x_m"))) if pt.get("plan_x_m") is not None else None
             )
+            pz_val = (
+                _parse_float(str(pt.get("plan_z_m"))) if pt.get("plan_z_m") is not None else None
+            )
+            if (
+                px_val is not None
+                and pz_val is not None
+                and math.isfinite(px_val)
+                and math.isfinite(pz_val)
+            ):
+                pt_entry["plan_x_m"] = round(px_val, 3)
+                pt_entry["plan_z_m"] = round(pz_val, 3)
+            raw_pts.append(pt_entry)
         raw_pts.sort(key=lambda item: item["station_m"])
+
+        sec_od_mm = float(draft.get("outside_diameter_mm") or 406.4)
+        sec_smys_mpa = float(draft.get("smys_mpa") or 450.0)
+        sec_grade = str(draft.get("material_grade") or "").strip() or None
+        built_segments: list[dict[str, Any]] = []
+        sec_origin_kp = float(start_m) if start_m is not None else 0.0
+        for wt_seg in draft.get("wt_segments") or []:
+            if not isinstance(wt_seg, dict):
+                continue
+            ws_kp = _parse_float(str(wt_seg.get("start_kp_m")))
+            we_kp = _parse_float(str(wt_seg.get("end_kp_m")))
+            wt_val = _parse_float(str(wt_seg.get("wall_thickness_mm")))
+            if ws_kp is None or we_kp is None or wt_val is None or wt_val <= 0.0:
+                continue
+            loc_start = round(max(0.0, ws_kp - sec_origin_kp), 2)
+            loc_end = round(min(length_m, we_kp - sec_origin_kp), 2)
+            seg_len_val = round(loc_end - loc_start, 2)
+            if seg_len_val <= 0.05:
+                continue
+            seg_row: dict[str, Any] = {
+                "outside_diameter_mm": round(sec_od_mm, 2),
+                "wall_thickness_mm": round(wt_val, 2),
+                "length_m": seg_len_val,
+                "start_station_m": loc_start,
+                "smys_mpa": sec_smys_mpa,
+            }
+            if sec_grade:
+                seg_row["material_grade"] = sec_grade
+            built_segments.append(seg_row)
 
         raw_lms: list[dict[str, Any]] = []
         for lm in draft.get("landmarks") or []:
@@ -3343,7 +3605,7 @@ def create_sections_from_drafts(
             "design_pressure_bar": draft.get("design_pressure_bar"),
             "smys_mpa": draft.get("smys_mpa") or 450.0,
         }
-        inputs["segments"] = []
+        inputs["segments"] = built_segments
         inputs["profile_points"] = raw_pts
         inputs["landmarks"] = raw_lms
         inputs["equipment"] = raw_eq
@@ -3388,7 +3650,9 @@ def create_sections_from_drafts(
                 for seg in existing_segments
                 if isinstance(seg, dict)
             )
-            if len(existing_segments) > 1 and abs(existing_seg_total - float(length_m)) <= 1.0:
+            if built_segments:
+                merged_inputs["segments"] = built_segments
+            elif len(existing_segments) > 1 and abs(existing_seg_total - float(length_m)) <= 1.0:
                 merged_inputs["segments"] = existing_segments
             else:
                 merged_inputs["segments"] = []

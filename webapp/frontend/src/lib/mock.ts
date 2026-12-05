@@ -51,7 +51,7 @@ import {
   WATER_DENSITY_15C,
 } from "./constants";
 import { formatKp, parseKpMeters } from "./kp";
-import type { SceneData, SceneEquipment, SceneLandmark, SceneSegment } from "./scene";
+import type { SceneData, SceneEquipment, SceneLandmark, ScenePlanPoint, SceneSegment } from "./scene";
 
 const round = (value: number, digits = 6): number => {
   const factor = 10 ** digits;
@@ -1931,6 +1931,33 @@ export function buildSceneData(
     );
   }
 
+  const planPoints: ScenePlanPoint[] = [];
+  const rawPlanSorted = (inputs.profile_points ?? [])
+    .filter(
+      (pt) =>
+        Number.isFinite(pt.station_m) &&
+        typeof pt.plan_x_m === "number" &&
+        Number.isFinite(pt.plan_x_m) &&
+        typeof pt.plan_z_m === "number" &&
+        Number.isFinite(pt.plan_z_m),
+    )
+    .map(
+      (pt): ScenePlanPoint => [
+        round(clamp(pt.station_m, 0, totalLength), 2),
+        round(pt.plan_x_m as number, 3),
+        round(pt.plan_z_m as number, 3),
+      ],
+    )
+    .sort((a, b) => a[0] - b[0]);
+  for (const pp of rawPlanSorted) {
+    const prev = planPoints[planPoints.length - 1];
+    if (!prev || Math.abs(pp[0] - prev[0]) > 0.5) {
+      planPoints.push(pp);
+    } else {
+      planPoints[planPoints.length - 1] = pp;
+    }
+  }
+
   return {
     segments,
     equipment,
@@ -1949,6 +1976,7 @@ export function buildSceneData(
     is_survey_profile: hasSurveyProfile,
     is_custom_equipment: hasCustomEquipment,
     profile_points: profile.map((p) => [round(p.x, 2), round(p.y, 2)]),
+    plan_points: planPoints.length >= 2 ? planPoints : undefined,
     landmarks,
     warnings,
   };

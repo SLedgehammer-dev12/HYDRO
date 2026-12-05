@@ -402,6 +402,14 @@ class DbMaintenanceRequest(StrictModel):
 class SectionProfilePointIn(StrictModel):
     station_m: float = Field(ge=0, le=1_000_000)
     elevation_m: float = Field(ge=-500, le=10_000)
+    plan_x_m: float | None = None
+    plan_z_m: float | None = None
+
+
+class SectionWallSegmentIn(StrictModel):
+    start_kp_m: float = Field(ge=0, le=10_000_000)
+    end_kp_m: float = Field(ge=0, le=10_000_000)
+    wall_thickness_mm: float = Field(gt=0, le=200)
 
 
 class SectionLandmarkIn(StrictModel):
@@ -441,6 +449,7 @@ class DraftSectionIn(StrictModel):
     test_date: str | None = Field(default=None, max_length=40)
     notes: str | None = Field(default=None, max_length=400)
     profile_points: list[SectionProfilePointIn] = Field(default_factory=list, max_length=250)
+    wt_segments: list[SectionWallSegmentIn] = Field(default_factory=list, max_length=64)
     landmarks: list[SectionLandmarkIn] = Field(default_factory=list, max_length=40)
     equipment: list[SectionEquipmentIn] = Field(default_factory=list, max_length=64)
 
@@ -618,6 +627,7 @@ __all__ = [
     "SectionFormUpdateRequest",
     "SectionLandmarkIn",
     "SectionProfilePointIn",
+    "SectionWallSegmentIn",
     "SessionCreate",
     "SessionDuplicate",
     "SessionUpdate",

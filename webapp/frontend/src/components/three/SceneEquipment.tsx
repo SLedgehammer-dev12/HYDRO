@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { SceneHtml } from "./SceneHtml";
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
@@ -497,7 +497,14 @@ function EquipmentItem({
   const equipment = item.equipment;
   const meta = statusMeta(equipment.status);
   const segment = layout.segmentAt(equipment.distance_m);
-  const align = segment.quaternion;
+  const align = useMemo(() => {
+    if (!item.yawRad) return segment.quaternion;
+    const invYaw = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      -item.yawRad,
+    );
+    return segment.quaternion.clone().premultiply(invYaw);
+  }, [item.yawRad, segment.quaternion]);
   const accent = meta.color;
   const emissive = selected ? 0.5 : hovered ? 0.28 : 0.05;
   const r = item.radius;
@@ -542,7 +549,7 @@ function EquipmentItem({
   }
 
   return (
-    <group position={item.pipePoint}>
+    <group position={item.pipePoint} rotation={[0, item.yawRad, 0]}>
       {equipment.type === "valve" ? (
         <ValveModel item={item} align={align} accent={accent} emissive={emissive} />
       ) : null}

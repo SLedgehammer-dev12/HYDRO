@@ -48,6 +48,8 @@ interface SceneCanvasProps {
   onPigProgress?: (sample: PigTelemetry) => void;
   pigStart: number;
   pigPositionRef: PigHandle;
+  tourPlaying?: boolean;
+  onTourStop?: () => void;
   reducedMotion: boolean;
   compact: boolean;
   visible: boolean;
@@ -102,6 +104,8 @@ export default function SceneCanvas({
   onPigProgress,
   pigStart,
   pigPositionRef,
+  tourPlaying = false,
+  onTourStop,
   reducedMotion,
   compact,
   visible,
@@ -205,6 +209,8 @@ export default function SceneCanvas({
           request={cameraRequest}
           focusEquipment={focusEquipment}
           pigHandle={pigPositionRef}
+          tourPlaying={tourPlaying}
+          onTourStop={onTourStop}
           reducedMotion={reducedMotion}
           clipPlane={clipPlane}
           cutaway={cutaway}

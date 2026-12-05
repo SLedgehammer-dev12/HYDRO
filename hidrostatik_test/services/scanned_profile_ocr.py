@@ -1694,11 +1694,21 @@ def _extract_title_em_range(
 def _token_cleanliness(tok: OcrToken) -> float:
     txt = tok.text.strip()
     bonus = 0.0
-    if _CALLOUT_ELEV_RE.search(txt) or _EM_KP_RE.search(txt) or _YM_KP_RE.search(txt):
+    m_el = _CALLOUT_ELEV_RE.search(txt)
+    if m_el:
+        bonus += 1.0
+        raw_num = m_el.group(2).strip()
+        val = _parse_elev_value(raw_num)
+        if val is not None and val >= 50.0:
+            bonus += 0.6
+        if "," in raw_num or len(raw_num) >= 6:
+            bonus += 0.4
+        bonus += min(0.3, 0.02 * len(txt))
+    elif _EM_KP_RE.search(txt) or _YM_KP_RE.search(txt):
         bonus += 1.0
     if KP_PATTERN.search(txt):
         bonus += 0.5
-    if "/" in txt and "+" not in txt:
+    if "/" in txt and "+" not in txt and not m_el:
         bonus -= 0.5
     return tok.confidence + bonus
 
@@ -2139,9 +2149,10 @@ def parse_hydrotest_section_profile_image(
 
     tokens: list[OcrToken] = list(initial_tokens) if initial_tokens is not None else []
     if not tokens or max(w, h) > 2800:
-        full_toks, engine_used, ocr_warn = ocr_pil_image(pil_img)
+        full_toks, full_eng, ocr_warn = ocr_pil_image(pil_img)
         if full_toks:
-            tokens = full_toks
+            tokens = [*tokens, *full_toks] if tokens else full_toks
+            engine_used = full_eng or engine_used
         elif ocr_warn and not tokens:
             warnings.append(f"{filename} (Sayfa {page_idx + 1}): {ocr_warn}")
 

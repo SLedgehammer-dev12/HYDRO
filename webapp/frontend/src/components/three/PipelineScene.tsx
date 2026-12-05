@@ -20,6 +20,7 @@ import {
   numberFormat1,
   pigStartDistance,
   resolveSceneData,
+  type AxisMode,
   type CameraPreset,
   type ColorMode,
   type SceneViewMode,
@@ -82,9 +83,10 @@ export default function PipelineScene({
   const resolved = useMemo(() => resolveSceneData(data), [data]);
   const scene = resolved.data;
   const [verticalScale, setVerticalScale] = useState<VerticalScaleMode>("auto");
+  const [axisMode, setAxisMode] = useState<AxisMode>("curved");
   const layout = useMemo(
-    () => buildSceneLayout(scene, { mode, verticalScaleMode: verticalScale }),
-    [scene, mode, verticalScale],
+    () => buildSceneLayout(scene, { mode, verticalScaleMode: verticalScale, axisMode }),
+    [scene, mode, verticalScale, axisMode],
   );
 
   const [webglAvailable] = useState(detectWebGL);
@@ -108,6 +110,7 @@ export default function PipelineScene({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pigPlaying, setPigPlaying] = useState(false);
   const [pigRate, setPigRate] = useState(1);
+  const [tourPlaying, setTourPlaying] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
 
   const effectivePigPlaying = externalPigControl?.playing ?? pigPlaying;
@@ -158,7 +161,10 @@ export default function PipelineScene({
   }, [layout, pigStart, scene.pig]);
 
   useEffect(() => {
-    if (reducedMotion) setPigPlaying(false);
+    if (reducedMotion) {
+      setPigPlaying(false);
+      setTourPlaying(false);
+    }
   }, [reducedMotion]);
 
   useEffect(() => {
@@ -166,6 +172,7 @@ export default function PipelineScene({
   }, [compact]);
 
   const requestPreset = useCallback((next: CameraPreset) => {
+    setTourPlaying(false);
     setPreset(next);
     setCameraRequest((previous) => ({ preset: next, nonce: previous.nonce + 1 }));
     if (next === "pig" && !translucentPipe) {
@@ -178,12 +185,14 @@ export default function PipelineScene({
     setCutaway(false);
     setTranslucentPipe(mode === "detail" && defaultTranslucent);
     setVerticalScale("auto");
+    setAxisMode("curved");
     setShowFlow(true);
     setShowLabels(true);
     setShowLandmarks(mode === "detail");
     setColorMode("utilization");
     setPigPlaying(false);
     setPigRate(1);
+    setTourPlaying(false);
     setSelectedId(null);
     setPreset("overview");
     setCameraRequest((previous) => ({ preset: "overview", nonce: previous.nonce + 1 }));
@@ -260,6 +269,8 @@ export default function PipelineScene({
               onPigProgress={onPigTelemetry}
               pigStart={pigStart}
               pigPositionRef={pigPosition}
+              tourPlaying={tourPlaying}
+              onTourStop={() => setTourPlaying(false)}
               reducedMotion={reducedMotion}
               compact={compact}
               visible={documentVisible}
@@ -365,6 +376,11 @@ export default function PipelineScene({
               onPreset={requestPreset}
               verticalScale={verticalScale}
               onVerticalScale={setVerticalScale}
+              hasPlanCoords={layout.hasPlanCoords}
+              axisMode={layout.axisMode}
+              onAxisModeChange={setAxisMode}
+              tourPlaying={tourPlaying}
+              onTourToggle={() => setTourPlaying((value) => !value)}
               translucentPipe={translucentPipe}
               onTranslucentPipe={() => setTranslucentPipe((value) => !value)}
               cutaway={cutaway}

@@ -1,4 +1,5 @@
 export type ScenePoint = [number, number];
+export type ScenePlanPoint = [number, number, number];
 
 export type SceneStatus = "pending" | "pass" | "fail" | "warning";
 
@@ -70,6 +71,8 @@ export interface SceneData {
   is_custom_equipment?: boolean;
   /** Optional real survey points: [distance_m, elevation_m]. */
   profile_points?: ScenePoint[];
+  /** Optional 3D horizontal alignment points: [distance_m, plan_x_m, plan_z_m]. */
+  plan_points?: ScenePlanPoint[];
   landmarks?: SceneLandmark[];
   warnings?: string[];
 }

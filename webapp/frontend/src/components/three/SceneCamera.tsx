@@ -15,6 +15,8 @@ interface SceneCameraProps {
   request: CameraRequest;
   focusEquipment: LayoutEquipment | null;
   pigHandle: PigHandle;
+  tourPlaying?: boolean;
+  onTourStop?: () => void;
   reducedMotion: boolean;
   clipPlane: THREE.Plane;
   cutaway: boolean;
@@ -75,6 +77,8 @@ export default function SceneCamera({
   request,
   focusEquipment,
   pigHandle,
+  tourPlaying = false,
+  onTourStop,
   reducedMotion,
   clipPlane,
   cutaway,
@@ -82,6 +86,10 @@ export default function SceneCamera({
   const controlsRef = useRef<OrbitControlsHandle>(null);
   const transitionRef = useRef<View | null>(null);
   const followRef = useRef(false);
+  const tourProgressRef = useRef(0);
+  const tourPointRef = useRef(new THREE.Vector3());
+  const tourAheadRef = useRef(new THREE.Vector3());
+  const tourCamTargetRef = useRef(new THREE.Vector3());
   const lastPig = useRef(new THREE.Vector3());
   const pigDelta = useRef(new THREE.Vector3());
   const camera = useThree((state) => state.camera);
@@ -93,7 +101,7 @@ export default function SceneCamera({
   useEffect(() => {
     const controls = controlsRef.current;
     if (controls) {
-      controls.target.set(layout.center.x, layout.center.y, 0);
+      controls.target.set(layout.center.x, layout.center.y, layout.center.z);
       controls.update();
     }
     followRef.current = request.preset === "pig";
@@ -112,6 +120,33 @@ export default function SceneCamera({
   useFrame((_, delta) => {
     const controls = controlsRef.current;
     if (!controls) return;
+
+    if (tourPlaying && !reducedMotion) {
+      transitionRef.current = null;
+      followRef.current = false;
+      const clampedDelta = Math.max(0.001, Math.min(delta, 0.08));
+      tourProgressRef.current = (tourProgressRef.current + clampedDelta / 18) % 1;
+      const dCur = tourProgressRef.current * layout.totalLengthM;
+      const dAhead = Math.min(layout.totalLengthM, (tourProgressRef.current + 0.07) * layout.totalLengthM);
+      layout.sample(dCur, tourPointRef.current);
+      layout.sample(dAhead, tourAheadRef.current);
+      const [tx, tz] = layout.tangentXZ(dCur);
+      const nx = -tz;
+      const nz = tx;
+      const sideDist = layout.span * 0.24;
+      const backDist = layout.span * 0.14;
+      const liftY = Math.max(2.1, layout.span * 0.14);
+      tourCamTargetRef.current.set(
+        tourPointRef.current.x - tx * backDist + nx * sideDist,
+        tourPointRef.current.y + liftY,
+        tourPointRef.current.z - tz * backDist + nz * sideDist,
+      );
+      const alpha = 1 - Math.exp(-clampedDelta * 3.4);
+      camera.position.lerp(tourCamTargetRef.current, alpha);
+      controls.target.lerp(tourAheadRef.current, alpha);
+      controls.update();
+      return;
+    }
 
     if (followRef.current) {
       const pig = pigHandle.current;
@@ -173,6 +208,7 @@ export default function SceneCamera({
       onStart={() => {
         transitionRef.current = null;
         followRef.current = false;
+        onTourStop?.();
       }}
     />
   );

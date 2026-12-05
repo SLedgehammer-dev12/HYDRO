@@ -316,6 +316,7 @@ function PipeSupports({ layout }: { layout: SceneLayout }) {
       posts.current?.setMatrixAt(index, dummy.matrix);
 
       dummy.position.set(support.x, support.topY, support.z);
+      dummy.rotation.set(0, support.yawRad ?? 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       saddles.current?.setMatrixAt(index, dummy.matrix);

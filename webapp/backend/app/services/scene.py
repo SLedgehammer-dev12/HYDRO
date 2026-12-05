@@ -7,6 +7,7 @@ constants (density at 15 °C, gravity, SMYS limit formula via domain output).
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable
 
 from hidrostatik_test.domain.pressure_profile import (
@@ -574,6 +575,34 @@ def build_scene(inputs: dict[str, Any]) -> dict[str, Any]:
 
     from .plan_profile import format_kp, parse_kp_meters
 
+    plan_points: list[list[float]] = []
+    raw_plan_items: list[tuple[float, float, float]] = []
+    for item in (inputs or {}).get("profile_points") or []:
+        if not isinstance(item, dict):
+            continue
+        st = as_float(item.get("station_m"))
+        px = as_float(item.get("plan_x_m"))
+        pz = as_float(item.get("plan_z_m"))
+        if (
+            st is not None
+            and px is not None
+            and pz is not None
+            and math.isfinite(px)
+            and math.isfinite(pz)
+        ):
+            raw_plan_items.append(
+                (round(max(0.0, min(total_length, st)), 2), round(px, 3), round(pz, 3))
+            )
+    if len(raw_plan_items) >= 2:
+        dedup_plan: list[tuple[float, float, float]] = []
+        for d, x, z in sorted(raw_plan_items, key=lambda pt: pt[0]):
+            if not dedup_plan or abs(d - dedup_plan[-1][0]) > 0.5:
+                dedup_plan.append((d, x, z))
+            else:
+                dedup_plan[-1] = (d, x, z)
+        if len(dedup_plan) >= 2:
+            plan_points = [[d, x, z] for d, x, z in dedup_plan]
+
     meta = inputs.get("section_meta") or {}
     start_kp_m = parse_kp_meters(meta.get("start_kp"))
     single_landmarks: list[dict[str, Any]] = []
@@ -634,6 +663,7 @@ def build_scene(inputs: dict[str, Any]) -> dict[str, Any]:
         "approximate_profile": approximate,
         "is_custom_equipment": has_custom_equipment,
         "profile_points": profile_points,
+        "plan_points": plan_points,
         "totals": totals,
         "generated_at": iso_z(utcnow()),
         "vertical_exaggeration": 3.0,
@@ -929,6 +959,8 @@ def build_project_scene(
     survey_section_count = 0
     equipment_section_count = 0
     global_profile_points: list[tuple[float, float]] = []
+    global_plan_points: list[tuple[float, float, float]] = []
+    prev_plan_end: tuple[float, float] | None = None
     boundary_xs: set[float] = set()
     segments: list[dict[str, Any]] = []
     equipment: list[dict[str, Any]] = []
@@ -950,11 +982,13 @@ def build_project_scene(
         boundary_xs.add(offset_m)
         boundary_xs.add(end_offset_m)
 
-        # Yerel kot profili
+        # Yerel kot profili ve (varsa) yatay kurp plan koordinatları
         raw_pts = inputs.get("profile_points")
         local_pts: list[tuple[float, float]] = []
+        local_plan_pts: list[tuple[float, float, float]] = []
         if isinstance(raw_pts, list) and raw_pts:
             parsed_pts: list[tuple[float, float]] = []
+            parsed_plan: list[tuple[float, float, float]] = []
             for item in raw_pts:
                 if not isinstance(item, dict):
                     continue
@@ -964,12 +998,51 @@ def build_project_scene(
                     continue
                 clamped_x = round(max(0.0, min(sec_len, sx)), 2)
                 parsed_pts.append((clamped_x, round(sy, 2)))
+                px_val = as_float(item.get("plan_x_m"))
+                pz_val = as_float(item.get("plan_z_m"))
+                if (
+                    px_val is not None
+                    and pz_val is not None
+                    and math.isfinite(px_val)
+                    and math.isfinite(pz_val)
+                ):
+                    parsed_plan.append((clamped_x, round(px_val, 3), round(pz_val, 3)))
             parsed_pts.sort(key=lambda pt: pt[0])
             for px, py in parsed_pts:
                 if not local_pts or abs(px - local_pts[-1][0]) > 0.5:
                     local_pts.append((px, py))
                 else:
                     local_pts[-1] = (px, py)
+            parsed_plan.sort(key=lambda pt: pt[0])
+            for pst, px_m, pz_m in parsed_plan:
+                if not local_plan_pts or abs(pst - local_plan_pts[-1][0]) > 0.5:
+                    local_plan_pts.append((pst, px_m, pz_m))
+                else:
+                    local_plan_pts[-1] = (pst, px_m, pz_m)
+        if len(local_plan_pts) >= 2:
+            p0_x, p0_z = local_plan_pts[0][1], local_plan_pts[0][2]
+            is_local_origin = abs(p0_x) < 1.0 and abs(p0_z) < 1.0
+            shift_x = (
+                (prev_plan_end[0] - p0_x)
+                if (prev_plan_end is not None and is_local_origin)
+                else 0.0
+            )
+            shift_z = (
+                (prev_plan_end[1] - p0_z)
+                if (prev_plan_end is not None and is_local_origin)
+                else 0.0
+            )
+            for pst, px_m, pz_m in local_plan_pts:
+                gd = round(offset_m + pst, 2)
+                sx_m = round(px_m + shift_x, 3)
+                sz_m = round(pz_m + shift_z, 3)
+                if not global_plan_points or abs(gd - global_plan_points[-1][0]) > 0.5:
+                    global_plan_points.append((gd, sx_m, sz_m))
+                else:
+                    global_plan_points[-1] = (gd, sx_m, sz_m)
+            prev_plan_end = (global_plan_points[-1][1], global_plan_points[-1][2])
+        elif prev_plan_end is not None:
+            prev_plan_end = (prev_plan_end[0] + sec_len, prev_plan_end[1])
         has_local_survey = len(local_pts) >= 2
         if has_local_survey:
             survey_section_count += 1
@@ -1375,6 +1448,20 @@ def build_project_scene(
     pressures = [
         seg["pressure_bar"] for seg in segments if isinstance(seg.get("pressure_bar"), (int, float))
     ]
+    thinned_plan_points: list[list[float]] = []
+    if len(global_plan_points) >= 2:
+        if len(global_plan_points) <= 450:
+            thinned_plan_points = [[d, x, z] for d, x, z in global_plan_points]
+        else:
+            step = (len(global_plan_points) - 1) / 449.0
+            idxs = sorted(
+                {0, len(global_plan_points) - 1, *(int(round(i * step)) for i in range(450))}
+            )
+            thinned_plan_points = [
+                [global_plan_points[i][0], global_plan_points[i][1], global_plan_points[i][2]]
+                for i in idxs
+            ]
+
     payload: dict[str, Any] = {
         "project_id": project.id,
         "project_name": project.name,
@@ -1384,6 +1471,7 @@ def build_project_scene(
         "segments": segments,
         "equipment": equipment,
         "profile_points": [[pt[0], pt[1]] for pt in thinned_profile],
+        "plan_points": thinned_plan_points,
         "landmarks": landmarks,
         "start_kp_m": origin_kp_m,
         "is_survey_profile": all_survey_profile,

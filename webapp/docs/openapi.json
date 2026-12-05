@@ -1007,6 +1007,14 @@
               }
             ],
             "title": "Wall Thickness Mm"
+          },
+          "wt_segments": {
+            "items": {
+              "$ref": "#/components/schemas/SectionWallSegmentIn"
+            },
+            "maxItems": 64,
+            "title": "Wt Segments",
+            "type": "array"
           }
         },
         "required": [
@@ -2532,6 +2540,28 @@
             "title": "Elevation M",
             "type": "number"
           },
+          "plan_x_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan X M"
+          },
+          "plan_z_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Z M"
+          },
           "station_m": {
             "maximum": 1000000.0,
             "minimum": 0.0,
@@ -2544,6 +2574,35 @@
           "elevation_m"
         ],
         "title": "SectionProfilePointIn",
+        "type": "object"
+      },
+      "SectionWallSegmentIn": {
+        "properties": {
+          "end_kp_m": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "End Kp M",
+            "type": "number"
+          },
+          "start_kp_m": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Start Kp M",
+            "type": "number"
+          },
+          "wall_thickness_mm": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 200.0,
+            "title": "Wall Thickness Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_kp_m",
+          "end_kp_m",
+          "wall_thickness_mm"
+        ],
+        "title": "SectionWallSegmentIn",
         "type": "object"
       },
       "SessionCreate": {

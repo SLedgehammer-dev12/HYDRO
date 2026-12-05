@@ -640,6 +640,14 @@ export interface SectionMeta {
 export interface ProfilePointItem {
   station_m: number;
   elevation_m: number;
+  plan_x_m?: number | null;
+  plan_z_m?: number | null;
+}
+
+export interface WallSegmentItem {
+  start_kp_m: number;
+  end_kp_m: number;
+  wall_thickness_mm: number;
 }
 
 export interface SectionLandmarkItem {
@@ -681,6 +689,7 @@ export interface DraftSectionItem {
   continuity_note: string;
   source_file?: string;
   profile_points?: ProfilePointItem[];
+  wt_segments?: WallSegmentItem[];
   landmarks?: SectionLandmarkItem[];
 }
 
@@ -940,7 +949,14 @@ export interface PlanProfileScanResponse {
     material_grade: string;
     smys_mpa: number | null;
   };
-  profile_points: Array<{ kp: string; station_m: number; elevation_m: number }>;
+  profile_points: Array<{
+    kp: string;
+    station_m: number;
+    elevation_m: number;
+    plan_x_m?: number | null;
+    plan_z_m?: number | null;
+  }>;
+  horizontal_curves_count?: number;
   draft_sections: DraftSectionItem[];
   continuity_ok: boolean;
   continuity_issues: string[];
