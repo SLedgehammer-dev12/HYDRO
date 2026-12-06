@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.9.4 (What's New)
+# Neler Yeni — HYDRO v2.9.5 (What's New)
 
-**Sürüm:** `v2.9.4` (`hidrostatik-test-v2.9.4`)  
-**Tarih:** 2026-12-05
+**Sürüm:** `v2.9.5` (`hidrostatik-test-v2.9.5`)  
+**Tarih:** 2026-12-06
+
+---
+
+### v2.9.5 Öne Çıkanlar
+- **Detaylı Plan-Profil vs Hidrostatik Test Profili Kesin Ayrımı:** Jeolojik Etüt, Kazı Sınıfı, Özdirenç ve SOME kurp sinyalleriyle Detaylı Plan-Profil paftaları artık çoklu yüklemede dosya başına ayrı test bölümü üretmez; `0` test bölümü + `1` tam Ana Güzergâh kaydedilir. Hidrostatik Test Profili paftalarında ise bölüm KP sınırlarına dokunulmadan gerçek test bölümleri çıkarılır.
+- **2D/3D Hibrit Güzergâh Görünümü:** Test raporları geldikçe tam boru hattı 2D/3D sahnede görünmeye devam eder; gelen bölümler gerçek KP konumlarına işlenir, test edilmeyen kısımlar "Test Bekliyor" olarak gösterilir ve toplam başlangıç–bitiş KP kapsamı kontrol edilir.
+- **DWG `Eğik Mesafe (EM)` Önceliği & `code 331` Düzeltmesi:** DXF/DWG paftalarda Eğik Mesafe önceliklendirildi ve bozuk sort handle içeren DWG dosyaları için `--minimal` kurtarma eklendi.
 
 ---
 

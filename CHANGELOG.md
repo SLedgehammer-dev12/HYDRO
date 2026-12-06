@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.9.5 - 2026-12-06
+
+### Added & Changed
+
+- **Çok-Sinyalli Pafta Sınıflandırma & Detaylı Plan-Profil / Hidrostatik Test Profili Ayrımı (`plan_profile.py`, `kp.ts`, `PlanProfilePanel.tsx`, `PlanProfileScanModal.tsx`)**:
+  - `Jeolojik Etüt`, `Kazı Sınıfı`, `Zemin Özgül Direnci`, `SOME / Yatay Kurp` ve çok bantlı profil tablosu sinyalleri ile `Hidrostatik Test Profili`, `Hs/He/Hmax/Hmin`, `Section N` ve `EM/YM` sinyallerini puanlayan `_score_sheet_kind` eklendi; manuel mod seçimi her zaman kesin öncelikli kılındı.
+  - Detaylı Plan-Profil paftalarında dosya başına sahte test bölümü (`K-01..K-N`) üretimi kaldırıldı (`draft_sections = []`, `0` test bölümü, `1` tam Ana Güzergâh); çoklu dosya birleştirmede tek dosyalık sahte pozitifin tüm paketi `create_sections` moduna çevirmesi engellendi.
+  - Hidrostatik Test Profili modunda `_auto_split_spans` devre dışı bırakıldı (gerçek KP sınırları korunur); vektör/CAD hidrostatik PDF'leri (Kağızman A0, Didim) önce vektör/CAD ayrıştırıcısından geçer.
+- **2D/3D Hibrit Ana Güzergâh + Test Bölümü Overlay Sahnesi (`scene.py`)**:
+  - Projede `master_alignment` kayıtlıyken test raporları/bölümleri geldikçe tam hat görünmeye devam eder (`_overlay_sections_on_master_alignment`); gelen bölümler gerçek KP aralıklarına işlenir, kalan kısımlar `"Test Bekliyor"` (`pending`) segmenti olarak gösterilir ve `master_coverage` ile başlangıç–bitiş KP kapsam kontrolü yapılır.
+
+### Fixed
+
+- **DXF/DWG `Eğik Mesafe (EM)` Önceliği ve `code 331` Kurtarma (`plan_profile.py`)**:
+  - DXF KP bandı seçiminde `EĞİK MESAFE (EM)` bandı `YATAY MESAFE (YM)` bandına göre önceliklendirildi; bozuk sort handle (`code 331`) içeren DWG paftaları için `dwg2dxf --minimal` yedek dönüşümü eklendi (`BTE-TMK-KGZ-PL-MEC-DWG-0002.dwg`).
+  - Düşey tablo başlığı (`HİDROSTATİK TEST BÖLÜM NO`) kaynaklı sahte `BÖLÜM 50/16/13` eşleşmeleri engellendi.
+
 ## 2.9.4 - 2026-12-05
 
 ### Added & Changed
