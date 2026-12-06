@@ -194,13 +194,15 @@ def test_real_vector_alignment_sheet_0_4000() -> None:
     with pdf_path.open("rb") as f:
         res = pp.scan_plan_profile_upload(file_name=pdf_path.name, stream=f)
     assert res["extraction_method"] == "pdf-vector-band"
+    assert res["detected_sheet_kind"] == "detailed_plan_profile"
+    assert res["recommended_commit_mode"] == "master_alignment_only"
+    assert res["draft_sections"] == []
     assert res["elevation_point_count"] >= 150
     assert res["horizontal_curves_count"] >= 4
-    draft = res["draft_sections"][0]
-    assert len(draft["wt_segments"]) >= 3
+    assert len(res["wt_segments"]) >= 3
     assert any(
         pt.get("plan_x_m") is not None and abs(float(pt["plan_z_m"])) > 50.0
-        for pt in draft["profile_points"]
+        for pt in res["profile_points"]
     )
 
 

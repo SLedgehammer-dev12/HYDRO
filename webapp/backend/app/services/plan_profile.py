@@ -160,8 +160,8 @@ _GRADE_SMYS_MAP: dict[str, tuple[str, float]] = {
 }
 
 _SINGLE_SECTION_TEXT_RE = re.compile(
-    r"(?:(?:TEST\s*)?(?:BOLUM(?:U)?|KESI[MT]|SECTION)\s*(?:NO\.?|NUMARASI)?\s*[:=#-]?\s*([o0-9]{1,3}[a-z]?)\b"
-    r"|\b([o0-9]{1,3}[a-z]?)\s*\.\s*(?:TEST\s*)?(?:BOLUM(?:U)?|KESI[MT]|SECTION)\b"
+    r"(?:(?:TEST[ \t]*)?(?:BOLUM(?:U)?|KESI[MT]|SECTION)[ \t]*(?:NO\.?|NUMARASI)?[ \t]*[:=#-]?[ \t]*([o0-9]{1,3}[a-z]?)\b"
+    r"|\b([o0-9]{1,3}[a-z]?)[ \t]*\.[ \t]*(?:TEST[ \t]*)?(?:BOLUM(?:U)?|KESI[MT]|SECTION)\b"
     r"|\b(K-\d{1,3}|S-\d{1,3})\b)",
     re.IGNORECASE,
 )
@@ -2181,6 +2181,7 @@ def _extract_dxf_plan_profile(
     max_section_length_m: float,
     max_elevation_diff_m: float | None,
     file_name: str | None = None,
+    profile_mode: str = "auto",
 ) -> dict[str, Any]:
     """DXF (veya dwg2dxf ile çevrilmiş DWG) paftasından KP, zemin kotu ve taslak kesitleri çıkarır."""
     try:
@@ -2336,14 +2337,26 @@ def _extract_dxf_plan_profile(
         for x, y, km_m in kp_candidates:
             by_y[round(y / 25.0) * 25].append((x, y, km_m))
         max_kp_band_len = max(len(b) for b in by_y.values())
-        candidate_bands = [b for b in by_y.values() if len(b) >= 0.9 * max_kp_band_len]
-        kp_longest = max(
-            candidate_bands,
-            key=lambda b: (
-                sum(1 for _, _, km_m in b if abs(km_m % 20.0) < 0.05),
-                len(b),
-            ),
-        )
+        candidate_bands = [b for b in by_y.values() if len(b) >= 0.75 * max_kp_band_len]
+
+        def _dxf_kp_band_score(band: list[tuple[float, float, float]]) -> tuple[int, int, int]:
+            band_y = statistics.median([y for _, y, _ in band])
+            label_bonus = 0
+            for _ix, iy, itxt, _ in items:
+                if abs(iy - band_y) > 45.0:
+                    continue
+                folded_lbl = dossier_service.fold_tr(itxt)
+                if (
+                    ("egik" in folded_lbl or "boru boyu" in folded_lbl or "slope" in folded_lbl)
+                    and "ara" not in folded_lbl
+                ):
+                    label_bonus = max(label_bonus, 1000)
+                elif "yatay" in folded_lbl and "ara" not in folded_lbl and label_bonus == 0:
+                    label_bonus = -200
+            grid_hits = sum(1 for _, _, km_m in band if abs(km_m % 20.0) < 0.05)
+            return (label_bonus, grid_hits, len(band))
+
+        kp_longest = max(candidate_bands, key=_dxf_kp_band_score)
         l_min_kp = min(km_m for _, _, km_m in kp_longest)
         l_max_kp = max(km_m for _, _, km_m in kp_longest)
         disjoint_bands = sum(
@@ -2619,15 +2632,20 @@ def _extract_dxf_plan_profile(
             strategy = "explicit"
             spans = [(single_lbl, sorted_stations[0], sorted_stations[-1])]
 
-    # Öncelik 3: Otomatik uzunluk bölmesi
+    # Öncelik 3: Hidrostatik Test Profili modunda KP sınırlarıyla oynama; diğer modlarda otomatik bölme
     if not spans:
-        strategy = "auto_split"
-        spans, warnings = _auto_split_spans(
-            sorted_stations=sorted_stations,
-            profile_points=profile_points,
-            max_len=max_len,
-            max_elev_diff=max_elev_diff,
-        )
+        if (profile_mode or "auto").strip().lower() == "hydrotest_section_profile" and len(sorted_stations) >= 2:
+            strategy = "explicit"
+            fallback_lbl = Path(file_name).stem if file_name else "BÖLÜM 1"
+            spans = [(fallback_lbl, sorted_stations[0], sorted_stations[-1])]
+        else:
+            strategy = "auto_split"
+            spans, warnings = _auto_split_spans(
+                sorted_stations=sorted_stations,
+                profile_points=profile_points,
+                max_len=max_len,
+                max_elev_diff=max_elev_diff,
+            )
 
     res = _assemble_scan_response(
         strategy=strategy,
@@ -2673,6 +2691,7 @@ def _extract_dxf_plan_profile(
         res["warnings"].append(
             "Pafta Anahtar Plan / İndeks paftası görünüyor; zemin profil kotları yer almıyor."
         )
+    res["_classification_text"] = full_text
     return res
 
 
@@ -2726,9 +2745,115 @@ def _extract_pdf_text_fitz(pdf_path: str) -> list[str] | None:
 _MISSING_DP_WARNING = "Paftada tasarım basıncı (DP) bulunamadı; kesit kaydı öncesi tasarım basıncını manuel olarak girin."
 
 
+_PLAN_GEOLOGY_RE = re.compile(
+    r"\b(?:JEOLOJIK\s+ETUT|JEOLOJI|KAZI\s+SINIFI|OZGUL\s+DIRENC|OZDIRENC|ZEMIN\s+SINIFI|FORMASYON)\b",
+    re.IGNORECASE,
+)
+_PLAN_CURVE_RE = re.compile(
+    r"\b(?:SOME|KURP\s+TABLOSU|SAPMA\s+ACISI|YATAY\s+KURP|YARICAP)\b",
+    re.IGNORECASE,
+)
+_PLAN_ROW_RE = re.compile(
+    r"\b(?:ISTIMLAK|KAMULASTIRMA|KATODIK\s+KORUMA|KORUMA\s+BANDI)\b",
+    re.IGNORECASE,
+)
+_PLAN_FILENAME_RE = re.compile(
+    r"(?:-PPL-|PLAN[\s_-]*PROFIL|\b\d{1,3}[_+]\d{1,4}\b|\b\d{4,5}-\d{4,5}\b)",
+    re.IGNORECASE,
+)
+_HYDRO_TITLE_RE = re.compile(
+    r"(?:HIDROSTATIK\s+TEST\s+(?:AKTIVITESI\s+)?PROFILI|HYDROSTATIC\s+TEST\s+(?:SECTION\s+)?PROFILE|TEST\s+SECTION\s+PROFILE|\bH\.?\s*TEST\b)",
+    re.IGNORECASE,
+)
+_HYDRO_CALLOUT_ELEV_RE = re.compile(
+    r"\b(Hs|He|Hmax|Hmin)\s*[:=]\s*[+-]?\d",
+    re.IGNORECASE,
+)
+_HYDRO_EM_YM_RE = re.compile(r"\bEM\s*[:=]\s*\d+\+\d+", re.IGNORECASE)
+_HYDRO_YM_RE = re.compile(r"\bYM\s*[:=]\s*\d+\+\d+", re.IGNORECASE)
+_HYDRO_FILENAME_RE = re.compile(
+    r"(?:HIDROSTATIK|HYDROTEST|H\.?\s*TEST|TEST[\s_-]*PROFIL|SECTION[\s_-]*\d+)",
+    re.IGNORECASE,
+)
+
+
+def _score_sheet_kind(
+    parsed: dict[str, Any],
+    *,
+    raw_text: str = "",
+    file_name: str = "",
+) -> dict[str, Any]:
+    """Pafta içeriğinden Detaylı Plan-Profil vs Hidrostatik Test Profili skorlarını hesaplar."""
+    combined_raw = "\n".join(
+        chunk for chunk in (raw_text, str(parsed.get("_classification_text") or "")) if chunk
+    )
+    folded = dossier_service.fold_tr(combined_raw)
+    fname_folded = dossier_service.fold_tr(file_name or str(parsed.get("file_name") or ""))
+    method = str(parsed.get("extraction_method") or "")
+    strategy = str(parsed.get("strategy") or "")
+    drafts = parsed.get("draft_sections") or []
+
+    plan_score = 0
+    hydro_score = 0
+    plan_signals: list[str] = []
+    hydro_signals: list[str] = []
+
+    if _PLAN_GEOLOGY_RE.search(folded):
+        plan_score += 4
+        plan_signals.append("geology_or_excavation_band")
+    if _PLAN_CURVE_RE.search(folded) or bool(parsed.get("horizontal_curves")):
+        plan_score += 3
+        plan_signals.append("some_or_horizontal_curve")
+    has_ground_band = ("zemin kotu" in folded or "arazi kotu" in folded or "zemin" in folded)
+    has_dist_band = any(
+        tok in folded for tok in ("ara mesafe", "boru ust kotu", "egik mesafe", "yatay mesafe")
+    )
+    if has_ground_band and has_dist_band:
+        plan_score += 2
+        plan_signals.append("multi_band_profile_table")
+    if (
+        "plan-profil" in folded
+        or "plan profil" in folded
+        or "plan ve profil" in folded
+        or _PLAN_FILENAME_RE.search(fname_folded)
+    ):
+        plan_score += 2
+        plan_signals.append("plan_profile_title_or_filename")
+    if _PLAN_ROW_RE.search(folded):
+        plan_score += 1
+        plan_signals.append("corridor_or_cp_band")
+
+    if method == "ocr-hydrotest-profile" or _HYDRO_TITLE_RE.search(folded):
+        hydro_score += 5
+        hydro_signals.append("hydrotest_profile_banner")
+    callout_keys = {m.group(1).lower() for m in _HYDRO_CALLOUT_ELEV_RE.finditer(combined_raw)}
+    if len(callout_keys) >= 2:
+        hydro_score += 4
+        hydro_signals.append("hs_he_hmax_hmin_callouts")
+    if strategy == "cad_profile" or (strategy == "explicit" and len(drafts) >= 2):
+        hydro_score += 4
+        hydro_signals.append("explicit_multi_section_structure")
+    if _HYDRO_EM_YM_RE.search(combined_raw) and _HYDRO_YM_RE.search(combined_raw):
+        hydro_score += 3
+        hydro_signals.append("em_ym_callout_pair")
+    elif _HYDRO_FILENAME_RE.search(fname_folded):
+        hydro_score += 3
+        hydro_signals.append("hydrotest_filename")
+
+    return {
+        "plan_score": plan_score,
+        "hydro_score": hydro_score,
+        "plan_signals": plan_signals,
+        "hydro_signals": hydro_signals,
+    }
+
+
 def _classify_sheet_kind(
     parsed: dict[str, Any],
     profile_mode: str = "auto",
+    *,
+    raw_text: str = "",
+    file_name: str = "",
 ) -> tuple[str, str]:
     """Classify parsed plan-profile output into Mod 1 (master alignment) vs Mod 2 (hydrotest sections)."""
     norm_mode = (profile_mode or "auto").strip().lower()
@@ -2737,36 +2862,95 @@ def _classify_sheet_kind(
     if norm_mode == "hydrotest_section_profile":
         return ("hydrotest_section_profile", "create_sections")
 
+    scores = _score_sheet_kind(parsed, raw_text=raw_text, file_name=file_name)
+    parsed["sheet_classification"] = scores
+    plan_score = int(scores["plan_score"])
+    hydro_score = int(scores["hydro_score"])
     method = str(parsed.get("extraction_method") or "")
     strategy = str(parsed.get("strategy") or "")
-    if method == "ocr-hydrotest-profile" or strategy in {"cad_profile", "explicit"}:
+    drafts = parsed.get("draft_sections") or []
+
+    if hydro_score >= 5 and hydro_score > plan_score:
         return ("hydrotest_section_profile", "create_sections")
-    if strategy == "auto_split" and method in {
-        "pdf-vector-band",
-        "dxf-ezdxf",
-        "dwg-libredwg-ezdxf",
-        "text-layer",
-        "pdf-text-layer",
-    }:
+    if plan_score >= 3 and plan_score >= hydro_score:
         return ("detailed_plan_profile", "master_alignment_only")
-    return ("hydrotest_section_profile", "create_sections")
+    if method == "ocr-hydrotest-profile" or strategy == "cad_profile" or (
+        strategy == "explicit" and len(drafts) >= 2
+    ):
+        return ("hydrotest_section_profile", "create_sections")
+    if strategy == "explicit" and plan_score < 4:
+        return ("hydrotest_section_profile", "create_sections")
+    # Belirsiz / tekil plan-profil fallback: güvenli varsayılan olarak sahte bölüm üretme
+    return ("detailed_plan_profile", "master_alignment_only")
 
 
 def _warn_missing_design_pressure(
-    parsed: dict[str, Any], *, profile_mode: str = "auto"
+    parsed: dict[str, Any],
+    *,
+    profile_mode: str = "auto",
+    raw_text: str = "",
+    file_name: str = "",
 ) -> dict[str, Any]:
     """Append missing-DP warning and attach Mod 1 / Mod 2 sheet classification metadata."""
     drafts = parsed.get("draft_sections") or []
     pipe_meta = parsed.get("pipe_meta") or {}
+    sheet_kind, commit_mode = _classify_sheet_kind(
+        parsed,
+        profile_mode,
+        raw_text=raw_text,
+        file_name=file_name,
+    )
+    if "sheet_classification" not in parsed:
+        parsed["sheet_classification"] = _score_sheet_kind(
+            parsed, raw_text=raw_text, file_name=file_name
+        )
+    parsed.pop("_classification_text", None)
+
     if (
-        drafts
+        (drafts or parsed.get("profile_points"))
         and pipe_meta.get("design_pressure_bar") is None
         and all(ds.get("design_pressure_bar") is None for ds in drafts)
     ):
         warnings = parsed.setdefault("warnings", [])
         if _MISSING_DP_WARNING not in warnings:
             warnings.append(_MISSING_DP_WARNING)
-    sheet_kind, commit_mode = _classify_sheet_kind(parsed, profile_mode)
+
+    if sheet_kind == "detailed_plan_profile":
+        # Detaylı Plan-Profil paftalarında dosya başına sahte test bölümü üretilmez;
+        # yalnız başlangıç–bitiş EM KP ve 2D/3D Ana Güzergâh (master alignment) korunur.
+        parsed["draft_sections"] = []
+        parsed["section_count"] = 0
+    elif sheet_kind == "hydrotest_section_profile" and parsed.get("strategy") == "auto_split":
+        # Hidrostatik Test Profili modunda otomatik 12 km bölmesi yapılmaz;
+        # pafta tek bölümse kendi gerçek KP sınırları korunur.
+        if len(drafts) > 1:
+            first_d = drafts[0]
+            last_d = drafts[-1]
+            start_m = float(first_d.get("start_m") or 0.0)
+            end_m = float(last_d.get("end_m") or start_m)
+            all_pts = parsed.get("profile_points") or []
+            elevs = [float(p["elevation_m"]) for p in all_pts if p.get("elevation_m") is not None]
+            lbl = _extract_single_section_label(raw_text, file_name) or (
+                Path(file_name).stem if file_name else "BÖLÜM 1"
+            )
+            merged_single = {
+                **first_d,
+                "section_no": lbl,
+                "start_kp": str(first_d.get("start_kp") or format_kp(start_m)),
+                "end_kp": str(last_d.get("end_kp") or format_kp(end_m)),
+                "start_m": round(start_m, 2),
+                "end_m": round(end_m, 2),
+                "length_m": round(max(0.0, end_m - start_m), 2),
+                "start_elevation_m": elevs[0] if elevs else first_d.get("start_elevation_m"),
+                "end_elevation_m": elevs[-1] if elevs else last_d.get("end_elevation_m"),
+                "highest_elevation_m": round(max(elevs), 1) if elevs else first_d.get("highest_elevation_m"),
+                "lowest_elevation_m": round(min(elevs), 1) if elevs else first_d.get("lowest_elevation_m"),
+                "description": f"Hidrostatik Test Bölümü {lbl} (KP {first_d.get('start_kp')} – {last_d.get('end_kp')})",
+            }
+            parsed["draft_sections"] = [merged_single]
+            parsed["section_count"] = 1
+            parsed["strategy"] = "explicit"
+
     parsed["detected_sheet_kind"] = sheet_kind
     parsed["recommended_commit_mode"] = commit_mode
     return parsed
@@ -3270,16 +3454,48 @@ def scan_plan_profile_upload(
                 target_dxf = tmp_path
                 method = "dxf-ezdxf"
 
-            parsed = _extract_dxf_plan_profile(
-                target_dxf,
-                max_section_length_m=max_section_length_m,
-                max_elevation_diff_m=max_elevation_diff_m,
-                file_name=safe_name,
-            )
+            try:
+                parsed = _extract_dxf_plan_profile(
+                    target_dxf,
+                    max_section_length_m=max_section_length_m,
+                    max_elevation_diff_m=max_elevation_diff_m,
+                    file_name=safe_name,
+                    profile_mode=safe_mode,
+                )
+            except AppError as cad_err:
+                if ext == ".dwg" and cad_err.code == "cad_parse_error":
+                    # Hydrostatik Test Section yaklaşımı: bozuk sort handle / BLKREFS için --minimal fallback
+                    proc_min = subprocess.run(
+                        [dwg2dxf, "--minimal", "-y", "-o", dxf_tmp_path, tmp_path],
+                        capture_output=True,
+                        text=True,
+                        timeout=dwg_timeout,
+                    )
+                    if (
+                        proc_min.returncode == 0
+                        and dxf_tmp_path
+                        and os.path.isfile(dxf_tmp_path)
+                        and os.path.getsize(dxf_tmp_path) > 0
+                    ):
+                        parsed = _extract_dxf_plan_profile(
+                            dxf_tmp_path,
+                            max_section_length_m=max_section_length_m,
+                            max_elevation_diff_m=max_elevation_diff_m,
+                            file_name=safe_name,
+                            profile_mode=safe_mode,
+                        )
+                    else:
+                        raise
+                else:
+                    raise
             parsed["file_name"] = safe_name
             parsed["page_count"] = 1
             parsed["extraction_method"] = method
-            return _warn_missing_design_pressure(parsed, profile_mode=safe_mode)
+            return _warn_missing_design_pressure(
+                parsed,
+                profile_mode=safe_mode,
+                file_name=safe_name,
+            )
         finally:
             for p in (tmp_path, dxf_tmp_path):
                 if p:
@@ -3302,13 +3518,24 @@ def scan_plan_profile_upload(
                 max_elevation_diff_m=max_elevation_diff_m,
             )
             if sideways_parsed is not None:
-                return _warn_missing_design_pressure(sideways_parsed, profile_mode=safe_mode)
+                return _warn_missing_design_pressure(
+                    sideways_parsed,
+                    profile_mode=safe_mode,
+                    file_name=safe_name,
+                )
 
+        fitz_pages = (
+            _extract_pdf_text_fitz(tmp_path)
+            if ext == ".pdf" and extract_text is _DEFAULT_EXTRACT_TEXT
+            else None
+        )
         if (
             ext == ".pdf"
             and safe_mode == "hydrotest_section_profile"
+            and fitz_pages is None
             and extract_text is _DEFAULT_EXTRACT_TEXT
         ):
+            # Taranmış (metin katmansız) Hidrostatik Test Profili PDF'i: doğrudan çok sayfalı OCR motoruna yönlendir
             forced_scanned = _try_scanned_profile_fallback(
                 tmp_path,
                 ext,
@@ -3324,13 +3551,12 @@ def scan_plan_profile_upload(
                     forced_scanned["page_count"] = (
                         len(forced_scanned.get("draft_sections") or []) or 1
                     )
-                return _warn_missing_design_pressure(forced_scanned, profile_mode=safe_mode)
+                return _warn_missing_design_pressure(
+                    forced_scanned,
+                    profile_mode=safe_mode,
+                    file_name=safe_name,
+                )
 
-        fitz_pages = (
-            _extract_pdf_text_fitz(tmp_path)
-            if ext == ".pdf" and extract_text is _DEFAULT_EXTRACT_TEXT
-            else None
-        )
         if fitz_pages is not None:
             pages = []
             page_count = len(fitz_pages)
@@ -3440,7 +3666,14 @@ def scan_plan_profile_upload(
             cad_parsed is None
             and vector_parsed is None
             and extract_text is _DEFAULT_EXTRACT_TEXT
-            and (text_parsed.get("elevation_point_count", 0) < 2 or raster_ocr_error is not None)
+            and (
+                text_parsed.get("elevation_point_count", 0) < 2
+                or raster_ocr_error is not None
+                or (
+                    safe_mode == "hydrotest_section_profile"
+                    and text_parsed.get("strategy") not in {"cad_profile", "explicit"}
+                )
+            )
         ):
             scanned_parsed = _try_scanned_profile_fallback(
                 tmp_path,
@@ -3480,7 +3713,12 @@ def scan_plan_profile_upload(
         parsed["detected_project_name"] = dossier_service.extract_project_name_from_text(
             full_text, max_lines=None
         )
-    return _warn_missing_design_pressure(parsed, profile_mode=safe_mode)
+    return _warn_missing_design_pressure(
+        parsed,
+        profile_mode=safe_mode,
+        raw_text=full_text,
+        file_name=safe_name,
+    )
 
 
 def _normalize_alignment_points(

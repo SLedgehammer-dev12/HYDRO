@@ -154,7 +154,7 @@ export function PlanProfileScanModal({
       mergedScan,
       drafts,
       masterAlignment: mergedAlignment,
-    } = mergePlanProfileScans(results, rawSections);
+    } = mergePlanProfileScans(results, rawSections, profileMode);
     setScanResult(mergedScan);
     setEditableDrafts(drafts);
     setMasterAlignment(mergedAlignment);
@@ -486,32 +486,19 @@ export function PlanProfileScanModal({
             {scanResult.detected_sheet_kind === "detailed_plan_profile" ? (
               <InlineNotice
                 tone="info"
-                title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh Referansı)"
+                title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh · 0 Test Bölümü)"
               >
-                <div className="space-y-1.5 text-[11px]">
-                  <p>
-                    Güzergâh kotları, kurplar ve et kalınlıkları projenin Ana Güzergâh Referansına
-                    kaydedilir; test raporları yüklendikçe KP ve yükseklikler otomatik doğrulanır.
-                  </p>
-                  <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
-                    <input
-                      type="checkbox"
-                      checked={commitMode === "create_sections"}
-                      onChange={(e) =>
-                        setCommitMode(
-                          e.target.checked ? "create_sections" : "master_alignment_only",
-                        )
-                      }
-                      className="h-3.5 w-3.5 accent-[var(--primary)]"
-                    />
-                    Otomatik taslak kesit (section) de üret ({editableDrafts.length} adet)
-                  </label>
-                </div>
+                <p className="text-[11px]">
+                  Paftalar tek bir sürekli boru hattı ({scanResult.min_kp} → {scanResult.max_kp})
+                  olarak Ana Güzergâh Referansına kaydedilir. Başlangıçta otomatik test bölümü
+                  üretilmez; test raporları yüklendikçe veya manuel eklendikçe bölümler bu tam 2D/3D
+                  hattın üzerine işlenir.
+                </p>
               </InlineNotice>
             ) : scanResult.detected_sheet_kind === "hydrotest_section_profile" ? (
               <InlineNotice tone="info" title="Mod 2: Hidrostatik Test Profil Paftası">
-                Test bölümleri ve yükseklik değerleri paftadan çıkarıldı; Ana Güzergâh Referansı da
-                projeye kaydedilecek.
+                Test bölümleri gerçek KP sınırlarıyla (değiştirilmeden) paftadan çıkarıldı; Ana
+                Güzergâh Referansı da projeye kaydedilecek.
               </InlineNotice>
             ) : null}
 
@@ -521,6 +508,7 @@ export function PlanProfileScanModal({
               </InlineNotice>
             ) : null}
 
+            {commitMode === "create_sections" ? (
             <div
               role="region"
               aria-label="Üretilen Taslak Kesitler Tablosu"
@@ -625,6 +613,7 @@ export function PlanProfileScanModal({
                 </tbody>
               </table>
             </div>
+            ) : null}
           </div>
         ) : null}
       </div>

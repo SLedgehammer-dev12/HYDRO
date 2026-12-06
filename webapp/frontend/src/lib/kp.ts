@@ -656,6 +656,7 @@ function normalizeSectionKey(raw: string): string {
 export function mergePlanProfileScans(
   scans: PlanProfileScanResponse[],
   existingSessions: SessionListItem[] = [],
+  requestedMode: "auto" | "detailed_plan_profile" | "hydrotest_section_profile" = "auto",
 ): {
   mergedScan: PlanProfileScanResponse;
   drafts: DraftSectionItem[];
@@ -954,21 +955,39 @@ export function mergePlanProfileScans(
   const detectedSheetKinds = scans
     .map((s) => s.detected_sheet_kind)
     .filter((k): k is "detailed_plan_profile" | "hydrotest_section_profile" => Boolean(k));
-  const detectedSheetKind: "detailed_plan_profile" | "hydrotest_section_profile" =
-    detectedSheetKinds.includes("hydrotest_section_profile")
-      ? "hydrotest_section_profile"
-      : detectedSheetKinds.includes("detailed_plan_profile")
-        ? "detailed_plan_profile"
-        : strategy === "cad_profile" || strategy === "explicit"
-          ? "hydrotest_section_profile"
-          : "detailed_plan_profile";
+  const planKindCount = detectedSheetKinds.filter((k) => k === "detailed_plan_profile").length;
+  const hydroKindCount = detectedSheetKinds.filter((k) => k === "hydrotest_section_profile").length;
+
+  let detectedSheetKind: "detailed_plan_profile" | "hydrotest_section_profile";
+  if (requestedMode === "detailed_plan_profile") {
+    detectedSheetKind = "detailed_plan_profile";
+  } else if (requestedMode === "hydrotest_section_profile") {
+    detectedSheetKind = "hydrotest_section_profile";
+  } else if (planKindCount > 0 && hydroKindCount > 0) {
+    detectedSheetKind =
+      planKindCount >= hydroKindCount ? "detailed_plan_profile" : "hydrotest_section_profile";
+    warnings.push(
+      `Yüklenen paftalar arasında ${planKindCount} Detaylı Plan-Profil ve ${hydroKindCount} Hidrostatik Test Profili algılandı; çoğunluk türü (${
+        detectedSheetKind === "detailed_plan_profile"
+          ? "Detaylı Plan-Profil"
+          : "Hidrostatik Test Profili"
+      }) uygulandı. Farklı bir davranış için modu manuel seçebilirsiniz.`,
+    );
+  } else if (hydroKindCount > 0) {
+    detectedSheetKind = "hydrotest_section_profile";
+  } else if (planKindCount > 0) {
+    detectedSheetKind = "detailed_plan_profile";
+  } else {
+    detectedSheetKind =
+      strategy === "cad_profile" || strategy === "explicit"
+        ? "hydrotest_section_profile"
+        : "detailed_plan_profile";
+  }
 
   const recommendedCommitMode: PlanProfileCommitMode =
-    scans.length === 1 && scans[0].recommended_commit_mode
-      ? scans[0].recommended_commit_mode
-      : detectedSheetKind === "detailed_plan_profile"
-        ? "master_alignment_only"
-        : "create_sections";
+    detectedSheetKind === "detailed_plan_profile" ? "master_alignment_only" : "create_sections";
+  const finalDrafts: DraftSectionItem[] =
+    detectedSheetKind === "detailed_plan_profile" ? [] : drafts;
 
   const alignmentPoints = (() => {
     if (mergedPoints.length <= 2000) return mergedPoints;
@@ -994,16 +1013,41 @@ export function mergePlanProfileScans(
       span_m: lm.span_m ?? null,
     }));
 
+  const scanMinKps = scans
+    .map((s) => parseKpMeters(s.min_kp))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const scanMaxKps = scans
+    .map((s) => parseKpMeters(s.max_kp))
+    .filter((v): v is number => v !== null && Number.isFinite(v));
   const minPointKp = mergedPoints.length ? mergedPoints[0].station_m : null;
   const maxPointKp = mergedPoints.length ? mergedPoints[mergedPoints.length - 1].station_m : null;
+
+  const overallMinCandidates = [
+    ...(finalDrafts.length ? [minM] : []),
+    ...(minPointKp !== null ? [minPointKp] : []),
+    ...scanMinKps,
+  ];
+  const overallMaxCandidates = [
+    ...(finalDrafts.length ? [maxM] : []),
+    ...(maxPointKp !== null ? [maxPointKp] : []),
+    ...scanMaxKps,
+  ];
+  const overallMinM = overallMinCandidates.length ? Math.min(...overallMinCandidates) : null;
+  const overallMaxM = overallMaxCandidates.length ? Math.max(...overallMaxCandidates) : null;
+  const overallLengthM =
+    finalDrafts.length > 0
+      ? Math.round(sumLen * 100) / 100
+      : overallMinM !== null && overallMaxM !== null && overallMaxM >= overallMinM
+        ? Math.round((overallMaxM - overallMinM) * 100) / 100
+        : scans[0].total_length_m;
 
   const masterAlignment: MasterAlignmentPayload | null =
     alignmentPoints.length >= 2 || mergedWtSegments.length > 0 || alignmentLandmarks.length > 0
       ? {
           sheet_kind: detectedSheetKind,
           source_files: scans.map((s) => s.file_name).filter(Boolean).slice(0, 64),
-          min_kp_m: drafts.length ? Math.min(minM, minPointKp ?? minM) : minPointKp,
-          max_kp_m: drafts.length ? Math.max(maxM, maxPointKp ?? maxM) : maxPointKp,
+          min_kp_m: overallMinM,
+          max_kp_m: overallMaxM,
           pipe_meta: pipeMeta,
           profile_points: alignmentPoints.map((pt) => ({
             kp_m: pt.station_m,
@@ -1030,21 +1074,21 @@ export function mergePlanProfileScans(
       station_count: scans.reduce((acc, s) => acc + (s.station_count || 0), 0),
       elevation_point_count:
         mergedPoints.length || scans.reduce((acc, s) => acc + (s.elevation_point_count || 0), 0),
-      min_kp: drafts.length ? formatKp(minM) : scans[0].min_kp,
-      max_kp: drafts.length ? formatKp(maxM) : scans[0].max_kp,
-      total_length_m: drafts.length ? Math.round(sumLen * 100) / 100 : scans[0].total_length_m,
+      min_kp: overallMinM !== null ? formatKp(overallMinM) : scans[0].min_kp,
+      max_kp: overallMaxM !== null ? formatKp(overallMaxM) : scans[0].max_kp,
+      total_length_m: overallLengthM,
       pipe_meta: pipeMeta,
       profile_points: mergedPoints,
       wt_segments: mergedWtSegments,
       landmarks: mergedLandmarks,
-      draft_sections: drafts,
+      draft_sections: finalDrafts,
       continuity_ok: continuityIssues.length === 0,
       continuity_issues: continuityIssues,
       warnings,
       detected_project_name: detectedProjectName,
       similar_projects: Array.from(similarMap.values()).sort((a, b) => b.similarity - a.similarity),
     },
-    drafts,
+    drafts: finalDrafts,
     masterAlignment,
   };
 }

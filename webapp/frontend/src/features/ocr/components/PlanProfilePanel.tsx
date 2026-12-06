@@ -248,7 +248,7 @@ export default function PlanProfilePanel() {
       mergedScan,
       drafts,
       masterAlignment: mergedAlignment,
-    } = mergePlanProfileScans(completedScans, targetExisting);
+    } = mergePlanProfileScans(completedScans, targetExisting, profileMode);
     setScanResult(mergedScan);
     setDraftRows(drafts);
     setMasterAlignment(mergedAlignment);
@@ -258,8 +258,8 @@ export default function PlanProfilePanel() {
     setSavedMasterAlignment(false);
     setScanProgressText(
       nextCommitMode === "master_alignment_only"
-        ? `${completedScans.length} / ${fileQueue.length} detaylı plan-profil paftası tarandı · Ana Güzergâh Referansı hazır (${drafts.length} yedek bölünme).`
-        : `${completedScans.length} / ${fileQueue.length} pafta tarandı · ${drafts.length} taslak test bölümü birleştirildi.`,
+        ? `${completedScans.length} / ${fileQueue.length} detaylı plan-profil paftası birleştirildi · 1 tam Ana Güzergâh (0 test bölümü) hazır.`
+        : `${completedScans.length} / ${fileQueue.length} pafta tarandı · ${drafts.length} test bölümü hazır.`,
     );
     pushToast(
       "success",
@@ -743,9 +743,11 @@ export default function PlanProfilePanel() {
                   >
                     {createProject.isPending || commitPlanProfile.isPending
                       ? "Oluşturuluyor..."
-                      : draftRows.length > 0
-                        ? `Projeyi + ${draftRows.length} Bölümü Oluştur`
-                        : "Şimdi Oluştur ve Seç"}
+                      : commitMode === "master_alignment_only" && masterAlignment
+                        ? "Projeyi + Ana Güzergâhı Oluştur"
+                        : draftRows.length > 0
+                          ? `Projeyi + ${draftRows.length} Bölümü Oluştur`
+                          : "Şimdi Oluştur ve Seç"}
                   </Button>
                   <Button
                     size="sm"
@@ -779,7 +781,9 @@ export default function PlanProfilePanel() {
                       : [{ value: "", label: "Kayıtlı proje bulunamadı — yeni oluşturun" }]
                   }
                 />
-                {selectedProject && draftRows.length > 0 ? (
+                {selectedProject &&
+                ((commitMode === "master_alignment_only" && Boolean(masterAlignment)) ||
+                  (commitMode === "create_sections" && draftRows.length > 0)) ? (
                   <Button
                     size="sm"
                     variant="primary"
@@ -795,7 +799,9 @@ export default function PlanProfilePanel() {
                   >
                     {commitPlanProfile.isPending
                       ? "Kaydediliyor..."
-                      : `${selectedProject.name} Projesine ${draftRows.length} Bölümü Kaydet`}
+                      : commitMode === "master_alignment_only"
+                        ? `${selectedProject.name} Projesine Ana Güzergâhı Kaydet`
+                        : `${selectedProject.name} Projesine ${draftRows.length} Bölümü Kaydet`}
                   </Button>
                 ) : null}
               </div>
@@ -861,16 +867,25 @@ export default function PlanProfilePanel() {
               hint={scanResult.extraction_method}
             />
             <KpiCard
-              label="Tespit Edilen Bölüm"
-              value={num(draftRows.length, 0)}
-              unit="section"
+              label={commitMode === "master_alignment_only" ? "Ana Güzergâh" : "Tespit Edilen Bölüm"}
+              value={commitMode === "master_alignment_only" ? "1 tam hat" : num(draftRows.length, 0)}
+              unit={commitMode === "master_alignment_only" ? "" : "section"}
               icon={Layers}
               tone="pass"
-              hint={`KP ${scanResult.min_kp} → ${scanResult.max_kp}`}
+              hint={
+                commitMode === "master_alignment_only"
+                  ? `0 test bölümü · KP ${scanResult.min_kp} → ${scanResult.max_kp}`
+                  : `KP ${scanResult.min_kp} → ${scanResult.max_kp}`
+              }
             />
             <KpiCard
               label="Toplam Uzunluk"
-              value={num(totalDraftLength, 0)}
+              value={num(
+                commitMode === "master_alignment_only"
+                  ? scanResult.total_length_m
+                  : totalDraftLength,
+                0,
+              )}
               unit="m"
               icon={Ruler}
               hint={`${scanResult.station_count} KP istasyonu · ${scanResult.elevation_point_count} kot noktası`}
@@ -891,27 +906,41 @@ export default function PlanProfilePanel() {
           {scanResult.detected_sheet_kind === "detailed_plan_profile" ? (
             <InlineNotice
               tone="info"
-              title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh Referansı)"
+              title="Mod 1: Detaylı Plan-Profil Paftası (Ana Güzergâh Referansı · 0 Test Bölümü)"
             >
               <div className="space-y-2 text-[11.5px]">
                 <p>
-                  Bu pafta kurp noktaları, et kalınlığı ve güzergâh profili içeren{" "}
-                  <strong>Detaylı Plan-Profil</strong> olarak algılandı. Ana güzergâh referansı
-                  olarak kaydedildiğinde test raporları / dosyalar yüklendikçe her kesitin 2D/3D
-                  kot profili otomatik dilimlenir ve KP / yükseklik değerleri (±5 m / ±25 m, ±2 m /
-                  ±10 m) doğrulanır.
+                  Yüklenen paftalar <strong>Detaylı Plan-Profil</strong> olarak birleştirildi.
+                  Başlangıçta test bölümü oluşturulmaz; boru hattının tamamı ({scanResult.min_kp} →{" "}
+                  {scanResult.max_kp}) <strong>1 tam 2D/3D güzergâh</strong> olarak kaydedilir.
+                  Test raporları yüklendikçe veya manuel bölüm eklendikçe ilgili bölümler otomatik
+                  olarak bu tam hattın üzerine işlenir ve KP sınırları doğrulanır.
                 </p>
-                <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--text)]">
-                  <input
-                    type="checkbox"
-                    checked={commitMode === "create_sections"}
-                    onChange={(e) =>
-                      setCommitMode(e.target.checked ? "create_sections" : "master_alignment_only")
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    icon={
+                      commitPlanProfile.isPending ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <CheckCircle2 size={13} />
+                      )
                     }
-                    className="h-3.5 w-3.5 accent-[var(--primary)]"
-                  />
-                  Otomatik taslak kesit (section) de üret ({draftRows.length} adet)
-                </label>
+                    disabled={
+                      !masterAlignment ||
+                      commitPlanProfile.isPending ||
+                      ((projectMode === "new" || showNewProject)
+                        ? !newProjectName.trim()
+                        : !selectedProject)
+                    }
+                    onClick={commitSectionsToProject}
+                  >
+                    {commitPlanProfile.isPending
+                      ? "Kaydediliyor..."
+                      : "Ana Güzergâhı (1 Tam Hat) Kaydet"}
+                  </Button>
+                </div>
               </div>
             </InlineNotice>
           ) : scanResult.detected_sheet_kind === "hydrotest_section_profile" ? (
@@ -979,6 +1008,7 @@ export default function PlanProfilePanel() {
             </InlineNotice>
           ) : null}
 
+          {commitMode === "create_sections" ? (
           <SectionCard
             title="Çıkarılan Test Bölümleri (Düzenlenebilir Taslak)"
             description="Kaydetmeden önce bölüm adlarını, KP sınırlarını veya açıklamaları düzenleyebilirsiniz."
@@ -993,9 +1023,7 @@ export default function PlanProfilePanel() {
                   variant="primary"
                   icon={commitPlanProfile.isPending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
                   disabled={
-                    (commitMode === "create_sections"
-                      ? draftRows.length === 0
-                      : !masterAlignment) ||
+                    draftRows.length === 0 ||
                     commitPlanProfile.isPending ||
                     ((projectMode === "new" || showNewProject) ? !newProjectName.trim() : !selectedProject)
                   }
@@ -1003,9 +1031,7 @@ export default function PlanProfilePanel() {
                 >
                   {commitPlanProfile.isPending
                     ? "Kaydediliyor..."
-                    : commitMode === "master_alignment_only"
-                      ? "Ana Güzergâh Referansını Kaydet"
-                      : `${draftRows.length} Bölümü + 11 Form Slotunu Oluştur`}
+                    : `${draftRows.length} Bölümü + 11 Form Slotunu Oluştur`}
                 </Button>
               </div>
             }
@@ -1113,6 +1139,7 @@ export default function PlanProfilePanel() {
               </div>
             ) : null}
           </SectionCard>
+          ) : null}
         </>
       ) : null}
     </div>

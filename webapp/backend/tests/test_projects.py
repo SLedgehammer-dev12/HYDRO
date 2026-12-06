@@ -288,22 +288,40 @@ def test_plan_profile_pdf_scan_and_batch_create(client, headers):
     assert scanned["max_kp"] == "24+000"
     assert scanned["total_length_m"] == 24000.0
     assert scanned["continuity_ok"] is True
-    drafts = scanned["draft_sections"]
-    assert len(drafts) == 2
-    assert drafts[0]["section_no"] == "K-01"
-    assert drafts[0]["start_kp"] == "0+000"
-    assert drafts[0]["end_kp"] == "12+000"
-    assert drafts[0]["start_elevation_m"] == 200.0
-    assert drafts[0]["end_elevation_m"] == 310.0
-    assert drafts[1]["section_no"] == "K-02"
-    assert drafts[1]["start_kp"] == "12+000"
-    assert drafts[1]["end_kp"] == "24+000"
-    assert drafts[0]["end_kp"] == drafts[1]["start_kp"]
+    assert scanned["detected_sheet_kind"] == "detailed_plan_profile"
+    assert scanned["recommended_commit_mode"] == "master_alignment_only"
+    assert scanned["draft_sections"] == []
+    assert len(scanned["profile_points"]) == 5
+    assert scanned["profile_points"][0]["elevation_m"] == 200.0
+    assert scanned["profile_points"][-1]["elevation_m"] == 190.0
+
+    manual_drafts = [
+        {
+            "section_no": "K-01",
+            "start_kp": "0+000",
+            "end_kp": "12+000",
+            "start_m": 0.0,
+            "end_m": 12000.0,
+            "length_m": 12000.0,
+            "start_elevation_m": 200.0,
+            "end_elevation_m": 310.0,
+        },
+        {
+            "section_no": "K-02",
+            "start_kp": "12+000",
+            "end_kp": "24+000",
+            "start_m": 12000.0,
+            "end_m": 24000.0,
+            "length_m": 12000.0,
+            "start_elevation_m": 310.0,
+            "end_elevation_m": 190.0,
+        },
+    ]
 
     project = _create_project(client, headers, name="Plan Profil Projesi", code="PP-01")
     batch_res = client.post(
         f"/api/projects/{project['id']}/sections/batch",
-        json={"sections": drafts},
+        json={"sections": manual_drafts},
         headers=headers,
     )
     assert batch_res.status_code == 201, batch_res.text
@@ -352,13 +370,14 @@ def test_plan_profile_dxf_scan_and_pipe_meta(client, headers):
     scanned = scan_res.json()
     assert scanned["extraction_method"] == "dxf-ezdxf"
     assert scanned["strategy"] == "auto_split"
-    assert len(scanned["draft_sections"]) == 1
+    assert scanned["detected_sheet_kind"] == "detailed_plan_profile"
+    assert scanned["draft_sections"] == []
     assert scanned["station_count"] == 5
     assert scanned["elevation_point_count"] == 5
     assert scanned["pipe_meta"]["outside_diameter_mm"] == 273.1
     assert scanned["total_length_m"] == 4000.0
-    assert scanned["draft_sections"][0]["start_elevation_m"] == 600.0
-    assert scanned["draft_sections"][0]["end_elevation_m"] == 660.0
+    assert scanned["profile_points"][0]["elevation_m"] == 600.0
+    assert scanned["profile_points"][-1]["elevation_m"] == 660.0
 
 
 def _make_cad_vector_pdf_bytes() -> bytes:

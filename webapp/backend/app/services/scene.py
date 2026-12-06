@@ -1697,6 +1697,290 @@ def build_project_scene(
     if pressures:
         payload["pressure_min_bar"] = min(pressures)
         payload["pressure_max_bar"] = max(pressures)
+    defaults = project.defaults if isinstance(project.defaults, dict) else {}
+    master = defaults.get("master_alignment") if isinstance(defaults, dict) else None
+    if isinstance(master, dict) and isinstance(master.get("profile_points"), list):
+        payload = _overlay_sections_on_master_alignment(payload, master, format_kp)
+    return payload
+
+
+def _overlay_sections_on_master_alignment(
+    payload: dict[str, Any],
+    master: dict[str, Any],
+    format_kp: Callable[[float], str],
+) -> dict[str, Any]:
+    """Master alignment iskeleti üzerine kayıtlı test bölümlerini gerçek KP konumlarıyla işler."""
+    raw_pts = master.get("profile_points")
+    if not isinstance(raw_pts, list) or len(raw_pts) < 2:
+        return payload
+
+    global_pts: list[tuple[float, float]] = []
+    global_plan: list[tuple[float, float, float]] = []
+    for item in raw_pts:
+        if not isinstance(item, dict):
+            continue
+        sm = as_float(item.get("kp_m"))
+        if sm is None:
+            sm = as_float(item.get("station_m"))
+        el = as_float(item.get("elevation_m"))
+        if sm is None or el is None or not (math.isfinite(sm) and math.isfinite(el)):
+            continue
+        global_pts.append((sm, el))
+        px = as_float(item.get("plan_x_m"))
+        pz = as_float(item.get("plan_z_m"))
+        if px is not None and pz is not None and math.isfinite(px) and math.isfinite(pz):
+            global_plan.append((sm, px, pz))
+
+    if len(global_pts) < 2:
+        return payload
+
+    global_pts.sort(key=lambda pt: pt[0])
+    dedup_pts: list[tuple[float, float]] = []
+    for sm, el in global_pts:
+        if not dedup_pts or abs(sm - dedup_pts[-1][0]) > 0.5:
+            dedup_pts.append((sm, round(el, 2)))
+        else:
+            dedup_pts[-1] = (sm, round(el, 2))
+    if len(dedup_pts) < 2:
+        return payload
+
+    master_min_kp = dedup_pts[0][0]
+    master_max_kp = dedup_pts[-1][0]
+    master_len = round(master_max_kp - master_min_kp, 2)
+    if master_len <= 0.0:
+        return payload
+
+    sections = payload.get("sections") or []
+    old_origin_kp = as_float(payload.get("start_kp_m"))
+    if old_origin_kp is None:
+        return payload
+
+    from app.services.plan_profile import parse_kp_meters
+
+    kp_shift = old_origin_kp - master_min_kp
+    sec_intervals: list[tuple[float, float]] = []
+    out_of_bounds_msgs: list[str] = []
+    for sec in sections:
+        s_kp = as_float(sec.get("start_kp_m"))
+        if s_kp is None:
+            s_kp = parse_kp_meters(sec.get("start_kp"))
+        e_kp = as_float(sec.get("end_kp_m"))
+        if e_kp is None:
+            e_kp = parse_kp_meters(sec.get("end_kp"))
+        if s_kp is None:
+            sm_off = as_float(sec.get("start_m"))
+            if sm_off is not None:
+                s_kp = old_origin_kp + sm_off
+        if e_kp is None:
+            em_off = as_float(sec.get("end_m"))
+            if em_off is not None:
+                e_kp = old_origin_kp + em_off
+        if s_kp is not None and e_kp is not None and e_kp > s_kp:
+            sec_intervals.append((s_kp, e_kp))
+            if s_kp < master_min_kp - 5.0 or e_kp > master_max_kp + 5.0:
+                sec_lbl = str(sec.get("section_no") or "Bölüm")
+                out_of_bounds_msgs.append(
+                    f"{sec_lbl} ({format_kp(s_kp)}–{format_kp(e_kp)}) Ana Güzergâh sınırları "
+                    f"({format_kp(master_min_kp)}–{format_kp(master_max_kp)}) dışında."
+                )
+
+    if not sec_intervals:
+        return payload
+
+    # Kapsanan aralıkları birleştir (union)
+    sec_intervals.sort(key=lambda it: it[0])
+    merged_covered: list[tuple[float, float]] = []
+    for s_kp, e_kp in sec_intervals:
+        cs = max(master_min_kp, s_kp)
+        ce = min(master_max_kp, e_kp)
+        if ce <= cs:
+            continue
+        if not merged_covered or cs > merged_covered[-1][1] + 1.0:
+            merged_covered.append((cs, ce))
+        else:
+            merged_covered[-1] = (merged_covered[-1][0], max(merged_covered[-1][1], ce))
+
+    covered_len = round(sum(e - s for s, e in merged_covered), 2)
+    coverage_pct = round(min(100.0, (covered_len / master_len) * 100.0), 1)
+
+    uncovered_kps: list[tuple[float, float]] = []
+    cursor = master_min_kp
+    for cs, ce in merged_covered:
+        if cs - cursor > 1.0:
+            uncovered_kps.append((cursor, cs))
+        cursor = max(cursor, ce)
+    if master_max_kp - cursor > 1.0:
+        uncovered_kps.append((cursor, master_max_kp))
+
+    rel_pts = [(round(sm - master_min_kp, 2), el) for sm, el in dedup_pts]
+    required_xs: set[float] = {0.0, master_len}
+    for s_kp, e_kp in sec_intervals:
+        if master_min_kp <= s_kp <= master_max_kp:
+            required_xs.add(round(s_kp - master_min_kp, 2))
+        if master_min_kp <= e_kp <= master_max_kp:
+            required_xs.add(round(e_kp - master_min_kp, 2))
+
+    thinned_profile = _thin_points(rel_pts, 450, required_xs=required_xs)
+    elevation_at = _elevation_interpolator(thinned_profile or rel_pts)
+
+    # Mevcut bölüm segmentlerini ve ekipmanlarını master_min_kp eksenine hizala
+    shifted_segments: list[dict[str, Any]] = []
+    for seg in payload.get("segments") or []:
+        s_m = as_float(seg.get("start_m"))
+        e_m = as_float(seg.get("end_m"))
+        if s_m is None or e_m is None:
+            continue
+        ns = round(max(0.0, s_m + kp_shift), 2)
+        ne = round(max(ns, e_m + kp_shift), 2)
+        shifted_segments.append(
+            {
+                **seg,
+                "start_m": ns,
+                "end_m": ne,
+                "start_elevation_m": round(elevation_at(ns), 2),
+                "end_elevation_m": round(elevation_at(ne), 2),
+            }
+        )
+
+    raw_pipe_meta = master.get("pipe_meta")
+    pipe_meta: dict[str, Any] = raw_pipe_meta if isinstance(raw_pipe_meta, dict) else {}
+    default_od = as_positive_float(pipe_meta.get("outside_diameter_mm")) or 1016.0
+    default_wt = as_positive_float(pipe_meta.get("wall_thickness_mm"))
+    default_grade = str(pipe_meta.get("material_grade") or "")
+
+    for idx_gap, (gs, ge) in enumerate(uncovered_kps, start=1):
+        rs = round(gs - master_min_kp, 2)
+        re_ = round(ge - master_min_kp, 2)
+        shifted_segments.append(
+            {
+                "id": f"master-pending-{idx_gap}",
+                "section_id": "master-pending",
+                "section_no": "Test Bekliyor",
+                "status": "pending",
+                "start_m": rs,
+                "end_m": re_,
+                "start_elevation_m": round(elevation_at(rs), 2),
+                "end_elevation_m": round(elevation_at(re_), 2),
+                "od_mm": default_od,
+                "wt_mm": default_wt,
+                "pressure_bar": None,
+                "material_grade": default_grade,
+            }
+        )
+    shifted_segments.sort(key=lambda seg: (float(seg["start_m"]), float(seg["end_m"])))
+
+    for sec in sections:
+        os_m = as_float(sec.get("start_m"))
+        oe_m = as_float(sec.get("end_m"))
+        if os_m is not None:
+            sec["start_m"] = round(max(0.0, os_m + kp_shift), 2)
+        if oe_m is not None:
+            sec["end_m"] = round(max(0.0, oe_m + kp_shift), 2)
+
+    shifted_equipment: list[dict[str, Any]] = []
+    for eq in payload.get("equipment") or []:
+        dm = as_float(eq.get("distance_m"))
+        if dm is None:
+            shifted_equipment.append(eq)
+            continue
+        ndm = round(max(0.0, dm + kp_shift), 1)
+        shifted_equipment.append(
+            {
+                **eq,
+                "distance_m": ndm,
+                "elevation_m": round(elevation_at(ndm), 1),
+            }
+        )
+
+    thinned_plan: list[list[float]] = []
+    if len(global_plan) >= 2:
+        global_plan.sort(key=lambda pt: pt[0])
+        rel_plan = [(round(sm - master_min_kp, 2), round(px, 2), round(pz, 2)) for sm, px, pz in global_plan]
+        if len(rel_plan) <= 450:
+            thinned_plan = [[d, x, z] for d, x, z in rel_plan]
+        else:
+            step = (len(rel_plan) - 1) / 449.0
+            idxs = sorted({0, len(rel_plan) - 1, *(int(round(i * step)) for i in range(450))})
+            thinned_plan = [[rel_plan[i][0], rel_plan[i][1], rel_plan[i][2]] for i in idxs]
+
+    merged_landmarks: list[dict[str, Any]] = []
+    seen_lm_keys: set[tuple[int, str]] = set()
+    for lm in payload.get("landmarks") or []:
+        dm = as_float(lm.get("distance_m"))
+        if dm is None:
+            continue
+        ndm = round(max(0.0, dm + kp_shift), 1)
+        key = (round(ndm), str(lm.get("label") or "").strip().lower())
+        if key not in seen_lm_keys:
+            seen_lm_keys.add(key)
+            merged_landmarks.append({**lm, "distance_m": ndm, "elevation_m": round(elevation_at(ndm), 1)})
+    raw_master_lms = master.get("landmarks")
+    if isinstance(raw_master_lms, list):
+        for lm in raw_master_lms:
+            if not isinstance(lm, dict):
+                continue
+            kp_m = as_float(lm.get("kp_m"))
+            if kp_m is None:
+                kp_m = as_float(lm.get("station_m"))
+            if kp_m is None or kp_m < master_min_kp - 1.0 or kp_m > master_max_kp + 1.0:
+                continue
+            ndm = round(max(0.0, kp_m - master_min_kp), 1)
+            label = str(lm.get("label") or "").strip()
+            key = (round(ndm), label.lower())
+            if key in seen_lm_keys:
+                continue
+            seen_lm_keys.add(key)
+            merged_landmarks.append(
+                {
+                    "id": f"master-lm-{len(merged_landmarks) + 1}",
+                    "kind": str(lm.get("kind") or "crossing"),
+                    "label": label or "Geçiş",
+                    "distance_m": ndm,
+                    "elevation_m": round(elevation_at(ndm), 1),
+                    "kp": str(lm.get("kp") or format_kp(kp_m)),
+                    "protection_type": str(lm.get("protection_type") or ""),
+                    "span_m": as_float(lm.get("span_m")),
+                }
+            )
+    merged_landmarks.sort(key=lambda item: float(item["distance_m"]))
+
+    min_sec_kp = min(s for s, _ in sec_intervals)
+    max_sec_kp = max(e for _, e in sec_intervals)
+    start_kp_matched = abs(min_sec_kp - master_min_kp) <= 5.0
+    end_kp_matched = abs(max_sec_kp - master_max_kp) <= 5.0
+
+    warnings = list(payload.get("warnings") or [])
+    warnings.extend(out_of_bounds_msgs)
+
+    payload["start_kp_m"] = master_min_kp
+    payload["total_length_m"] = master_len
+    payload["segments"] = shifted_segments
+    payload["equipment"] = shifted_equipment
+    payload["profile_points"] = [[pt[0], pt[1]] for pt in thinned_profile]
+    if thinned_plan:
+        payload["plan_points"] = thinned_plan
+    payload["landmarks"] = merged_landmarks
+    payload["is_survey_profile"] = True
+    payload["master_alignment_overlay"] = True
+    payload["master_coverage"] = {
+        "master_start_kp": format_kp(master_min_kp),
+        "master_end_kp": format_kp(master_max_kp),
+        "master_length_m": master_len,
+        "covered_length_m": covered_len,
+        "coverage_pct": coverage_pct,
+        "uncovered_spans": [
+            {
+                "start_kp": format_kp(gs),
+                "end_kp": format_kp(ge),
+                "length_m": round(ge - gs, 2),
+            }
+            for gs, ge in uncovered_kps
+        ],
+        "start_kp_matched": start_kp_matched,
+        "end_kp_matched": end_kp_matched,
+        "complete": len(uncovered_kps) == 0 and start_kp_matched and end_kp_matched,
+    }
+    payload["warnings"] = list(dict.fromkeys(warnings))
     return payload
 
 

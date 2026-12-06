@@ -240,9 +240,11 @@ def test_dxf_elev_excludes_ara_mesafe_and_picks_round_kp_band() -> None:
     )
     assert res["min_kp"] == "24+000"
     assert res["max_kp"] == "24+220"
-    ds0 = res["draft_sections"][0]
-    assert ds0["lowest_elevation_m"] == pytest.approx(2025.0)
-    assert ds0["highest_elevation_m"] == pytest.approx(2036.0)
+    assert res["detected_sheet_kind"] == "detailed_plan_profile"
+    assert res["draft_sections"] == []
+    elevs = [p["elevation_m"] for p in res["profile_points"]]
+    assert min(elevs) == pytest.approx(2025.0)
+    assert max(elevs) == pytest.approx(2036.0)
 
 
 def test_dxf_stepped_multi_y_kp_merging() -> None:
@@ -336,9 +338,11 @@ def test_numbered_note_exclusion_zemin_interp_and_unitless_wt_row() -> None:
     )
     assert res["pipe_meta"]["wall_thickness_mm"] == pytest.approx(14.3)
     assert res["elevation_point_count"] == 12
-    ds0 = res["draft_sections"][0]
-    assert ds0["lowest_elevation_m"] == pytest.approx(320.0)
-    assert ds0["highest_elevation_m"] == pytest.approx(331.0)
+    assert res["detected_sheet_kind"] == "detailed_plan_profile"
+    assert res["draft_sections"] == []
+    elevs = [p["elevation_m"] for p in res["profile_points"]]
+    assert min(elevs) == pytest.approx(320.0)
+    assert max(elevs) == pytest.approx(331.0)
 
 
 def test_missing_design_pressure_warns_on_scan_and_stays_none_on_commit(
