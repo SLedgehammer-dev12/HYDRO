@@ -195,7 +195,7 @@ class DownloadDialog:
     # --- Worker thread tarafi: sadece kuyruga yazilir, Tk'ya dokunulmaz ---
 
     def _on_progress(
-        self, dest: Path, downloaded: int, total: int, speed: float, eta: float
+        self, destination: Path, downloaded: int, total: int, speed: float, eta: float
     ) -> None:
         self._events.put(("progress", downloaded, total, speed, eta))
 
@@ -313,7 +313,7 @@ class DownloadDialog:
                 self._status_label.configure(text="Devam ediyor...")
             else:
                 self._status_label.configure(
-                    text="Indirme durdurulamadi; yeniden baslatmayi deneyin."
+                    text="Indirme devam ettirilemedi; yeniden baslatmayi deneyin."
                 )
         else:
             if self._manager.pause(self._dest_path):

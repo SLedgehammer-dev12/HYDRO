@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import ttk
 
 from .constants import MANUAL_B_MODE
@@ -88,7 +89,7 @@ class WizardStepIndicator(ttk.Frame):
     def __init__(
         self,
         parent: tk.Misc,
-        on_step_click: callable | None = None,
+        on_step_click: Callable[[int], None] | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(parent, **kwargs)

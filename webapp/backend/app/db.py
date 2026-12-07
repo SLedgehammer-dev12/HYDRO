@@ -56,11 +56,11 @@ def exit_request() -> None:
             _restore_cond.notify_all()
 
 
-def begin_restore_swap(timeout_s: float = 2.0) -> None:
+def begin_restore_swap(timeout_s: float = 2.0) -> bool:
     global _restoring
     with _restore_cond:
         _restoring = True
-        _restore_cond.wait_for(lambda: _in_flight_requests == 0, timeout=max(0.0, timeout_s))
+        return _restore_cond.wait_for(lambda: _in_flight_requests == 0, timeout=max(0.0, timeout_s))
 
 
 def end_restore_swap() -> None:

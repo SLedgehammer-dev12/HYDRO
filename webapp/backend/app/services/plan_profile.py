@@ -3426,12 +3426,19 @@ def scan_plan_profile_upload(
                     dxf_tmp_path = dxf_out.name
                 dwg_size_mb = os.path.getsize(tmp_path) // (1024 * 1024)
                 dwg_timeout = max(60, min(240, 60 + int(dwg_size_mb)))
-                proc = subprocess.run(
-                    [dwg2dxf, "-y", "-o", dxf_tmp_path, tmp_path],
-                    capture_output=True,
-                    text=True,
-                    timeout=dwg_timeout,
-                )
+                try:
+                    proc = subprocess.run(
+                        [dwg2dxf, "-y", "-o", dxf_tmp_path, tmp_path],
+                        capture_output=True,
+                        text=True,
+                        timeout=dwg_timeout,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise AppError(
+                        "dwg_convert_timeout",
+                        f"DWG donusturme islemi zaman asimina ugradi ({dwg_timeout}s).",
+                        status_code=504,
+                    ) from exc
                 if (
                     proc.returncode != 0
                     or not os.path.isfile(dxf_tmp_path)
@@ -3465,12 +3472,19 @@ def scan_plan_profile_upload(
             except AppError as cad_err:
                 if ext == ".dwg" and cad_err.code == "cad_parse_error":
                     # Hydrostatik Test Section yaklaşımı: bozuk sort handle / BLKREFS için --minimal fallback
-                    proc_min = subprocess.run(
-                        [dwg2dxf, "--minimal", "-y", "-o", dxf_tmp_path, tmp_path],
-                        capture_output=True,
-                        text=True,
-                        timeout=dwg_timeout,
-                    )
+                    try:
+                        proc_min = subprocess.run(
+                            [dwg2dxf, "--minimal", "-y", "-o", dxf_tmp_path, tmp_path],
+                            capture_output=True,
+                            text=True,
+                            timeout=dwg_timeout,
+                        )
+                    except subprocess.TimeoutExpired as exc:
+                        raise AppError(
+                            "dwg_convert_timeout",
+                            f"DWG donusturme (--minimal) islemi zaman asimina ugradi ({dwg_timeout}s).",
+                            status_code=504,
+                        ) from exc
                     if (
                         proc_min.returncode == 0
                         and dxf_tmp_path

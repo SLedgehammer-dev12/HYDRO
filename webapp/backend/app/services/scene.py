@@ -700,7 +700,15 @@ def _thin_points(
                 keep.add(idx)
 
     if len(keep) >= max_points:
-        return [points[idx] for idx in sorted(keep)][:max_points]
+        anchors = {0, len(points) - 1, min_idx, max_idx}
+        extras = sorted(keep - anchors)
+        budget = max(0, max_points - len(anchors))
+        if len(extras) > budget and budget > 0:
+            step = len(extras) / budget
+            sampled_extras = {extras[min(len(extras) - 1, int(i * step))] for i in range(budget)}
+        else:
+            sampled_extras = set(extras[:budget])
+        return [points[idx] for idx in sorted(anchors | sampled_extras)]
 
     x_span = max(1e-6, points[-1][0] - points[0][0])
     y_span = max(1e-6, points[max_idx][1] - points[min_idx][1])
@@ -828,6 +836,9 @@ def _build_master_alignment_scene(
                     "end_m": re_,
                     "start_elevation_m": round(elevation_at(rs), 2),
                     "end_elevation_m": round(elevation_at(re_), 2),
+                    "outside_diameter_mm": default_od,
+                    "wall_thickness_mm": wt_val,
+                    "grade": default_grade,
                     "od_mm": default_od,
                     "wt_mm": wt_val,
                     "pressure_bar": default_pressure,
@@ -844,6 +855,9 @@ def _build_master_alignment_scene(
                 "end_m": total_length_m,
                 "start_elevation_m": round(elevation_at(0.0), 2),
                 "end_elevation_m": round(elevation_at(total_length_m), 2),
+                "outside_diameter_mm": default_od,
+                "wall_thickness_mm": default_wt,
+                "grade": default_grade,
                 "od_mm": default_od,
                 "wt_mm": default_wt,
                 "pressure_bar": default_pressure,
@@ -1755,7 +1769,7 @@ def _overlay_sections_on_master_alignment(
     if old_origin_kp is None:
         return payload
 
-    from app.services.plan_profile import parse_kp_meters
+    from .plan_profile import parse_kp_meters
 
     kp_shift = old_origin_kp - master_min_kp
     sec_intervals: list[tuple[float, float]] = []
@@ -1831,7 +1845,9 @@ def _overlay_sections_on_master_alignment(
         if s_m is None or e_m is None:
             continue
         ns = round(max(0.0, s_m + kp_shift), 2)
-        ne = round(max(ns, e_m + kp_shift), 2)
+        ne = round(e_m + kp_shift, 2)
+        if ne <= ns:
+            continue
         shifted_segments.append(
             {
                 **seg,
@@ -1861,6 +1877,9 @@ def _overlay_sections_on_master_alignment(
                 "end_m": re_,
                 "start_elevation_m": round(elevation_at(rs), 2),
                 "end_elevation_m": round(elevation_at(re_), 2),
+                "outside_diameter_mm": default_od,
+                "wall_thickness_mm": default_wt,
+                "grade": default_grade,
                 "od_mm": default_od,
                 "wt_mm": default_wt,
                 "pressure_bar": None,

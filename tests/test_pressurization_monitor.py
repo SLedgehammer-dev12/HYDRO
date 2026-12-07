@@ -104,6 +104,30 @@ class PressurizationRampTests(unittest.TestCase):
         self.assertEqual(len(result.monitoring_gaps), 1)
         self.assertAlmostEqual(result.monitoring_gaps[0], 0.8)
 
+    def test_ramp_rate_straddling_80_and_95_smys_is_detected(self) -> None:
+        result = evaluate_pressurization_ramp(
+            self._inputs(
+                [
+                    _reading(0, 79.0, 0.0),
+                    _reading(1, 94.0, 0.5),  # 15 bar/min, straddles 80%
+                    _reading(2, 96.0, 0.8),  # 2 bar/min, straddles 95%
+                    _reading(3, 100.0, 1.0),
+                ]
+            )
+        )
+        self.assertEqual(len(result.ramp_rate_violations), 2)
+        self.assertAlmostEqual(result.max_ramp_rate_bar_per_min, 15.0)
+        self.assertIs(result.passed, False)
+
+    def test_volume_straddling_95_smys_is_interpolated_and_flagged(self) -> None:
+        # 94.9 -> 100.0 bar arasi 5.0 m3 basildi; %95 noktasi enterpole edilince ~4.90 m3 > 2.0 m3.
+        result = evaluate_pressurization_ramp(
+            self._inputs([_reading(0, 94.9, 10.0), _reading(10, 100.0, 15.0)])
+        )
+        self.assertGreater(result.pumped_since_95_smys_m3, 4.8)
+        self.assertTrue(result.volume_limit_exceeded)
+        self.assertIs(result.passed, False)
+
     def test_invalid_inputs_are_rejected(self) -> None:
         with self.assertRaises(ValidationError):
             self._inputs([_reading(0, 80.0, 0.0)])

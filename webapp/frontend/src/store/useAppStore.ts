@@ -265,16 +265,28 @@ export const useAppStore = create<AppStore>()(
         set((state) => ({ inputs: { ...state.inputs, equipment }, dirty: true })),
 
       updateSegment: (id, patch) =>
-        set((state) => ({
-          inputs: {
-            ...state.inputs,
-            segments: state.inputs.segments.map((segment) =>
-              segment.id === id ? { ...segment, ...patch } : segment,
-            ),
-          },
-          dirty: true,
-          results: { ...state.results, geometry: undefined },
-        })),
+        set((state) => {
+          const updated = state.inputs.segments.map((segment) =>
+            segment.id === id ? { ...segment, ...patch } : segment,
+          );
+          let finalSegments = updated;
+          if ("length_m" in patch) {
+            let station = 0;
+            finalSegments = updated.map((segment) => {
+              const next = { ...segment, start_station_m: station };
+              station += segment.length_m ?? 0;
+              return next;
+            });
+          }
+          return {
+            inputs: {
+              ...state.inputs,
+              segments: finalSegments,
+            },
+            dirty: true,
+            results: { ...state.results, geometry: undefined },
+          };
+        }),
 
       addSegment: () =>
         set((state) => {

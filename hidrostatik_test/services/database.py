@@ -169,7 +169,10 @@ class DatabaseManager:
                 self.conn.commit()
             for version in range(current_version + 1, SCHEMA_VERSION + 1):
                 statements = MIGRATIONS.get(version, ())
+                prev_isolation = self.conn.isolation_level
+                self.conn.isolation_level = None
                 try:
+                    self.conn.execute("BEGIN IMMEDIATE")
                     for statement in statements:
                         self.conn.execute(statement)
                     self.conn.execute(f"PRAGMA user_version={version}")
@@ -179,10 +182,13 @@ class DatabaseManager:
                             ON CONFLICT(version) DO UPDATE SET applied_at=excluded.applied_at""",
                         (version, _utc_now_iso()),
                     )
-                    self.conn.commit()
+                    self.conn.execute("COMMIT")
                 except sqlite3.Error:
-                    self.conn.rollback()
+                    if self.conn.in_transaction:
+                        self.conn.execute("ROLLBACK")
                     raise
+                finally:
+                    self.conn.isolation_level = prev_isolation
 
     def _apply_permissions(self) -> None:
         """DB dizinini 0700, dosyalarini 0600 yapar (POSIX)."""

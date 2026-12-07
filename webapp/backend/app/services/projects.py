@@ -394,7 +394,10 @@ def update_project(
         if raw_status in _VALID_PROJECT_STATUSES:
             project.status = raw_status
     if "defaults" in changes and changes.get("defaults") is not None:
-        project.defaults = normalize_project_defaults(changes.get("defaults"))
+        normalized_defaults = normalize_project_defaults(changes.get("defaults"))
+        if isinstance(project.defaults, dict) and "master_alignment" in project.defaults:
+            normalized_defaults["master_alignment"] = project.defaults["master_alignment"]
+        project.defaults = normalized_defaults
     if "description" in changes:
         value = changes.get("description")
         project.description = None if value is None else str(value)

@@ -98,8 +98,12 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
       },
     );
 
-    if (inputs.pressure.a_micro_per_bar === null) {
-      if (inputs.air.a_micro_per_bar !== null) {
+    if (inputs.modes.pressure_a_mode !== "manual") {
+      const airMatchesTP =
+        inputs.air.a_micro_per_bar !== null &&
+        inputs.air.temperature_c === tempC &&
+        inputs.air.pressure_bar === pressBar;
+      if (airMatchesTP) {
         patchInputs({ pressure: { a_micro_per_bar: inputs.air.a_micro_per_bar } });
       } else if (inputs.modes.pressure_a_mode === "table") {
         tablePoint.mutate(
@@ -119,12 +123,13 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
             },
           },
         );
-      } else if (inputs.modes.pressure_a_mode !== "manual") {
+      } else {
         coefficientA.mutate(
           {
             temperature_c: tempC,
             pressure_bar: pressBar,
             backend: inputs.water_backend || "table_v1",
+            target: "pressure",
           },
           {
             onSuccess: ({ data }) => {
@@ -657,12 +662,23 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
             title="Sonuç"
             description="Pt, üst sınır, Pa ve marj."
             icon={Gauge}
-            action={pressure ? <Badge tone={pressure.passed ? "pass" : "fail"}>{pressure.passed ? "Kabul" : "Red"}</Badge> : null}
+            action={
+              pressure ? (
+                <div className="flex items-center gap-1.5">
+                  {pa !== null && Math.abs(pa - pressure.actual_pressure_change_bar) > 1e-6 ? (
+                    <Badge tone="warning">Girdi değişti</Badge>
+                  ) : null}
+                  <Badge tone={pressure.passed ? "pass" : "fail"}>
+                    {pressure.passed ? "Kabul" : "Red"}
+                  </Badge>
+                </div>
+              ) : null
+            }
           >
             <div className="grid grid-cols-2 gap-2">
               <ResultTile label="Teorik Pt" value={num(pressure?.theoretical_pressure_change_bar, 3)} unit="bar" />
               <ResultTile label="Üst sınır" value={num(pressure?.allowable_upper_pressure_change_bar, 3)} unit="bar" hint="Pt + 0,3 bar" />
-              <ResultTile label="Fiili Pa" value={num(pa, 3)} unit="bar" />
+              <ResultTile label="Fiili Pa" value={num(pressure?.actual_pressure_change_bar ?? pa, 3)} unit="bar" />
               <ResultTile
                 label="Marj (Pa − Pt)"
                 value={num(pressure?.margin_bar, 3)}

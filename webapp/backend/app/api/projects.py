@@ -251,6 +251,19 @@ def commit_plan_profile(
 ) -> dict:
     from ..core.errors import validation_error
 
+    master_dict = payload.master_alignment.model_dump() if payload.master_alignment else None
+    if payload.commit_mode == "master_alignment_only":
+        if not master_dict or len(master_dict.get("profile_points") or []) < 2:
+            raise validation_error(
+                "Ana güzergâh referansı kaydetmek için en az 2 kot noktası gereklidir.",
+                field="master_alignment",
+            )
+    elif not payload.sections:
+        raise validation_error(
+            "Kesit oluşturmak için en az bir taslak kesit gereklidir.",
+            field="sections",
+        )
+
     if payload.project_id:
         project = project_service.get_project(db, payload.project_id, workspace.hash)
     else:
@@ -264,15 +277,10 @@ def commit_plan_profile(
             db,
             workspace.hash,
             {"name": name, "code": (payload.project_code or "").strip(), "client": "BOTAŞ"},
+            commit=False,
         )
 
-    master_dict = payload.master_alignment.model_dump() if payload.master_alignment else None
     if payload.commit_mode == "master_alignment_only":
-        if not master_dict or len(master_dict.get("profile_points") or []) < 2:
-            raise validation_error(
-                "Ana güzergâh referansı kaydetmek için en az 2 kot noktası gereklidir.",
-                field="master_alignment",
-            )
         summary = plan_profile_service.save_project_master_alignment(
             db,
             workspace_hash=workspace.hash,
@@ -294,11 +302,6 @@ def commit_plan_profile(
             }
         )
 
-    if not payload.sections:
-        raise validation_error(
-            "Kesit oluşturmak için en az bir taslak kesit gereklidir.",
-            field="sections",
-        )
     result = plan_profile_service.create_sections_from_drafts(
         db,
         workspace_hash=workspace.hash,

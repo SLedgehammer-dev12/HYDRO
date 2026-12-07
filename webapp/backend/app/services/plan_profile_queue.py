@@ -118,9 +118,8 @@ class PlanProfileScanQueue:
             "error_message": None,
             "error_status_code": None,
             "_updated_mono": now_mono,
+            "_tmp_path": tmp_path,
         }
-        session_factory = db_module.get_sessionmaker()
-
         def _worker() -> None:
             with self._lock:
                 rec = self._jobs.get(job_id)
@@ -139,6 +138,7 @@ class PlanProfileScanQueue:
                         profile_mode=profile_mode,
                         max_bytes=max_bytes,
                     )
+                session_factory = db_module.get_sessionmaker()
                 with session_factory() as wdb:
                     payload["similar_projects"] = dossier_service.find_similar_projects(
                         wdb,
@@ -212,14 +212,28 @@ class PlanProfileScanQueue:
                 raise not_found("plan_profile_scan_job", job_id)
             return self._public_job(record)
 
+    def has_active_jobs(self) -> bool:
+        """Return True while any plan-profile scan job is queued or running."""
+        with self._lock:
+            return any(rec.get("status") in ("queued", "running") for rec in self._jobs.values())
+
     def shutdown(self, *, wait: bool = True) -> None:
         """Shut down the worker pool cleanly."""
+        stale_paths: list[str] = []
         with self._lock:
-            for future in self._futures.values():
-                future.cancel()
+            for job_id, future in list(self._futures.items()):
+                if future.cancel():
+                    rec = self._jobs.get(job_id)
+                    if rec and rec.get("_tmp_path"):
+                        stale_paths.append(str(rec["_tmp_path"]))
             executor = self._executor
             self._executor = None
             self._futures.clear()
+        for path in stale_paths:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
         if executor is not None:
             executor.shutdown(wait=wait, cancel_futures=True)
 

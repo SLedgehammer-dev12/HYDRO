@@ -19,19 +19,19 @@ ile hizalanmasi ve `A` / `B` katsayilarinin dogrulanmasi icin tutulmustur.
 - Hava icerik testinde `pressure_rise_bar` artik sartnameye gore `1.0 bar` olarak dogrulanir.
 - Arayuz ve rapor metni `dT = Tilk - Tson` ve `Pa = Pilk - Pson` tanimlarini acikca gosterir.
 - `A`, CoolProp `Water` ozelliginden `ISOTHERMAL_COMPRESSIBILITY` ile alinip `10^-6 / bar` birimine cevrilir.
-- `B`, suyun hacimsel termal genlesmesi (`beta`) ile celigin lineer termal genlesme katsayisinin (`alpha`) farki olarak hesaplanir:
-  - `B = beta_water - alpha_steel`
+- `B`, varsayilan hacimsel celik modeli (`steel_model="volumetric"`) ile suyun hacimsel termal genlesmesi (`beta`) ve celigin hacimsel termal genlesmesinin (`3 * alpha`) farki olarak hesaplanir:
+  - `B = beta_water - 3 * alpha_steel` (geriye donuk uyumluluk icin `steel_model="linear"` seceneginde `beta_water - alpha_steel`)
 
 ## Katsayi Dogrulamasi
 
 `A` ve `beta` degerleri, IAPWS-95 tabanli ikinci bir uygulama ile ayni noktalarda capraz kontrol edildi.
 Asagidaki referans noktalar otomatik testlere sabitlendi:
 
-| T (degC) | P (bar) | A (10^-6 / bar) | beta_water (10^-6 / K) | B @ alpha_steel=12 (10^-6 / K) |
-| --- | ---: | ---: | ---: | ---: |
-| 10 | 50 | 47.193088967078 | 99.621630836736 | 87.621630836736 |
-| 15 | 80 | 45.786845210898 | 165.612819003945 | 153.612819003945 |
-| 20 | 100 | 44.744088115012 | 221.153338084596 | 209.153338084596 |
+| T (degC) | P (bar) | A (10^-6 / bar) | beta_water (10^-6 / K) | B (volumetric, alpha=12) | B (linear, alpha=12) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 | 50 | 47.193088967078 | 99.621630836736 | 63.621630836736 | 87.621630836736 |
+| 15 | 80 | 45.786845210898 | 165.612819003945 | 129.612819003945 | 153.612819003945 |
+| 20 | 100 | 44.744088115012 | 221.153338084596 | 185.153338084596 | 209.153338084596 |
 
 ## Guncelleme Kontrolu Ariza Analizi
 

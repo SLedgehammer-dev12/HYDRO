@@ -602,20 +602,46 @@ def update_session(
     replace_inputs: bool = False,
     commit: bool = True,
 ) -> HydroSession:
-    if expected_revision is not None and expected_revision != session.revision:
-        raise AppError(
-            "revision_conflict",
-            "Oturum baska bir istemci tarafindan guncellendi.",
-            status_code=409,
-            details={
-                "expected_revision": expected_revision,
-                "current_revision": session.revision,
-                "current": json_safe(serialize_session(session)),
-                "diff": json_safe(
-                    _build_conflict_diff(session, changes, replace_inputs=replace_inputs)
-                ),
-            },
+    if expected_revision is not None:
+        if expected_revision != session.revision:
+            raise AppError(
+                "revision_conflict",
+                "Oturum baska bir istemci tarafindan guncellendi.",
+                status_code=409,
+                details={
+                    "expected_revision": expected_revision,
+                    "current_revision": session.revision,
+                    "current": json_safe(serialize_session(session)),
+                    "diff": json_safe(
+                        _build_conflict_diff(session, changes, replace_inputs=replace_inputs)
+                    ),
+                },
+            )
+        from sqlalchemy import update as sa_update
+
+        lock_res = db.execute(
+            sa_update(HydroSession)
+            .where(
+                HydroSession.id == session.id,
+                HydroSession.revision == expected_revision,
+            )
+            .values(revision=expected_revision + 1)
         )
+        if (lock_res.rowcount or 0) != 1:
+            db.refresh(session)
+            raise AppError(
+                "revision_conflict",
+                "Oturum baska bir istemci tarafindan guncellendi.",
+                status_code=409,
+                details={
+                    "expected_revision": expected_revision,
+                    "current_revision": session.revision,
+                    "current": json_safe(serialize_session(session)),
+                    "diff": json_safe(
+                        _build_conflict_diff(session, changes, replace_inputs=replace_inputs)
+                    ),
+                },
+            )
 
     before = {
         "name": session.name,
@@ -644,7 +670,10 @@ def update_session(
     if "wizard_state" in changes:
         session.wizard_state = changes["wizard_state"]
 
-    session.revision = int(session.revision or 1) + 1
+    if expected_revision is None:
+        session.revision = int(session.revision or 1) + 1
+    else:
+        session.revision = expected_revision + 1
     session.updated_at = utcnow()
     audit.record(
         db,

@@ -73,6 +73,9 @@ exclude_lines = [
 output = "coverage.xml"
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests", "webapp/backend/tests"]
+addopts = ["--import-mode=importlib"]
 markers = [
     "slow: slow subprocess or end-to-end tests",
     "golden: deterministic golden corpus and OCR regression tests",

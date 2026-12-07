@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as OrmSession
 
 from .. import schemas
@@ -81,6 +81,47 @@ def _decode_jwt_unverified_claims(token: str) -> dict[str, Any]:
         return {}
 
 
+def _validate_oidc_id_token_claims(claims: dict[str, Any], settings: Settings) -> dict[str, Any]:
+    """Validate mandatory OIDC ID token claims (iss, aud, exp, nbf)."""
+
+    expected_issuer = settings.oidc_issuer.rstrip("/")
+    iss = str(claims.get("iss") or "").rstrip("/")
+    if not iss or iss != expected_issuer:
+        raise AppError(
+            "oidc_invalid_token",
+            "OIDC token yayinci (iss) dogrulamasi basarisiz oldu.",
+            status_code=401,
+        )
+    expected_aud = settings.oidc_client_id.strip()
+    raw_aud = claims.get("aud")
+    if isinstance(raw_aud, list):
+        aud_ok = expected_aud in [str(a) for a in raw_aud]
+    else:
+        aud_ok = str(raw_aud or "") == expected_aud
+    if not expected_aud or not aud_ok:
+        raise AppError(
+            "oidc_invalid_token",
+            "OIDC token hedef kitle (aud) dogrulamasi basarisiz oldu.",
+            status_code=401,
+        )
+    now = time.time()
+    exp = claims.get("exp")
+    if not isinstance(exp, (int, float)) or float(exp) <= now - 60:
+        raise AppError(
+            "oidc_invalid_token",
+            "OIDC token suresi dolmus veya gecersiz (exp).",
+            status_code=401,
+        )
+    nbf = claims.get("nbf")
+    if nbf is not None and (not isinstance(nbf, (int, float)) or float(nbf) > now + 60):
+        raise AppError(
+            "oidc_invalid_token",
+            "OIDC token henuz gecerli degil (nbf).",
+            status_code=401,
+        )
+    return claims
+
+
 def _exchange_oidc_code(
     settings: Settings,
     *,
@@ -112,9 +153,12 @@ def _exchange_oidc_code(
     claims: dict[str, Any] = {}
     id_token = token_data.get("id_token")
     if isinstance(id_token, str) and id_token:
-        claims.update(_decode_jwt_unverified_claims(id_token))
+        decoded = _decode_jwt_unverified_claims(id_token)
+        if not decoded:
+            raise AppError("oidc_invalid_token", "OIDC id_token ayristirilamadi.", status_code=401)
+        claims.update(_validate_oidc_id_token_claims(decoded, settings))
     access_token = token_data.get("access_token")
-    if isinstance(access_token, str) and access_token and not claims.get("sub"):
+    if isinstance(access_token, str) and access_token:
         info_req = urllib.request.Request(
             f"{issuer}/userinfo",
             headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
@@ -123,6 +167,12 @@ def _exchange_oidc_code(
         with urllib.request.urlopen(info_req, timeout=10) as info_resp:  # noqa: S310
             userinfo = json.loads(info_resp.read().decode("utf-8"))
             if isinstance(userinfo, dict):
+                if claims.get("sub") and userinfo.get("sub") and userinfo["sub"] != claims["sub"]:
+                    raise AppError(
+                        "oidc_invalid_token",
+                        "OIDC userinfo ve id_token kullanici kimligi uyusmuyor.",
+                        status_code=401,
+                    )
                 claims.update(userinfo)
     return claims
 
@@ -357,9 +407,24 @@ def consume_two_person_approval(
             status_code=403,
             details={"action": action, "target_id": target_id},
         )
-    row.status = "consumed"
-    row.consumed_at = utcnow()
+    now = utcnow()
+    res = db.execute(
+        update(ApprovalRequest)
+        .where(
+            ApprovalRequest.id == row.id,
+            ApprovalRequest.status == "approved",
+        )
+        .values(status="consumed", consumed_at=now)
+    )
+    if (res.rowcount or 0) != 1:
+        raise AppError(
+            "approval_required",
+            "Onay talebi baska bir islem tarafindan tuketildi; yeni onay gereklidir.",
+            status_code=403,
+            details={"action": action, "target_id": target_id},
+        )
     db.flush()
+    db.refresh(row)
     return row
 
 

@@ -624,9 +624,14 @@ class WebUpdateManager:
         blocking: bool = False,
     ) -> dict[str, Any]:
         target_version, asset = self._resolve_asset_for_download(asset_name)
-        updates_dir = data_dir / "updates"
+        safe_asset_name = Path(asset.name).name
+        if not safe_asset_name or safe_asset_name != asset.name or "/" in asset.name or "\\" in asset.name:
+            raise UpdateError("Gecersiz guncelleme paket adi.")
+        updates_dir = (data_dir / "updates").resolve()
         updates_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = updates_dir / asset.name
+        dest_path = (updates_dir / safe_asset_name).resolve()
+        if dest_path.parent != updates_dir:
+            raise UpdateError("Guncelleme hedef yolu gecersiz.")
 
         existing_thread: threading.Thread | None = None
         with self._lock:

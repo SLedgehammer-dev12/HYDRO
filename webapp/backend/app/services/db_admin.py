@@ -466,7 +466,8 @@ def create_db_backup(settings: Settings, *, reason: str = "manual") -> dict[str,
     bdir = _backups_dir(settings)
     stamp = utcnow().strftime("%Y%m%d_%H%M%S_%f")[:18]
     safe_reason = security.safe_filename(reason.strip() or "manual")[:24].strip("._") or "manual"
-    filename = f"hydro_{stamp}_{safe_reason}.db"
+    nonce = os.urandom(3).hex()
+    filename = f"hydro_{stamp}_{nonce}_{safe_reason}.db"
     target = security.ensure_within(bdir, bdir / filename)
     tmp_path = bdir / f".tmp_{filename}"
 
@@ -685,12 +686,20 @@ def restore_db_backup(
             if db_path.exists() and db_path.stat().st_size > 0:
                 pre_backup = create_db_backup(settings, reason="pre_restore")
 
-            db_mod.begin_restore_swap()
+            drained = db_mod.begin_restore_swap()
             try:
-                if OCR_QUEUE.has_active_jobs():
+                if not drained:
+                    raise AppError(
+                        "db_busy",
+                        "Aktif veritabani istekleri tamamlanamadi; lutfen birkac saniye sonra tekrar deneyin.",
+                        status_code=409,
+                    )
+                from .plan_profile_queue import PLAN_PROFILE_QUEUE
+
+                if OCR_QUEUE.has_active_jobs() or PLAN_PROFILE_QUEUE.has_active_jobs():
                     raise AppError(
                         "ocr_jobs_active",
-                        "Aktif OCR analizi surerken veritabani geri yuklenemez; once aktif islerin bitmesini veya iptal edilmesini bekleyin.",
+                        "Aktif OCR veya plan-profil analizi surerken veritabani geri yuklenemez; once aktif islerin bitmesini veya iptal edilmesini bekleyin.",
                         status_code=409,
                     )
                 db_mod.dispose_database()

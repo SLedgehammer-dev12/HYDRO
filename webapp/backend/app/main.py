@@ -327,9 +327,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             and request.state.principal is not None
             and path != f"{API_PREFIX}/auth/logout"
         ):
+            from .core.auth import extract_session_meta
+
+            existing_meta = extract_session_meta(request.cookies.get(SESSION_COOKIE_NAME), resolved)
+            existing_sid = existing_meta[0] if existing_meta else None
             set_session_cookie(
                 response,
-                issue_session_cookie(request.state.principal, resolved),
+                issue_session_cookie(request.state.principal, resolved, sid=existing_sid),
                 resolved,
             )
         return response

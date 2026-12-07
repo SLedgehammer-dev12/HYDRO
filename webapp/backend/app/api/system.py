@@ -171,7 +171,14 @@ def create_admin_session(
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     _require_same_origin(request, settings)
-    enforce_rate_limit(request, settings, bucket="admin_session", limit=10, window_s=60.0)
+    enforce_rate_limit(
+        request,
+        settings,
+        bucket="admin_session",
+        limit=10,
+        window_s=60.0,
+        include_workspace=False,
+    )
     configured = (settings.local_admin_token or "").strip()
     if not configured:
         raise AppError(
@@ -451,22 +458,45 @@ async def restore_db_backup(
                 ) from exc
             backup_filename = parsed.backup_filename
 
+        if temp_upload_path is not None and backup_filename:
+            raise AppError(
+                "invalid_request",
+                "Geri yukleme icin ayni anda hem dosya hem de backup_filename gonderilemez.",
+                status_code=400,
+            )
+
+        if temp_upload_path is None and not backup_filename:
+            raise AppError(
+                "invalid_request",
+                "Geri yukleme icin bir yedek dosyasi veya backup_filename belirtin.",
+                status_code=400,
+            )
+
         if settings.has_enforced_auth:
             from ..services import audit as audit_service
+            from ..services.ocr_queue import OCR_QUEUE
+            from ..services.plan_profile_queue import PLAN_PROFILE_QUEUE
 
             require_mfa(request, settings, action="db_restore")
+            if OCR_QUEUE.has_active_jobs() or PLAN_PROFILE_QUEUE.has_active_jobs():
+                raise AppError(
+                    "ocr_jobs_active",
+                    "Aktif OCR veya plan-profil analizi surerken veritabani geri yuklenemez; once aktif islerin bitmesini veya iptal edilmesini bekleyin.",
+                    status_code=409,
+                )
+            target_id = "upload" if temp_upload_path is not None else backup_filename
             with db_module.session_scope() as approval_db:
                 approval = consume_two_person_approval(
                     approval_db,
                     workspace.hash,
                     action="db_restore",
-                    target_id=backup_filename or "upload",
+                    target_id=target_id,
                 )
                 audit_service.record(
                     approval_db,
                     action="db.restore_approved",
                     entity_type="database",
-                    entity_id=backup_filename or "upload",
+                    entity_id=target_id,
                     workspace_hash=workspace.hash,
                     actor=workspace.actor,
                     after={

@@ -113,7 +113,9 @@ class OcrQueueManager:
             if event is not None:
                 event.set()
             if future is not None:
-                future.cancel()
+                if future.cancel() or future.done():
+                    self._futures.pop(analysis_id, None)
+                    self._cancel_events.pop(analysis_id, None)
             return found
 
     def record_duration(self, seconds: float) -> None:

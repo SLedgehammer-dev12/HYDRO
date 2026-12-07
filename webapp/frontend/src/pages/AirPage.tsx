@@ -58,6 +58,10 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
     inputs.air.actual_added_water_m3 !== null && inputs.air.actual_added_water_m3 < 0
       ? "Vpa negatif olamaz."
       : null;
+  const aError =
+    aValue !== null && (aValue <= 0 || aValue > 200)
+      ? "A katsayısı 0'dan büyük ve en fazla 200 olmalı."
+      : null;
   const effectiveAmbient =
     inputs.air.ambient_temperature_c ?? inputs.field.ambient_temperature_c;
   const ambientError =
@@ -68,7 +72,9 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
   const missing: string[] = [];
   if (!sections.length) missing.push("Geometri");
   if (!aValue) missing.push("A katsayısı");
+  if (aError) missing.push("geçerli A");
   if (inputs.air.actual_added_water_m3 === null) missing.push("Vpa");
+  if (vpaError) missing.push("geçerli Vpa");
   if (kError) missing.push("geçerli K");
   if (pressureError) missing.push("geçerli basınç");
   if (Math.abs(inputs.air.pressure_rise_bar - 1) > 1e-9) missing.push("P = 1,0 bar");
@@ -134,6 +140,7 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
         temperature_c: inputs.air.temperature_c,
         pressure_bar: effectivePressure,
         backend: activeWaterBackend,
+        target: "air",
       },
       {
         onSuccess: ({ data }) => {
@@ -143,6 +150,9 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
             data.state === "reference" ? "A tablodan alındı" : "A hesaplandı",
             `${fmt.a(data.a_micro_per_bar)} · ${data.backend.label}`,
           );
+        },
+        onError: (error) => {
+          pushToast("error", "A hazırlanamadı", error.message);
         },
       },
     );
@@ -293,6 +303,7 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
                 value={aValue}
                 onChange={(value) => patchInputs({ air: { a_micro_per_bar: value } })}
                 readOnly={mode !== "manual"}
+                error={aError}
                 help={
                   mode === "manual"
                     ? "Manuel mod: 1,0 – 200,0"
@@ -398,7 +409,19 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
             title="Sonuç"
             description="Teorik ilave su, kabul limiti ve fiili değer."
             icon={Gauge}
-            action={air ? <Badge tone={air.passed ? "pass" : "fail"}>{air.passed ? "Kabul" : "Red"}</Badge> : null}
+            action={
+              air ? (
+                <div className="flex items-center gap-1.5">
+                  {inputs.air.actual_added_water_m3 !== null &&
+                  Math.abs(inputs.air.actual_added_water_m3 - air.actual_added_water_m3) > 1e-9 ? (
+                    <Badge tone="warning">Girdi değişti</Badge>
+                  ) : null}
+                  <Badge tone={air.passed ? "pass" : "fail"}>
+                    {air.passed ? "Kabul" : "Red"}
+                  </Badge>
+                </div>
+              ) : null
+            }
           >
             <RatioGauge
               ratio={air?.ratio}
@@ -411,7 +434,12 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
             <div className="mt-3 grid grid-cols-2 gap-2">
               <ResultTile label="Teorik Vp" value={num(air?.theoretical_added_water_m3, 6)} unit="m³" hint="Hesaplanan ilave su" />
               <ResultTile label="Kabul limiti" value={num(air?.acceptance_limit_m3, 6)} unit="m³" hint="1,06 × Vp" tone="info" />
-              <ResultTile label="Fiili Vpa" value={num(inputs.air.actual_added_water_m3, 6)} unit="m³" hint="Saha ölçümü" />
+              <ResultTile
+                label="Fiili Vpa"
+                value={num(air?.actual_added_water_m3 ?? inputs.air.actual_added_water_m3, 6)}
+                unit="m³"
+                hint="Saha ölçümü"
+              />
               <ResultTile
                 label="Marj"
                 value={num(air?.decision.margin, 6)}

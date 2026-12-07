@@ -169,8 +169,8 @@ class CoolPropWaterPropertyBackend:
         except ValueError as exc:
             raise WaterPropertyError(f"Yoğunluk hesaplanamadi: {exc}") from exc
 
-        if density_kg_per_m3 <= 0:
-            raise WaterPropertyError("Yoğunluk pozitif olmalidir.")
+        if not isfinite(density_kg_per_m3) or density_kg_per_m3 <= 0:
+            raise WaterPropertyError("Yoğunluk sonlu ve pozitif olmalidir.")
         return density_kg_per_m3
 
 
@@ -199,6 +199,8 @@ class IAPWS95WaterPropertyBackend:
             raise WaterPropertyError(
                 f"IAPWS-95 compressibility failed at T={temp_c}C, P={pressure_bar}bar: {exc}"
             ) from exc
+        if kappa is None or not isfinite(kappa):
+            raise WaterPropertyError("IAPWS-95 A degeri sonlu bir sayi olarak hesaplanamadi.")
         micro_per_bar = kappa * 1e5
         if not isfinite(micro_per_bar):
             raise WaterPropertyError("IAPWS-95 A degeri sonlu bir sayi olarak hesaplanamadi.")
@@ -213,6 +215,8 @@ class IAPWS95WaterPropertyBackend:
             raise WaterPropertyError(
                 f"IAPWS-95 thermal expansion failed at T={temp_c}C, P={pressure_bar}bar: {exc}"
             ) from exc
+        if alpha is None or not isfinite(alpha):
+            raise WaterPropertyError("IAPWS-95 beta degeri sonlu bir sayi olarak hesaplanamadi.")
         micro_per_c = alpha * 1e6
         if not isfinite(micro_per_c):
             raise WaterPropertyError("IAPWS-95 beta degeri sonlu bir sayi olarak hesaplanamadi.")
@@ -222,11 +226,14 @@ class IAPWS95WaterPropertyBackend:
         kelvin, _ = _validate_state_inputs(temp_c, pressure_bar)
         try:
             steam = self._iapws.IAPWS95(T=kelvin, P=pressure_bar * 0.1)
-            return steam.rho  # kg/m³
+            rho = steam.rho  # kg/m³
         except Exception as exc:
             raise WaterPropertyError(
                 f"IAPWS-95 density failed at T={temp_c}C, P={pressure_bar}bar: {exc}"
             ) from exc
+        if rho is None or not isfinite(rho) or rho <= 0:
+            raise WaterPropertyError("IAPWS-95 yogunluk degeri sonlu ve pozitif olmalidir.")
+        return float(rho)
 
 
 @dataclass(frozen=True)
@@ -314,6 +321,10 @@ class TableInterpolationWaterPropertyBackend:
         return result
 
     def _interpolate_density(self, temp_c: float, pressure_bar: float) -> float:
+        _validate_state_inputs(temp_c, pressure_bar)
+        grid = self.grid
+        _axis_bounds(temp_c, grid.temperature_points, "sicaklik")
+        _axis_bounds(pressure_bar, grid.pressure_points, "basinc")
         if COOLPROP_WATER_PROPERTY_BACKEND is not None:
             try:
                 return COOLPROP_WATER_PROPERTY_BACKEND.calculate_water_density(temp_c, pressure_bar)

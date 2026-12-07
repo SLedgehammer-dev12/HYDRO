@@ -200,6 +200,7 @@ def issue_session_cookie(
     settings: Settings,
     *,
     now: float | None = None,
+    sid: str | None = None,
 ) -> str:
     ts = float(now if now is not None else time.time())
     ttl = max(300, int(settings.auth_session_ttl_s))
@@ -214,7 +215,7 @@ def issue_session_cookie(
         "iat": int(ts),
         "last_seen": int(ts),
         "exp": int(ts + ttl),
-        "sid": secrets.token_hex(12),
+        "sid": sid or secrets.token_hex(12),
     }
     return sign_payload(payload, settings.auth_session_secret)
 

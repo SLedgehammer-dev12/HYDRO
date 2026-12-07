@@ -342,7 +342,7 @@ export function GeometryPage() {
       pushToast("error", "Geometri eksik", "Önce dış çap, et kalınlığı ve uzunluk girin.");
       return;
     }
-    if (wtError || odError) {
+    if (inputs.segments.length === 0 && (wtError || odError)) {
       pushToast("error", "Geometri doğrulanamadı", wtError ?? odError ?? "");
       return;
     }
@@ -600,9 +600,12 @@ export function GeometryPage() {
                     segmentSmysAnalysis.minPressure !== null &&
                     Math.abs(p100 - segmentSmysAnalysis.minPressure) < 1e-6;
                   const invalid =
-                    segment.outside_diameter_mm !== null &&
-                    segment.wall_thickness_mm !== null &&
-                    segment.wall_thickness_mm * 2 >= segment.outside_diameter_mm;
+                    (segment.outside_diameter_mm !== null && segment.outside_diameter_mm <= 0) ||
+                    (segment.wall_thickness_mm !== null && segment.wall_thickness_mm <= 0) ||
+                    (segment.length_m !== null && segment.length_m <= 0) ||
+                    (segment.outside_diameter_mm !== null &&
+                      segment.wall_thickness_mm !== null &&
+                      segment.wall_thickness_mm * 2 >= segment.outside_diameter_mm);
                   const volume =
                     segment.outside_diameter_mm &&
                     segment.wall_thickness_mm &&
@@ -939,11 +942,23 @@ export function GeometryPage() {
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <ResultTile label="Kot farkı" value={num(profile.highest_elevation_m - profile.lowest_elevation_m, 0)} unit="m" />
             <ResultTile label="Dizayn" value={num(profile.design_pressure_bar, 1)} unit="bar" />
-            <ResultTile
-              label="Min test (×1,25)"
-              value={profile.design_pressure_bar ? num(profile.design_pressure_bar * 1.25, 1) : "—"}
-              unit="bar"
-            />
+            {(() => {
+              const factor =
+                meta?.location_classes.find((c) => c.label === inputs.location_class)
+                  ?.minimum_test_factor ?? 1.25;
+              const factorLabel = factor.toFixed(2).replace(".", ",");
+              return (
+                <ResultTile
+                  label={`Min test (×${factorLabel})`}
+                  value={
+                    profile.design_pressure_bar
+                      ? num(profile.design_pressure_bar * factor, 1)
+                      : "—"
+                  }
+                  unit="bar"
+                />
+              );
+            })()}
             <ResultTile
               label="Uzunluk limiti"
               value={num(totalLength, 0)}

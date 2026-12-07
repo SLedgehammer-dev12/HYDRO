@@ -131,13 +131,15 @@ def evaluate_pressurization_ramp(inputs: PressurizationRampInputs) -> Pressuriza
     p95 = RAMP_END_SMYS_FRACTION * p100
     readings = inputs.readings
 
-    # 14.1: %80-%95 SMYS bandi icindeki araliklarda artis hizi.
+    # 14.1: %80-%95 SMYS bandiyla kesisen tum yukselen araliklardaki artis hizi.
     violations: list[RampRateViolation] = []
     max_rate = 0.0
     for previous, current in zip(readings, readings[1:]):
-        if previous.pressure_bar < p80 - _PRESSURE_EPS_BAR:
+        if current.pressure_bar <= previous.pressure_bar:
             continue
-        if current.pressure_bar > p95 + _PRESSURE_EPS_BAR:
+        if current.pressure_bar <= p80 + _PRESSURE_EPS_BAR:
+            continue
+        if previous.pressure_bar >= p95 - _PRESSURE_EPS_BAR:
             continue
         delta_min = current.elapsed_min - previous.elapsed_min
         rate = (current.pressure_bar - previous.pressure_bar) / delta_min
@@ -167,7 +169,19 @@ def evaluate_pressurization_ramp(inputs: PressurizationRampInputs) -> Pressuriza
     pumped_since_95 = 0.0
     gaps: list[float] = []
     if reference_index is not None:
-        baseline = readings[reference_index].cumulative_added_volume_m3
+        if reference_index > 0 and readings[reference_index].pressure_bar > p95 + _PRESSURE_EPS_BAR:
+            prev_r = readings[reference_index - 1]
+            curr_r = readings[reference_index]
+            dp = curr_r.pressure_bar - prev_r.pressure_bar
+            if dp > _PRESSURE_EPS_BAR:
+                frac = (p95 - prev_r.pressure_bar) / dp
+                baseline = prev_r.cumulative_added_volume_m3 + frac * (
+                    curr_r.cumulative_added_volume_m3 - prev_r.cumulative_added_volume_m3
+                )
+            else:
+                baseline = curr_r.cumulative_added_volume_m3
+        else:
+            baseline = readings[reference_index].cumulative_added_volume_m3
         pumped_since_95 = readings[-1].cumulative_added_volume_m3 - baseline
         for previous, current in zip(readings[reference_index:], readings[reference_index + 1 :]):
             step = current.pressure_bar - previous.pressure_bar

@@ -310,6 +310,15 @@ export async function apiDownload(
 ): Promise<ExportResult> {
   const { fallbackFilename, ...rest } = options;
   const controller = new AbortController();
+  const externalSignal = rest.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
   const timer = rest.timeoutMs === 0 ? null : setTimeout(() => controller.abort(), rest.timeoutMs ?? 60_000);
   try {
     const response = await fetch(`${API_BASE}${path}`, {
@@ -321,7 +330,7 @@ export async function apiDownload(
         ...rest.headers,
       },
       body: rest.body ? JSON.stringify(rest.body) : undefined,
-      signal: rest.signal ?? controller.signal,
+      signal: controller.signal,
     });
     if (!response.ok) throw await parseError(response);
     return {
@@ -330,9 +339,13 @@ export async function apiDownload(
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new ApiError(0, "aborted", "İndirme iptal edildi veya zaman aşımına uğradı.");
+    }
     throw new ApiError(0, "network_error", "Dosya indirilemedi; sunucuya ulaşılamadı.");
   } finally {
     if (timer) clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
   }
 }
 

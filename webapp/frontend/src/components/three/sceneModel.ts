@@ -698,6 +698,8 @@ export function buildSceneLayout(
   let targetHeight = autoHeight;
   if (verticalScaleMode === "1x") {
     targetHeight = clamp(autoHeight * 0.45, 1.0, 5.0);
+  } else if (verticalScaleMode === "2x") {
+    targetHeight = clamp(autoHeight * 0.9, 2.0, 7.5);
   } else if (verticalScaleMode === "4x") {
     targetHeight = clamp(autoHeight * 1.55, 3.8, 11.5);
   }

@@ -66,11 +66,12 @@ def enforce_rate_limit(
     bucket: str,
     limit: int = 30,
     window_s: float = 60.0,
+    include_workspace: bool = True,
 ) -> None:
     if not settings.rate_limit_enabled:
         return
     client_host = (request.client.host if request.client else "").strip() or "unknown"
-    raw_ws = (request.headers.get("X-Session-ID") or "").strip()
+    raw_ws = (request.headers.get("X-Session-ID") or "").strip() if include_workspace else ""
     if raw_ws:
         ws_tag = hashlib.sha256(raw_ws[:256].encode("utf-8", errors="ignore")).hexdigest()[:12]
         client_key = f"{client_host}:{ws_tag}"

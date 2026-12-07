@@ -227,13 +227,6 @@ def _extract_asset(
             if asset.name.casefold() == expected_name:
                 return asset
 
-    other_platform = "windows" if current_platform.startswith("darwin") else "darwin"
-    other_names = [name.casefold() for name in _expected_asset_names(version, other_platform)]
-    for expected_name in other_names:
-        for asset in assets:
-            if asset.name.casefold() == expected_name:
-                return asset
-
     allowed_extensions = _platform_extensions(current_platform)
     for asset in assets:
         lowered = asset.name.lower()
@@ -241,6 +234,13 @@ def _extract_asset(
             continue
         if _asset_name_mentions_version(asset.name, version):
             return asset
+
+    other_platform = "windows" if current_platform.startswith("darwin") else "darwin"
+    other_names = [name.casefold() for name in _expected_asset_names(version, other_platform)]
+    for expected_name in other_names:
+        for asset in assets:
+            if asset.name.casefold() == expected_name:
+                return asset
     return None
 
 
@@ -575,20 +575,20 @@ def _fetch_release_payload(source_url: str, timeout_seconds: int) -> list[dict[s
             raise UpdateError("GitHub release cevabi okunamadi.") from exc
 
     if last_net_exc is not None:
-        if sys.platform == "darwin":
-            try:
-                payload = _load_json_via_curl(source_url, headers, timeout_seconds)
-            except UpdateError as curl_exc:
-                raise UpdateError(
-                    "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve macOS curl fallback denemesi basarisiz oldu."
-                ) from curl_exc
-        else:
+        if sys.platform == "win32":
             try:
                 payload = _load_json_via_powershell(source_url, headers, timeout_seconds)
             except UpdateError as ps_exc:
                 raise UpdateError(
                     "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve Windows fallback denemesi basarisiz oldu."
                 ) from ps_exc
+        else:
+            try:
+                payload = _load_json_via_curl(source_url, headers, timeout_seconds)
+            except UpdateError as curl_exc:
+                raise UpdateError(
+                    "GitHub release servisine ulasilamadi. Python TLS dogrulamasi ve curl fallback denemesi basarisiz oldu."
+                ) from curl_exc
 
     if not isinstance(payload, list):
         raise UpdateError("GitHub release cevabi beklenen list formatinda degil.")
@@ -1238,13 +1238,13 @@ def _is_safe_directory_swap_target(install_dir: Path, executable_path: Path) -> 
     resolved_dir = install_dir.resolve()
     if resolved_dir.parent == resolved_dir:
         return False
+    if resolved_dir.name.casefold() in _SHARED_USER_DIR_NAMES:
+        return False
     if (resolved_dir / "_internal").is_dir() or (resolved_dir / "unins000.exe").is_file():
         return True
     norm_name = resolved_dir.name.casefold().replace("_", "").replace("-", "").replace(" ", "")
     if norm_name.startswith("hidrostatik"):
         return True
-    if resolved_dir.name.casefold() in _SHARED_USER_DIR_NAMES:
-        return False
     try:
         entries = [entry.resolve() for entry in resolved_dir.iterdir()]
     except OSError:
@@ -1363,6 +1363,8 @@ def _write_update_script(
             "    throw 'Guncelleme klasoru bulunamadi.'",
             "}",
             "$swapped = $false",
+            "$backupReady = $false",
+            "$targetModified = $false",
             "try {",
             "    if (Test-Path -LiteralPath $BackupDir) {",
             "        Remove-Item -LiteralPath $BackupDir -Recurse -Force",
@@ -1370,6 +1372,7 @@ def _write_update_script(
             "    if (Test-Path -LiteralPath $TargetDir) {",
             "        Write-UpdateLog ('Yedek aliniyor: ' + $BackupDir)",
             "        Copy-Item -LiteralPath $TargetDir -Destination $BackupDir -Recurse -Force",
+            "        $backupReady = $true",
             "    }",
             "    if (Test-Path -LiteralPath $NewDir) {",
             "        Remove-Item -LiteralPath $NewDir -Recurse -Force",
@@ -1380,14 +1383,16 @@ def _write_update_script(
             "    }",
             "    Write-UpdateLog ('Yeni icerik yan dizine cikarildi: ' + $NewDir)",
             "    if (Test-Path -LiteralPath $TargetDir) {",
+            "        $targetModified = $true",
             "        Remove-Item -LiteralPath $TargetDir -Recurse -Force",
             "    }",
+            "    $targetModified = $true",
             "    Move-Item -LiteralPath $NewDir -Destination $TargetDir -Force",
             "    $swapped = $true",
             "    Write-UpdateLog 'Yeni surum yerlestirildi.'",
             "} catch {",
             "    Write-UpdateLog ('HATA: ' + $_.Exception.Message)",
-            "    if (-not $swapped) {",
+            "    if (-not $swapped -and $backupReady -and $targetModified) {",
             "        try {",
             "            if (Test-Path -LiteralPath $TargetDir) {",
             "                Remove-Item -LiteralPath $TargetDir -Recurse -Force",
@@ -1499,6 +1504,8 @@ def _install_macos_update(
         )
 
         installed = False
+        backup_complete = False
+        target_modified = False
         try:
             if target_app.exists():
                 if backup_app.exists():
@@ -1507,11 +1514,14 @@ def _install_macos_update(
                     ["ditto", str(target_app), str(backup_app)],
                     "Mevcut uygulama yedeklenemedi",
                 )
+                backup_complete = True
                 _append_update_log(log_path, f"Yedek alindi: {backup_app}")
+                target_modified = True
                 try:
                     shutil.rmtree(target_app)
                 except OSError as exc:
                     raise UpdateError(f"Mevcut uygulama kaldirilamadi: {exc}") from exc
+            target_modified = True
             _run_macos_command(
                 ["ditto", str(dmg_app), str(target_app)],
                 "Guncelleme uygulanamadi",
@@ -1521,7 +1531,7 @@ def _install_macos_update(
             if backup_app.exists():
                 shutil.rmtree(backup_app, ignore_errors=True)
         except UpdateError:
-            if backup_app.exists():
+            if backup_complete and target_modified and backup_app.exists():
                 try:
                     if target_app.exists():
                         shutil.rmtree(target_app, ignore_errors=True)
@@ -1591,6 +1601,18 @@ def install_update(
         open_release_page(update_info.html_url)
         return "browser"
 
+    safe_asset_name = Path(update_info.asset.name).name
+    if (
+        not safe_asset_name
+        or safe_asset_name != update_info.asset.name
+        or "/" in update_info.asset.name
+        or "\\" in update_info.asset.name
+    ):
+        raise UpdateError("Gecersiz guncelleme paket adi.")
+
+    if safe_asset_name.lower().endswith(".dmg") and not sys.platform.startswith("darwin"):
+        raise UpdateError("DMG paketi yalnizca macOS uzerinde kurulabilir.")
+
     if download_root is not None:
         download_root.mkdir(parents=True, exist_ok=True)
         working_root = Path(tempfile.mkdtemp(prefix="hidrostatik-update-", dir=str(download_root)))
@@ -1598,9 +1620,9 @@ def install_update(
         working_root = Path(tempfile.mkdtemp(prefix="hidrostatik-update-"))
 
     log_path = working_root / UPDATE_LOG_NAME
-    _append_update_log(log_path, f"Guncelleme hazirlaniyor: {update_info.asset.name}")
+    _append_update_log(log_path, f"Guncelleme hazirlaniyor: {safe_asset_name}")
 
-    asset_path = working_root / update_info.asset.name
+    asset_path = working_root / safe_asset_name
 
     if predownloaded_asset_path is not None and predownloaded_asset_path.is_file():
         shutil.copy2(predownloaded_asset_path, asset_path)

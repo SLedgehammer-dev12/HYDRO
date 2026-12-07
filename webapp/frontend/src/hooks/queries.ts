@@ -1488,15 +1488,20 @@ export function useImportDesktopSnapshot() {
 
 export function useCoefficientA() {
   const store = useAppStore;
-  return useMutation<Resolved<CoefficientAResponse>, Error, CoefficientARequest>({
-    mutationFn: (request) =>
+  return useMutation<
+    Resolved<CoefficientAResponse>,
+    Error,
+    CoefficientARequest & { target?: "air" | "pressure" }
+  >({
+    mutationFn: ({ target: _target, ...request }) =>
       resolveWithMock(
         () => api.coefficientA(request),
         () => computeA(request),
       ),
-    onSuccess: ({ data, mode }) => {
+    onSuccess: ({ data, mode }, variables) => {
       const state = store.getState();
-      const bundle = { ...state.results.coefficients, pressureA: data };
+      const targetKey = variables.target === "air" ? "airA" : "pressureA";
+      const bundle = { ...state.results.coefficients, [targetKey]: data };
       state.setResults({
         coefficients: bundle,
         source: mode,

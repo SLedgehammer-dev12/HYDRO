@@ -2,6 +2,10 @@
 
 Bu dosya hem **Google Antigravity** hem de **OpenCode** ajanları için proje rehberidir. Beceriler tek kaynaktan `skills/` altında tutulur; `.agents/skills` (Antigravity) ve `.opencode/skills` (OpenCode, ek olarak `opencode.json` `skills.paths`) sembolik linkleri üzerinden her iki araç tarafından okunur.
 
+## 0. Oturum Başlangıç Kuralı (Graphify)
+- Her yeni oturumun başında kod tabanını taramadan önce varsa `.graphify/GRAPH_REPORT.md` dosyasını oku.
+- Herhangi bir çekirdek modül, API uç noktası, servis veya veritabanı tablosunu değiştirmeden önce `python3 skills/graphify/scripts/graphify.py impact <hedef>` ve `test-map <modül>` komutlarıyla etki alanını kontrol et; kapsamlı değişikliklerden sonra `python3 skills/graphify/scripts/graphify.py build` ile bilgi grafiğini tazele.
+
 ## 1. Proje Mimarisi
 - **Web Frontend:** React + TypeScript + Vite + `lucide-react` + Framer Motion (`webapp/frontend/src/`, `webapp/frontend/package.json`)
 - **Web Backend:** FastAPI (`webapp/backend/`, `webapp/run_web.py`)
