@@ -1914,7 +1914,9 @@ def _overlay_sections_on_master_alignment(
     thinned_plan: list[list[float]] = []
     if len(global_plan) >= 2:
         global_plan.sort(key=lambda pt: pt[0])
-        rel_plan = [(round(sm - master_min_kp, 2), round(px, 2), round(pz, 2)) for sm, px, pz in global_plan]
+        rel_plan = [
+            (round(sm - master_min_kp, 2), round(px, 2), round(pz, 2)) for sm, px, pz in global_plan
+        ]
         if len(rel_plan) <= 450:
             thinned_plan = [[d, x, z] for d, x, z in rel_plan]
         else:
@@ -1932,7 +1934,9 @@ def _overlay_sections_on_master_alignment(
         key = (round(ndm), str(lm.get("label") or "").strip().lower())
         if key not in seen_lm_keys:
             seen_lm_keys.add(key)
-            merged_landmarks.append({**lm, "distance_m": ndm, "elevation_m": round(elevation_at(ndm), 1)})
+            merged_landmarks.append(
+                {**lm, "distance_m": ndm, "elevation_m": round(elevation_at(ndm), 1)}
+            )
     raw_master_lms = master.get("landmarks")
     if isinstance(raw_master_lms, list):
         for lm in raw_master_lms:

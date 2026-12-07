@@ -2347,9 +2347,8 @@ def _extract_dxf_plan_profile(
                     continue
                 folded_lbl = dossier_service.fold_tr(itxt)
                 if (
-                    ("egik" in folded_lbl or "boru boyu" in folded_lbl or "slope" in folded_lbl)
-                    and "ara" not in folded_lbl
-                ):
+                    "egik" in folded_lbl or "boru boyu" in folded_lbl or "slope" in folded_lbl
+                ) and "ara" not in folded_lbl:
                     label_bonus = max(label_bonus, 1000)
                 elif "yatay" in folded_lbl and "ara" not in folded_lbl and label_bonus == 0:
                     label_bonus = -200
@@ -2634,7 +2633,9 @@ def _extract_dxf_plan_profile(
 
     # Öncelik 3: Hidrostatik Test Profili modunda KP sınırlarıyla oynama; diğer modlarda otomatik bölme
     if not spans:
-        if (profile_mode or "auto").strip().lower() == "hydrotest_section_profile" and len(sorted_stations) >= 2:
+        if (profile_mode or "auto").strip().lower() == "hydrotest_section_profile" and len(
+            sorted_stations
+        ) >= 2:
             strategy = "explicit"
             fallback_lbl = Path(file_name).stem if file_name else "BÖLÜM 1"
             spans = [(fallback_lbl, sorted_stations[0], sorted_stations[-1])]
@@ -2804,7 +2805,7 @@ def _score_sheet_kind(
     if _PLAN_CURVE_RE.search(folded) or bool(parsed.get("horizontal_curves")):
         plan_score += 3
         plan_signals.append("some_or_horizontal_curve")
-    has_ground_band = ("zemin kotu" in folded or "arazi kotu" in folded or "zemin" in folded)
+    has_ground_band = "zemin kotu" in folded or "arazi kotu" in folded or "zemin" in folded
     has_dist_band = any(
         tok in folded for tok in ("ara mesafe", "boru ust kotu", "egik mesafe", "yatay mesafe")
     )
@@ -2874,8 +2875,10 @@ def _classify_sheet_kind(
         return ("hydrotest_section_profile", "create_sections")
     if plan_score >= 3 and plan_score >= hydro_score:
         return ("detailed_plan_profile", "master_alignment_only")
-    if method == "ocr-hydrotest-profile" or strategy == "cad_profile" or (
-        strategy == "explicit" and len(drafts) >= 2
+    if (
+        method == "ocr-hydrotest-profile"
+        or strategy == "cad_profile"
+        or (strategy == "explicit" and len(drafts) >= 2)
     ):
         return ("hydrotest_section_profile", "create_sections")
     if strategy == "explicit" and plan_score < 4:
@@ -2943,8 +2946,12 @@ def _warn_missing_design_pressure(
                 "length_m": round(max(0.0, end_m - start_m), 2),
                 "start_elevation_m": elevs[0] if elevs else first_d.get("start_elevation_m"),
                 "end_elevation_m": elevs[-1] if elevs else last_d.get("end_elevation_m"),
-                "highest_elevation_m": round(max(elevs), 1) if elevs else first_d.get("highest_elevation_m"),
-                "lowest_elevation_m": round(min(elevs), 1) if elevs else first_d.get("lowest_elevation_m"),
+                "highest_elevation_m": round(max(elevs), 1)
+                if elevs
+                else first_d.get("highest_elevation_m"),
+                "lowest_elevation_m": round(min(elevs), 1)
+                if elevs
+                else first_d.get("lowest_elevation_m"),
                 "description": f"Hidrostatik Test Bölümü {lbl} (KP {first_d.get('start_kp')} – {last_d.get('end_kp')})",
             }
             parsed["draft_sections"] = [merged_single]
@@ -3470,7 +3477,7 @@ def scan_plan_profile_upload(
                     profile_mode=safe_mode,
                 )
             except AppError as cad_err:
-                if ext == ".dwg" and cad_err.code == "cad_parse_error":
+                if ext == ".dwg" and cad_err.code == "cad_parse_error" and dwg2dxf and dxf_tmp_path:
                     # Hydrostatik Test Section yaklaşımı: bozuk sort handle / BLKREFS için --minimal fallback
                     try:
                         proc_min = subprocess.run(

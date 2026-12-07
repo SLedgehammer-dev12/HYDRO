@@ -484,7 +484,7 @@ async def restore_db_backup(
                     "Aktif OCR veya plan-profil analizi surerken veritabani geri yuklenemez; once aktif islerin bitmesini veya iptal edilmesini bekleyin.",
                     status_code=409,
                 )
-            target_id = "upload" if temp_upload_path is not None else backup_filename
+            target_id = "upload" if temp_upload_path is not None else (backup_filename or "upload")
             with db_module.session_scope() as approval_db:
                 approval = consume_two_person_approval(
                     approval_db,

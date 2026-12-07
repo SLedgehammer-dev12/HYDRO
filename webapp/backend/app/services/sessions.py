@@ -627,7 +627,7 @@ def update_session(
             )
             .values(revision=expected_revision + 1)
         )
-        if (lock_res.rowcount or 0) != 1:
+        if (getattr(lock_res, "rowcount", 0) or 0) != 1:
             db.refresh(session)
             raise AppError(
                 "revision_conflict",

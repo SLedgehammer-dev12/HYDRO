@@ -120,6 +120,7 @@ class PlanProfileScanQueue:
             "_updated_mono": now_mono,
             "_tmp_path": tmp_path,
         }
+
         def _worker() -> None:
             with self._lock:
                 rec = self._jobs.get(job_id)

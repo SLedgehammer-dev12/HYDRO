@@ -416,7 +416,7 @@ def consume_two_person_approval(
         )
         .values(status="consumed", consumed_at=now)
     )
-    if (res.rowcount or 0) != 1:
+    if (getattr(res, "rowcount", 0) or 0) != 1:
         raise AppError(
             "approval_required",
             "Onay talebi baska bir islem tarafindan tuketildi; yeni onay gereklidir.",

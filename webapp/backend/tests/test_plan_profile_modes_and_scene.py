@@ -85,7 +85,9 @@ def test_hydrotest_section_profile_mode_preserves_exact_kp_without_auto_split() 
     def _build(msp) -> None:
         msp.add_text("HİDROSTATİK TEST PROFİLİ", dxfattribs={"insert": (-300, 400)})
         msp.add_text("SECTION 7", dxfattribs={"insert": (-300, 300)})
-        msp.add_text("Hs: 1200.0  He: 1250.0  Hmax: 1320.0  Hmin: 1180.0", dxfattribs={"insert": (0, 300)})
+        msp.add_text(
+            "Hs: 1200.0  He: 1250.0  Hmax: 1320.0  Hmin: 1180.0", dxfattribs={"insert": (0, 300)}
+        )
         msp.add_text("ZEMİN KOTU", dxfattribs={"insert": (-300, -100)})
         # 18 km span (> 12 km max_section_length_m): must NOT be auto-split in hydrotest mode!
         for idx in range(10):
@@ -108,13 +110,10 @@ def test_hydrotest_section_profile_mode_preserves_exact_kp_without_auto_split() 
     assert res["draft_sections"][0]["end_kp"] == "18+000"
 
 
-def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(
-    client, headers
-) -> None:
+def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(client, headers) -> None:
     # 1) Create project with 20 km Master Alignment and 0 sections
     master_points = [
-        {"kp_m": float(i * 1000), "elevation_m": 1000.0 + (i % 5) * 10.0}
-        for i in range(21)
+        {"kp_m": float(i * 1000), "elevation_m": 1000.0 + (i % 5) * 10.0} for i in range(21)
     ]
     commit_resp = client.post(
         "/api/projects/plan-profile/commit",
@@ -128,7 +127,11 @@ def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(
                 "source_files": ["00_04.DWG", "04_08.DWG", "08_12.DWG", "12_16.DWG", "16_20.DWG"],
                 "min_kp_m": 0.0,
                 "max_kp_m": 20000.0,
-                "pipe_meta": {"outside_diameter_mm": 1219.2, "wall_thickness_mm": 14.3, "material_grade": "X65"},
+                "pipe_meta": {
+                    "outside_diameter_mm": 1219.2,
+                    "wall_thickness_mm": 14.3,
+                    "material_grade": "X65",
+                },
                 "profile_points": master_points,
                 "wt_segments": [],
                 "landmarks": [],
@@ -153,7 +156,11 @@ def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(
             "name": "BÖLÜM 2",
             "inputs": {
                 "section_meta": {"section_no": "BÖLÜM 2", "start_kp": "5+000", "end_kp": "12+000"},
-                "geometry": {"length_m": 7000.0, "outside_diameter_mm": 1219.2, "wall_thickness_mm": 14.3},
+                "geometry": {
+                    "length_m": 7000.0,
+                    "outside_diameter_mm": 1219.2,
+                    "wall_thickness_mm": 14.3,
+                },
                 "section_profile": {"start_elevation_m": 1000.0, "end_elevation_m": 1020.0},
             },
         },
@@ -188,7 +195,11 @@ def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(
                 "name": sec_no,
                 "inputs": {
                     "section_meta": {"section_no": sec_no, "start_kp": skp, "end_kp": ekp},
-                    "geometry": {"length_m": ln, "outside_diameter_mm": 1219.2, "wall_thickness_mm": 14.3},
+                    "geometry": {
+                        "length_m": ln,
+                        "outside_diameter_mm": 1219.2,
+                        "wall_thickness_mm": 14.3,
+                    },
                     "section_profile": {"start_elevation_m": 1000.0, "end_elevation_m": 1020.0},
                 },
             },

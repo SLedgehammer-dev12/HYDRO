@@ -625,7 +625,12 @@ class WebUpdateManager:
     ) -> dict[str, Any]:
         target_version, asset = self._resolve_asset_for_download(asset_name)
         safe_asset_name = Path(asset.name).name
-        if not safe_asset_name or safe_asset_name != asset.name or "/" in asset.name or "\\" in asset.name:
+        if (
+            not safe_asset_name
+            or safe_asset_name != asset.name
+            or "/" in asset.name
+            or "\\" in asset.name
+        ):
             raise UpdateError("Gecersiz guncelleme paket adi.")
         updates_dir = (data_dir / "updates").resolve()
         updates_dir.mkdir(parents=True, exist_ok=True)

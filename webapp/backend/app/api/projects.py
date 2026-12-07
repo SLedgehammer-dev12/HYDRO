@@ -281,6 +281,7 @@ def commit_plan_profile(
         )
 
     if payload.commit_mode == "master_alignment_only":
+        assert master_dict is not None
         summary = plan_profile_service.save_project_master_alignment(
             db,
             workspace_hash=workspace.hash,
