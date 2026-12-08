@@ -1697,6 +1697,8 @@ def _resolve_ocr_engine() -> str:
         return "vision" if vision_available() else ""
     if sys.platform == "win32" and windows_ocr_available():
         return "windows_ocr"
+    if sys.platform == "darwin" and vision_available():
+        return "vision"
     if _tesseract_available():
         return "tesseract"
     if vision_available():
@@ -1923,8 +1925,12 @@ def _iter_rendered_pdf_pages_with_quartz(
         page_rot = int(Quartz.CGPDFPageGetRotationAngle(page) or 0) % 360
         target_w_pt = rect.size.height if page_rot in {90, 270} else rect.size.width
         target_h_pt = rect.size.width if page_rot in {90, 270} else rect.size.height
-        width = max(1, int(round(target_w_pt * scale)))
-        height = max(1, int(round(target_h_pt * scale)))
+        est_px = max(1.0, (target_w_pt * scale) * (target_h_pt * scale))
+        eff_scale = (
+            scale if est_px <= 36_000_000 else max(0.25, scale * math.sqrt(36_000_000.0 / est_px))
+        )
+        width = max(1, int(round(target_w_pt * eff_scale)))
+        height = max(1, int(round(target_h_pt * eff_scale)))
 
         ctx = Quartz.CGBitmapContextCreate(
             None,
@@ -1940,7 +1946,7 @@ def _iter_rendered_pdf_pages_with_quartz(
         Quartz.CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0)
         Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, width, height))
         # CGPDFPageGetDrawingTransform never upscales above 72 DPI; scale the CTM first.
-        Quartz.CGContextScaleCTM(ctx, scale, scale)
+        Quartz.CGContextScaleCTM(ctx, eff_scale, eff_scale)
         tx = Quartz.CGPDFPageGetDrawingTransform(
             page,
             Quartz.kCGPDFCropBox,

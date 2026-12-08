@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import bisect
 import copy
 import importlib.util
+import inspect
 import logging
 import math
 import os
@@ -11,10 +13,12 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, BinaryIO, Sequence
+from typing import Any, BinaryIO, Callable, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
@@ -2049,25 +2053,179 @@ _SUPPORTED_PLAN_PROFILE_EXTENSIONS = (
 ) | _SUPPORTED_CAD_EXTENSIONS
 
 
+_SKIP_SURVEY_CLOUD_LAYERS = frozenset(
+    {
+        "Y_KOT_NOKTASI",
+        "NKOT",
+        "N_TAKEOMETRI",
+        "UCGEN_MODEL",
+        "EGRI_1M",
+        "EGRI_2M",
+    }
+)
+
+
+def _emit_scan_progress(progress_callback: Callable[..., None] | None, **kwargs: Any) -> None:
+    if progress_callback is None:
+        return
+    try:
+        progress_callback(**kwargs)
+    except Exception:
+        pass
+
+
+def _is_executable_file(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if os.name == "nt":
+        return True
+    return os.access(str(path), os.X_OK)
+
+
 def _find_dwg2dxf() -> str | None:
-    """Sistemdeki LibreDWG dwg2dxf dönüştürücüsünü bulur."""
-    found = shutil.which("dwg2dxf")
-    if found:
-        return found
-    for candidate in (
-        os.path.expanduser("~/.local/bin/dwg2dxf"),
-        "/usr/local/bin/dwg2dxf",
-        "/opt/homebrew/bin/dwg2dxf",
-    ):
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
+    """Paketlenmis veya sistemdeki LibreDWG dwg2dxf donusturucusunu bulur."""
+    exe_names = ("dwg2dxf.exe", "dwg2dxf") if os.name == "nt" else ("dwg2dxf",)
+    search_dirs: list[Path] = []
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass)
+        search_dirs.extend([mp / "bin", mp])
+
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        search_dirs.extend([exe_dir / "_internal" / "bin", exe_dir / "bin", exe_dir])
+
+    _parents = Path(__file__).resolve().parents
+    if len(_parents) > 4:
+        search_dirs.append(_parents[4] / "bundled_bin")
+
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            search_dirs.append(Path(local_app) / "Programs" / "HYDRO Web" / "_internal" / "bin")
+
+    for directory in search_dirs:
+        for name in exe_names:
+            cand = directory / name
+            if _is_executable_file(cand):
+                return str(cand)
+
+    for name in exe_names:
+        found = shutil.which(name)
+        if found:
+            return found
+
+    extra_candidates: list[Path] = [
+        Path(os.path.expanduser("~/.local/bin/dwg2dxf")),
+        Path("/usr/local/bin/dwg2dxf"),
+        Path("/opt/homebrew/bin/dwg2dxf"),
+    ]
+    if os.name == "nt":
+        for pf_env in ("ProgramFiles", "ProgramFiles(x86)"):
+            pf = os.environ.get(pf_env)
+            if pf:
+                extra_candidates.append(Path(pf) / "LibreDWG" / "dwg2dxf.exe")
+        extra_candidates.append(Path("C:/LibreDWG/dwg2dxf.exe"))
+
+    for cand in extra_candidates:
+        if _is_executable_file(cand):
+            return str(cand)
     return None
 
 
-def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
-    """LibreDWG cikisindaki handle=0 ile bozuk SORTENTSTABLE/{BLKREFS kayitlarini temizler."""
+def _convert_dwg_to_dxf(
+    dwg2dxf: str,
+    dwg_path: str,
+    work_dir: Path,
+    *,
+    minimal: bool = False,
+    timeout_s: int = 180,
+) -> Path:
+    """Convert a DWG file to DXF inside an ASCII temp dir with LibreDWG tolerance."""
+    in_dwg = work_dir / "input.dwg"
+    if not in_dwg.exists():
+        shutil.copy2(dwg_path, in_dwg)
+    out_name = "output_min.dxf" if minimal else "output.dxf"
+    out_dxf = work_dir / out_name
+    if out_dxf.exists():
+        try:
+            out_dxf.unlink()
+        except OSError:
+            pass
+
+    cmd = [dwg2dxf]
+    if minimal:
+        cmd.append("-m")
+    cmd.extend(["-y", "-o", out_name, "input.dwg"])
+
+    env = os.environ.copy()
+    bin_dir = str(Path(dwg2dxf).resolve().parent)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+
+    run_kwargs: dict[str, Any] = {
+        "cwd": str(work_dir),
+        "env": env,
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout_s,
+    }
+    if os.name == "nt":
+        run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
     try:
-        lines = Path(dxf_path).read_text(encoding="utf-8", errors="ignore").splitlines()
+        proc = subprocess.run(cmd, **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        mode_lbl = " (--minimal)" if minimal else ""
+        raise AppError(
+            "dwg_convert_timeout",
+            f"DWG donusturme{mode_lbl} islemi zaman asimina ugradi ({timeout_s}s).",
+            status_code=504,
+        ) from exc
+
+    # LibreDWG routinely returns positive warning bitmasks even when a usable DXF was written.
+    # Reject signal crashes (returncode < 0) or truncated DXFs missing a trailing EOF marker.
+    if proc.returncode >= 0 and out_dxf.is_file() and out_dxf.stat().st_size > 0:
+        has_eof = True
+        if proc.returncode != 0:
+            try:
+                with out_dxf.open("rb") as fh:
+                    fh.seek(max(0, out_dxf.stat().st_size - 512))
+                    tail = fh.read()
+                has_eof = b"EOF" in tail
+            except OSError:
+                has_eof = False
+        if has_eof:
+            if proc.returncode != 0:
+                logger.warning(
+                    "dwg2dxf exited rc=%s (minimal=%s) but produced valid %d-byte DXF",
+                    proc.returncode,
+                    minimal,
+                    out_dxf.stat().st_size,
+                )
+            return out_dxf
+
+    logger.warning(
+        "dwg2dxf failed rc=%s minimal=%s stderr=%s stdout=%s",
+        proc.returncode,
+        minimal,
+        (proc.stderr or "").strip()[:500],
+        (proc.stdout or "").strip()[:500],
+    )
+    raise AppError(
+        "dwg_convert_failed",
+        "DWG dosyasi DXF bicimine donusturulemedi. Dosyayi kontrol edip tekrar deneyin.",
+        status_code=422,
+    )
+
+
+def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
+    """LibreDWG cikisindaki handle=0 (code 5/105) ile bozuk SORTENTSTABLE/{BLKREFS kayitlarini temizler."""
+    try:
+        raw_dxf = Path(dxf_path).read_text(encoding="latin-1", errors="replace")
+        lines = raw_dxf.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     except OSError:
         return None
     next_h = 0xFE00000
@@ -2090,12 +2248,16 @@ def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
         if code == "102" and val == "{BLKREFS":
             changed = True
             i += 2
-            while i + 1 < n and not (lines[i].strip() == "102" and lines[i + 1].strip() == "}"):
+            while (
+                i + 1 < n
+                and lines[i].strip() != "0"
+                and not (lines[i].strip() == "102" and lines[i + 1].strip() == "}")
+            ):
                 i += 2
-            if i + 1 < n:
+            if i + 1 < n and lines[i].strip() == "102" and lines[i + 1].strip() == "}":
                 i += 2
             continue
-        if code == "5" and val == "0":
+        if code in ("5", "105") and val == "0":
             out.append(lines[i])
             out.append(f"{next_h:X}")
             next_h += 1
@@ -2108,7 +2270,7 @@ def _sanitize_dxf_for_recovery(dxf_path: str) -> str | None:
     if not changed:
         return None
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".dxf", encoding="utf-8", delete=False
+        mode="w", suffix=".dxf", encoding="latin-1", errors="replace", delete=False
     ) as tmp:
         tmp.write("\n".join(out) + "\n")
         return tmp.name
@@ -2136,8 +2298,11 @@ def _read_dxf_document(dxf_path: str, file_name: str | None = None):
                 if looks_like_dxf:
                     sanitized_path = _sanitize_dxf_for_recovery(dxf_path)
                     if sanitized_path:
-                        doc, _auditor = recover.readfile(sanitized_path)
-                        return doc
+                        try:
+                            return ezdxf.readfile(sanitized_path)
+                        except Exception:
+                            doc, _auditor = recover.readfile(sanitized_path)
+                            return doc
             except Exception as san_exc:
                 logger.warning("DXF recover parse failed (%s): %s", file_name, san_exc)
             finally:
@@ -2182,6 +2347,7 @@ def _extract_dxf_plan_profile(
     max_elevation_diff_m: float | None,
     file_name: str | None = None,
     profile_mode: str = "auto",
+    progress_callback: Callable[..., None] | None = None,
 ) -> dict[str, Any]:
     """DXF (veya dwg2dxf ile çevrilmiş DWG) paftasından KP, zemin kotu ve taslak kesitleri çıkarır."""
     try:
@@ -2194,6 +2360,13 @@ def _extract_dxf_plan_profile(
         ) from exc
 
     doc = _read_dxf_document(dxf_path, file_name=file_name)
+    _emit_scan_progress(
+        progress_callback,
+        stage="dxf_parse",
+        percent=60,
+        detail="DXF varlıkları (KP / kot / bloklar) taranıyor...",
+        engine="ezdxf",
+    )
 
     msp = doc.modelspace()
     items: list[tuple[float, float, str, str]] = []
@@ -2201,6 +2374,8 @@ def _extract_dxf_plan_profile(
     for entity in msp:
         etype = entity.dxftype()
         layer = str(getattr(entity.dxf, "layer", "") or "")
+        if layer.strip().upper() in _SKIP_SURVEY_CLOUD_LAYERS:
+            continue
         if etype == "TEXT":
             txt = str(entity.dxf.text or "").replace("\xa0", " ").strip()
             if txt:
@@ -2240,6 +2415,13 @@ def _extract_dxf_plan_profile(
         if str(getattr(blk, "name", "")).startswith("*"):
             continue
         block_texts.extend(_collect_layout_texts(blk))
+
+    _emit_scan_progress(
+        progress_callback,
+        stage="profile_parse",
+        percent=78,
+        detail="Profil noktaları ve kesit sınırları hesaplanıyor...",
+    )
 
     msp_text = "\n".join(item[2] for item in items)
     ps_text = "\n".join(paperspace_texts)
@@ -2305,8 +2487,19 @@ def _extract_dxf_plan_profile(
     sorted_stations: list[float] = []
     profile_points: list[tuple[float, float]] = []
     kp_x_map: list[tuple[float, float]] = []
+    kp_xs: list[float] = []
     kp_band_y: float | None = None
     dxf_landmarks: list[tuple[float, str, str]] = []
+
+    def _nearest_kp_entry(x_val: float) -> tuple[float, float]:
+        pos = bisect.bisect_left(kp_xs, x_val)
+        if pos <= 0:
+            return kp_x_map[0]
+        if pos >= len(kp_x_map):
+            return kp_x_map[-1]
+        left = kp_x_map[pos - 1]
+        right = kp_x_map[pos]
+        return left if abs(x_val - left[0]) <= abs(right[0] - x_val) else right
 
     def _interp_dxf_kp(x_val: float) -> float:
         if x_val <= kp_x_map[0][0]:
@@ -2325,12 +2518,13 @@ def _extract_dxf_plan_profile(
                     + (x_val - kp_x_map[-1][0]) * (kp_x_map[-1][1] - kp_x_map[-2][1]) / dx
                 )
             return kp_x_map[-1][1]
-        for idx_k in range(len(kp_x_map) - 1):
-            kx0, km0 = kp_x_map[idx_k]
-            kx1, km1 = kp_x_map[idx_k + 1]
-            if kx0 <= x_val <= kx1 and abs(kx1 - kx0) > 1e-6:
-                return km0 + (x_val - kx0) * (km1 - km0) / (kx1 - kx0)
-        return kp_x_map[0][1]
+        pos = bisect.bisect_right(kp_xs, x_val) - 1
+        idx_k = max(0, min(len(kp_x_map) - 2, pos))
+        kx0, km0 = kp_x_map[idx_k]
+        kx1, km1 = kp_x_map[idx_k + 1]
+        if abs(kx1 - kx0) > 1e-6:
+            return km0 + (x_val - kx0) * (km1 - km0) / (kx1 - kx0)
+        return km0
 
     if kp_candidates:
         by_y: dict[int, list[tuple[float, float, float]]] = defaultdict(list)
@@ -2371,7 +2565,7 @@ def _extract_dxf_plan_profile(
             kp_band = sorted(kp_candidates, key=lambda entry: (entry[2], entry[0]))
         else:
             kp_band = sorted(kp_longest, key=lambda entry: entry[0])
-        kp_x_map = [(x, km_m) for x, _, km_m in kp_band]
+        kp_x_map = sorted([(x, km_m) for x, _, km_m in kp_band], key=lambda entry: entry[0])
         kp_band_y = statistics.median([y for _, y, _ in kp_band])
         sorted_stations = sorted({km_m for _, km_m in kp_x_map})
         filtered_stations = _filter_station_outliers(sorted_stations)
@@ -2380,6 +2574,7 @@ def _extract_dxf_plan_profile(
             kp_x_map = [(x, km_m) for x, km_m in kp_x_map if s_min <= km_m <= s_max]
             kp_band = [(x, y, km_m) for x, y, km_m in kp_band if s_min <= km_m <= s_max]
             sorted_stations = filtered_stations
+        kp_xs = [kx for kx, _ in kp_x_map]
 
         # 3) Zemin kotu bandı: x koordinatları KP bandıyla hizalı sayısal kot satırını bul
         # Öncelik: ZEMİN etiketine yakın bant veya en yüksek x-hizalamalı sayısal bant
@@ -2416,6 +2611,8 @@ def _extract_dxf_plan_profile(
 
         def _collect_elev_bands(x_tol: float) -> dict[int, list[tuple[float, float]]]:
             bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
+            if not kp_xs:
+                return bands
             for x, y, txt, _ in items:
                 m_el = re.fullmatch(r"(-?\d{2,4}(?:[.,]\d{1,3})?)", txt.strip())
                 if not m_el:
@@ -2423,7 +2620,8 @@ def _extract_dxf_plan_profile(
                 val = _parse_float(m_el.group(1))
                 if val is None or not (-200.0 <= val <= 5000.0):
                     continue
-                if any(abs(x - kx) <= x_tol for kx, _ in kp_x_map):
+                nearest = _nearest_kp_entry(x)
+                if abs(x - nearest[0]) <= x_tol:
                     bands[round(y / 20.0) * 20].append((x, val))
             return bands
 
@@ -2498,10 +2696,10 @@ def _extract_dxf_plan_profile(
                 if not chosen_elev_band:
                     chosen_elev_band = max(active_elev_bands.values(), key=len)
 
-        if chosen_elev_band:
+        if chosen_elev_band and kp_xs:
             station_elev_map: dict[float, float] = {}
             for ex, el_val in chosen_elev_band:
-                nearest_kp = min(kp_x_map, key=lambda kp_entry: abs(kp_entry[0] - ex))
+                nearest_kp = _nearest_kp_entry(ex)
                 if abs(nearest_kp[0] - ex) <= (15.0 if use_interp_kp else chosen_x_tol):
                     station_elev_map[round(nearest_kp[1], 1)] = round(el_val, 2)
                 elif use_interp_kp:
@@ -3202,9 +3400,10 @@ def _build_scanned_profile_response(
         wt_segments=all_wt_segments or None,
     )
     resp["extraction_method"] = extraction_method
-    proj_name = dossier_service.extract_project_name_from_text(
-        "\n".join(text_dumps) or fallback_text, max_lines=None
-    )
+    classification_text = "\n".join(text_dumps) or fallback_text
+    if classification_text:
+        resp["_classification_text"] = classification_text
+    proj_name = dossier_service.extract_project_name_from_text(classification_text, max_lines=None)
     if proj_name:
         resp["detected_project_name"] = proj_name
     return resp
@@ -3219,13 +3418,32 @@ def _try_scanned_profile_fallback(
     full_text: str,
     max_section_length_m: float,
     max_elevation_diff_m: float | None,
+    progress_callback: Callable[..., None] | None = None,
+    pct_range: tuple[int, int] = (20, 90),
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any] | None:
     """Vektor/metin cikaramadiginda grafik hidrostatik profil veya bant OCR dener."""
     pipe_meta_fb = dict(text_parsed.get("pipe_meta") or {})
+    pct_lo, pct_hi = pct_range
+
+    def _scaled_cb(**kwargs: Any) -> None:
+        if progress_callback is None:
+            return
+        done = kwargs.get("pages_done")
+        total = kwargs.get("pages_total")
+        if isinstance(done, int) and isinstance(total, int) and total > 0:
+            ratio = max(0.0, min(1.0, float(done) / float(total)))
+            kwargs.setdefault("percent", int(pct_lo + (pct_hi - pct_lo) * ratio))
+        _emit_scan_progress(progress_callback, **kwargs)
+
     try:
         if ext == ".pdf":
             hydro_results = scanned_profile_ocr.parse_hydrotest_section_profile_pdf(
-                tmp_path, dpi=200, max_pages=25
+                tmp_path,
+                dpi=160,
+                max_pages=25,
+                progress_callback=_scaled_cb if progress_callback is not None else None,
+                deadline_monotonic=deadline_monotonic,
             )
             built = _build_scanned_profile_response(
                 hydro_results,
@@ -3237,9 +3455,23 @@ def _try_scanned_profile_fallback(
                 extraction_method="ocr-hydrotest-profile",
             )
             if built is not None:
+                _emit_scan_progress(
+                    progress_callback,
+                    stage="assemble",
+                    percent=pct_hi,
+                    detail="Hidrostatik profil kesitleri birleştirildi",
+                )
                 return built
 
-            band_res = scanned_profile_ocr.parse_scanned_profile_band_pdf(tmp_path, max_pages=10)
+            if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+                return None
+
+            band_res = scanned_profile_ocr.parse_scanned_profile_band_pdf(
+                tmp_path,
+                max_pages=10,
+                progress_callback=_scaled_cb if progress_callback is not None else None,
+                deadline_monotonic=deadline_monotonic,
+            )
             return _build_scanned_profile_response(
                 [band_res],
                 max_section_length_m=max_section_length_m,
@@ -3253,12 +3485,30 @@ def _try_scanned_profile_fallback(
         if ext in _RASTER_SCAN_EXTENSIONS:
             from PIL import Image, ImageOps
 
+            _emit_scan_progress(
+                progress_callback,
+                stage="ocr_orient",
+                percent=max(pct_lo, 25),
+                detail="Görsel yönü tespit ediliyor...",
+                pages_done=0,
+                pages_total=1,
+            )
             with Image.open(tmp_path) as raw_im:
                 rgb_img = ImageOps.autocontrast(
                     ImageOps.exif_transpose(raw_im).convert("RGB"), cutoff=1
                 )
-            oriented, rot_deg, probe_toks, _, _ = scanned_profile_ocr.auto_orient_scanned_page(
+            oriented, rot_deg, probe_toks, eng, _ = scanned_profile_ocr.auto_orient_scanned_page(
                 rgb_img
+            )
+            _emit_scan_progress(
+                progress_callback,
+                stage="ocr_extract",
+                percent=max(pct_lo, 50),
+                detail="Profil OCR ile okunuyor...",
+                pages_done=0,
+                pages_total=1,
+                engine=eng if eng != "none" else None,
+                orientation_deg=rot_deg,
             )
             if scanned_profile_ocr.is_hydrotest_section_profile(probe_toks):
                 res = scanned_profile_ocr.parse_hydrotest_section_profile_image(
@@ -3266,6 +3516,16 @@ def _try_scanned_profile_fallback(
                     safe_name,
                     page_idx=0,
                     initial_tokens=probe_toks,
+                    orientation_deg=rot_deg,
+                )
+                _emit_scan_progress(
+                    progress_callback,
+                    stage="profile_parse",
+                    percent=pct_hi,
+                    detail="Profil noktaları ayıklanıyor...",
+                    pages_done=1,
+                    pages_total=1,
+                    engine=res.engine if res.engine != "none" else None,
                     orientation_deg=rot_deg,
                 )
                 return _build_scanned_profile_response(
@@ -3279,6 +3539,16 @@ def _try_scanned_profile_fallback(
                 )
             band_res = scanned_profile_ocr.parse_scanned_profile_band_image(
                 oriented, safe_name, page_idx=0, orientation_deg=rot_deg
+            )
+            _emit_scan_progress(
+                progress_callback,
+                stage="profile_parse",
+                percent=pct_hi,
+                detail="Profil bandı ayrıştırıldı",
+                pages_done=1,
+                pages_total=1,
+                engine=band_res.engine if band_res.engine != "none" else None,
+                orientation_deg=rot_deg,
             )
             return _build_scanned_profile_response(
                 [band_res],
@@ -3557,6 +3827,92 @@ def _build_vector_band_response(
     return resp
 
 
+def _pdf_has_embedded_text(pdf_path: str, *, max_pages: int = 3) -> bool:
+    """Fast check (<50ms) for embedded PDF text layer even when PyMuPDF (fitz) is absent."""
+    try:
+        import pypdf
+
+        reader = pypdf.PdfReader(pdf_path)
+        total = 0
+        for page in reader.pages[:max_pages]:
+            total += len((page.extract_text() or "").strip())
+            if total >= 40:
+                return True
+        return False
+    except Exception:
+        pass
+    try:
+        import importlib
+
+        pdfium = importlib.import_module("pypdfium2")
+        doc = pdfium.PdfDocument(pdf_path)
+        try:
+            total = 0
+            for idx in range(min(len(doc), max_pages)):
+                pg = doc[idx]
+                try:
+                    tp = pg.get_textpage()
+                    try:
+                        total += len((tp.get_text_range() or "").strip())
+                    finally:
+                        tp.close()
+                finally:
+                    pg.close()
+                if total >= 40:
+                    return True
+            return False
+        finally:
+            doc.close()
+    except Exception:
+        return False
+
+
+def _call_extract_text_with_hooks(
+    tmp_path: str,
+    *,
+    progress_callback: Callable[..., None] | None,
+    deadline_monotonic: float | None,
+    pct_range: tuple[int, int] = (20, 55),
+) -> list[Any]:
+    """Call `extract_text`, passing progress_callback/deadline only when supported."""
+    if extract_text is not _DEFAULT_EXTRACT_TEXT:
+        try:
+            sig = inspect.signature(extract_text)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is None:
+            return extract_text(tmp_path)
+        params = sig.parameters
+        kw: dict[str, Any] = {}
+        if "deadline_monotonic" in params and deadline_monotonic is not None:
+            kw["deadline_monotonic"] = deadline_monotonic
+        if kw:
+            return extract_text(tmp_path, **kw)
+        return extract_text(tmp_path)
+
+    pct_lo, pct_hi = pct_range
+
+    def _on_page(done: int, total: int) -> None:
+        if total <= 0:
+            return
+        pct = int(pct_lo + (pct_hi - pct_lo) * min(1.0, max(0.0, done / float(total))))
+        cur = min(done + 1, total) if done < total else total
+        _emit_scan_progress(
+            progress_callback,
+            stage="ocr_extract",
+            percent=pct,
+            detail=f"Sayfa {cur} / {total} metin OCR okunuyor",
+            pages_done=done,
+            pages_total=total,
+        )
+
+    return extract_text(
+        tmp_path,
+        deadline_monotonic=deadline_monotonic,
+        progress_callback=_on_page if progress_callback is not None else None,
+    )
+
+
 def scan_plan_profile_upload(
     *,
     file_name: str | None,
@@ -3566,19 +3922,55 @@ def scan_plan_profile_upload(
     language: str | None = None,
     profile_mode: str = "auto",
     max_bytes: int | None = None,
+    progress_callback: Callable[..., None] | None = None,
+    deadline_monotonic: float | None = None,
 ) -> dict[str, Any]:
     """Yüklenen Plan-Profil PDF/CAD/görsel dosyasını okur ve taslak kesitleri / ana güzergâhı üretir."""
-    safe_mode = (profile_mode or "auto").strip().lower()
-    if safe_mode not in {"auto", "detailed_plan_profile", "hydrotest_section_profile"}:
-        safe_mode = "auto"
     safe_name, ext, tmp_path = stage_plan_profile_upload(
         file_name=file_name,
         stream=stream,
         max_bytes=max_bytes,
     )
+    return scan_plan_profile_staged_file(
+        tmp_path=tmp_path,
+        safe_name=safe_name,
+        ext=ext,
+        max_section_length_m=max_section_length_m,
+        max_elevation_diff_m=max_elevation_diff_m,
+        language=language,
+        profile_mode=profile_mode,
+        progress_callback=progress_callback,
+        deadline_monotonic=deadline_monotonic,
+        unlink_staged=True,
+    )
+
+
+def scan_plan_profile_staged_file(
+    *,
+    tmp_path: str,
+    safe_name: str,
+    ext: str,
+    max_section_length_m: float = 12_000.0,
+    max_elevation_diff_m: float | None = None,
+    language: str | None = None,
+    profile_mode: str = "auto",
+    progress_callback: Callable[..., None] | None = None,
+    deadline_monotonic: float | None = None,
+    unlink_staged: bool = True,
+) -> dict[str, Any]:
+    """Önceden geçici diske alınmış Plan-Profil dosyasını çift kopyalama olmadan tarar."""
+    safe_mode = (profile_mode or "auto").strip().lower()
+    if safe_mode not in {"auto", "detailed_plan_profile", "hydrotest_section_profile"}:
+        safe_mode = "auto"
+
+    _emit_scan_progress(
+        progress_callback,
+        stage="prepare",
+        percent=8,
+        detail="Dosya doğrulandı",
+    )
 
     if ext in _SUPPORTED_CAD_EXTENSIONS:
-        dxf_tmp_path: str | None = None
         try:
             if ext == ".dwg":
                 dwg2dxf = _find_dwg2dxf()
@@ -3588,86 +3980,107 @@ def scan_plan_profile_upload(
                         "DWG dosyalarını okumak için LibreDWG (dwg2dxf) kurulu olmalıdır.",
                         status_code=503,
                     )
-                with tempfile.NamedTemporaryFile(suffix=".dxf", delete=False) as dxf_out:
-                    dxf_tmp_path = dxf_out.name
                 dwg_size_mb = os.path.getsize(tmp_path) // (1024 * 1024)
-                dwg_timeout = max(60, min(240, 60 + int(dwg_size_mb)))
-                try:
-                    proc = subprocess.run(
-                        [dwg2dxf, "-y", "-o", dxf_tmp_path, tmp_path],
-                        capture_output=True,
-                        text=True,
-                        timeout=dwg_timeout,
-                    )
-                except subprocess.TimeoutExpired as exc:
-                    raise AppError(
-                        "dwg_convert_timeout",
-                        f"DWG donusturme islemi zaman asimina ugradi ({dwg_timeout}s).",
-                        status_code=504,
-                    ) from exc
-                if (
-                    proc.returncode != 0
-                    or not os.path.isfile(dxf_tmp_path)
-                    or os.path.getsize(dxf_tmp_path) == 0
-                ):
-                    logger.warning(
-                        "dwg2dxf failed rc=%s stderr=%s stdout=%s",
-                        proc.returncode,
-                        proc.stderr.strip()[:500],
-                        proc.stdout.strip()[:500],
-                    )
-                    raise AppError(
-                        "dwg_convert_failed",
-                        "DWG dosyasi DXF bicimine donusturulemedi. Dosyayi kontrol edip tekrar deneyin.",
-                        status_code=422,
-                    )
-                target_dxf = dxf_tmp_path
-                method = "dwg-libredwg-ezdxf"
-            else:
-                target_dxf = tmp_path
-                method = "dxf-ezdxf"
-
-            try:
-                parsed = _extract_dxf_plan_profile(
-                    target_dxf,
-                    max_section_length_m=max_section_length_m,
-                    max_elevation_diff_m=max_elevation_diff_m,
-                    file_name=safe_name,
-                    profile_mode=safe_mode,
-                )
-            except AppError as cad_err:
-                if ext == ".dwg" and cad_err.code == "cad_parse_error" and dwg2dxf and dxf_tmp_path:
-                    # Hydrostatik Test Section yaklaşımı: bozuk sort handle / BLKREFS için --minimal fallback
+                dwg_timeout = max(120, min(240, 120 + 2 * int(dwg_size_mb)))
+                min_timeout = max(90, min(180, 90 + int(dwg_size_mb)))
+                if deadline_monotonic is not None:
+                    rem = max(30, int(deadline_monotonic - time.monotonic()))
+                    dwg_timeout = min(dwg_timeout, rem)
+                    min_timeout = min(min_timeout, max(30, rem // 2))
+                with tempfile.TemporaryDirectory(prefix="hydro_dwg_") as work_dir_str:
+                    work_dir = Path(work_dir_str)
                     try:
-                        proc_min = subprocess.run(
-                            [dwg2dxf, "--minimal", "-y", "-o", dxf_tmp_path, tmp_path],
-                            capture_output=True,
-                            text=True,
-                            timeout=dwg_timeout,
+                        _emit_scan_progress(
+                            progress_callback,
+                            stage="dwg_convert",
+                            percent=15,
+                            detail="DWG → DXF dönüştürülüyor (LibreDWG)...",
+                            engine="libredwg",
                         )
-                    except subprocess.TimeoutExpired as exc:
-                        raise AppError(
-                            "dwg_convert_timeout",
-                            f"DWG donusturme (--minimal) islemi zaman asimina ugradi ({dwg_timeout}s).",
-                            status_code=504,
-                        ) from exc
-                    if (
-                        proc_min.returncode == 0
-                        and dxf_tmp_path
-                        and os.path.isfile(dxf_tmp_path)
-                        and os.path.getsize(dxf_tmp_path) > 0
-                    ):
+                        out_dxf = _convert_dwg_to_dxf(
+                            dwg2dxf,
+                            tmp_path,
+                            work_dir,
+                            minimal=False,
+                            timeout_s=dwg_timeout,
+                        )
+                        _emit_scan_progress(
+                            progress_callback,
+                            stage="dxf_parse",
+                            percent=50,
+                            detail="DXF çizimi okunuyor (ezdxf)...",
+                            engine="ezdxf",
+                        )
                         parsed = _extract_dxf_plan_profile(
-                            dxf_tmp_path,
+                            str(out_dxf),
                             max_section_length_m=max_section_length_m,
                             max_elevation_diff_m=max_elevation_diff_m,
                             file_name=safe_name,
                             profile_mode=safe_mode,
+                            progress_callback=progress_callback,
                         )
-                    else:
-                        raise
-                else:
-                    raise
+                    except AppError as first_cad_err:
+                        if first_cad_err.code not in {
+                            "cad_parse_error",
+                            "dwg_convert_failed",
+                            "dwg_convert_timeout",
+                        }:
+                            raise
+                        # Hydrostatik Test Section yaklaşımı: dönüşüm, timeout veya bozuk DXF için -m yedeği
+                        _emit_scan_progress(
+                            progress_callback,
+                            stage="dwg_convert",
+                            percent=45,
+                            detail="DWG kurtarma modu (-m) deneniyor...",
+                            engine="libredwg",
+                        )
+                        out_min = _convert_dwg_to_dxf(
+                            dwg2dxf,
+                            tmp_path,
+                            work_dir,
+                            minimal=True,
+                            timeout_s=min_timeout,
+                        )
+                        _emit_scan_progress(
+                            progress_callback,
+                            stage="dxf_parse",
+                            percent=55,
+                            detail="Kurtarılan DXF çizimi okunuyor...",
+                            engine="ezdxf",
+                        )
+                        parsed = _extract_dxf_plan_profile(
+                            str(out_min),
+                            max_section_length_m=max_section_length_m,
+                            max_elevation_diff_m=max_elevation_diff_m,
+                            file_name=safe_name,
+                            profile_mode=safe_mode,
+                            progress_callback=progress_callback,
+                        )
+                method = "dwg-libredwg-ezdxf"
+            else:
+                _emit_scan_progress(
+                    progress_callback,
+                    stage="dxf_parse",
+                    percent=20,
+                    detail="DXF çizimi okunuyor (ezdxf)...",
+                    engine="ezdxf",
+                )
+                parsed = _extract_dxf_plan_profile(
+                    tmp_path,
+                    max_section_length_m=max_section_length_m,
+                    max_elevation_diff_m=max_elevation_diff_m,
+                    file_name=safe_name,
+                    profile_mode=safe_mode,
+                    progress_callback=progress_callback,
+                )
+                method = "dxf-ezdxf"
+
+            _emit_scan_progress(
+                progress_callback,
+                stage="assemble",
+                percent=92,
+                detail="Taslak kesitler oluşturuluyor...",
+            )
             parsed["file_name"] = safe_name
             parsed["page_count"] = 1
             parsed["extraction_method"] = method
@@ -3677,20 +4090,29 @@ def scan_plan_profile_upload(
                 file_name=safe_name,
             )
         finally:
-            for p in (tmp_path, dxf_tmp_path):
-                if p:
-                    try:
-                        os.unlink(p)
-                    except OSError:
-                        pass
+            if unlink_staged:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     cad_parsed: dict[str, Any] | None = None
     vector_parsed: dict[str, Any] | None = None
     scanned_parsed: dict[str, Any] | None = None
     sideways_parsed: dict[str, Any] | None = None
     raster_ocr_error: ReportOcrError | None = None
+    tried_scanned_fallback = False
+    eff_deadline = (
+        deadline_monotonic if deadline_monotonic is not None else time.monotonic() + 240.0
+    )
     try:
         if ext == ".pdf" and safe_mode != "hydrotest_section_profile":
+            _emit_scan_progress(
+                progress_callback,
+                stage="vector_check",
+                percent=14,
+                detail="PDF vektör düzeni inceleniyor...",
+            )
             sideways_parsed = _extract_sideways_cad_plan_profile(
                 tmp_path,
                 safe_name=safe_name,
@@ -3709,13 +4131,20 @@ def scan_plan_profile_upload(
             if ext == ".pdf" and extract_text is _DEFAULT_EXTRACT_TEXT
             else None
         )
-        if (
-            ext == ".pdf"
-            and safe_mode == "hydrotest_section_profile"
-            and fitz_pages is None
-            and extract_text is _DEFAULT_EXTRACT_TEXT
-        ):
-            # Taranmış (metin katmansız) Hidrostatik Test Profili PDF'i: doğrudan çok sayfalı OCR motoruna yönlendir
+        has_embedded_text = (
+            True
+            if fitz_pages is not None
+            else (
+                _pdf_has_embedded_text(tmp_path)
+                if ext == ".pdf" and extract_text is _DEFAULT_EXTRACT_TEXT
+                else False
+            )
+        )
+
+        # Taranmış (metin katmansız) PDF: hem auto hem hydrotest_section_profile modunda
+        # önce tek geçişli hızlı scanned_profile_ocr dene (gereksiz 200->300 DPI report_ocr geçişini atla).
+        if ext == ".pdf" and not has_embedded_text and extract_text is _DEFAULT_EXTRACT_TEXT:
+            tried_scanned_fallback = True
             forced_scanned = _try_scanned_profile_fallback(
                 tmp_path,
                 ext,
@@ -3724,6 +4153,9 @@ def scan_plan_profile_upload(
                 full_text="",
                 max_section_length_m=max_section_length_m,
                 max_elevation_diff_m=max_elevation_diff_m,
+                progress_callback=progress_callback,
+                pct_range=(15, 90),
+                deadline_monotonic=eff_deadline,
             )
             if forced_scanned is not None:
                 forced_scanned["file_name"] = safe_name
@@ -3731,6 +4163,12 @@ def scan_plan_profile_upload(
                     forced_scanned["page_count"] = (
                         len(forced_scanned.get("draft_sections") or []) or 1
                     )
+                _emit_scan_progress(
+                    progress_callback,
+                    stage="assemble",
+                    percent=92,
+                    detail="Taslak kesitler birleştiriliyor...",
+                )
                 return _warn_missing_design_pressure(
                     forced_scanned,
                     profile_mode=safe_mode,
@@ -3738,13 +4176,25 @@ def scan_plan_profile_upload(
                 )
 
         if fitz_pages is not None:
+            _emit_scan_progress(
+                progress_callback,
+                stage="text_extract",
+                percent=25,
+                detail="PDF metin katmanı okundu",
+                engine="fitz",
+            )
             pages = []
             page_count = len(fitz_pages)
             default_source = "text-layer"
             full_text = "\n".join(fitz_pages)
         else:
             try:
-                pages = extract_text(tmp_path)
+                pages = _call_extract_text_with_hooks(
+                    tmp_path,
+                    progress_callback=progress_callback,
+                    deadline_monotonic=eff_deadline,
+                    pct_range=(20, 55),
+                )
             except ReportOcrError as exc:
                 if ext in _RASTER_SCAN_EXTENSIONS and extract_text is _DEFAULT_EXTRACT_TEXT:
                     pages = []
@@ -3755,6 +4205,12 @@ def scan_plan_profile_upload(
             default_source = pages[0].source if pages else "pdf-text-layer"
             full_text = "\n".join(page.text for page in pages)
 
+        _emit_scan_progress(
+            progress_callback,
+            stage="profile_parse",
+            percent=60,
+            detail="KP ve kot verileri ayrıştırılıyor...",
+        )
         text_parsed = parse_plan_profile_text(
             full_text,
             max_section_length_m=max_section_length_m,
@@ -3845,6 +4301,7 @@ def scan_plan_profile_upload(
         if (
             cad_parsed is None
             and vector_parsed is None
+            and not tried_scanned_fallback
             and extract_text is _DEFAULT_EXTRACT_TEXT
             and (
                 text_parsed.get("elevation_point_count", 0) < 2
@@ -3863,16 +4320,27 @@ def scan_plan_profile_upload(
                 full_text=full_text,
                 max_section_length_m=max_section_length_m,
                 max_elevation_diff_m=max_elevation_diff_m,
+                progress_callback=progress_callback,
+                pct_range=(68, 92),
+                deadline_monotonic=eff_deadline,
             )
         if scanned_parsed is None and raster_ocr_error is not None:
             raise AppError(
                 raster_ocr_error.code, str(raster_ocr_error), status_code=422
             ) from raster_ocr_error
     finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+        if unlink_staged:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    _emit_scan_progress(
+        progress_callback,
+        stage="assemble",
+        percent=92,
+        detail="Taslak kesitler birleştiriliyor...",
+    )
 
     if cad_parsed is not None:
         parsed = cad_parsed

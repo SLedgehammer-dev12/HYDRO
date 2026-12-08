@@ -236,7 +236,7 @@ def scan_plan_profile(
 
 
 @router.get("/plan-profile/scan-jobs/{job_id}")
-def get_plan_profile_scan_job(
+async def get_plan_profile_scan_job(
     job_id: str,
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:

@@ -217,6 +217,19 @@ if sys.platform == 'win32':
     ):
         datas.extend(_safe_copy_metadata(_winrt_dist))
 
+# LibreDWG (dwg2dxf) bundled binaries (HydroSection pattern):
+# - Windows: datas -> 'bin' so dwg2dxf.exe and companion DLLs stay colocated in _internal/bin/
+# - macOS/Linux: binaries -> 'bin' so exec permissions and .app codesign structure are preserved
+_bundled_bin_dir = PROJECT_ROOT / 'bundled_bin'
+if _bundled_bin_dir.is_dir():
+    for _item in sorted(_bundled_bin_dir.iterdir()):
+        if not _item.is_file():
+            continue
+        if sys.platform == 'win32':
+            datas.append((str(_item), 'bin'))
+        else:
+            binaries.append((str(_item), 'bin'))
+
 hiddenimports = sorted(set(hiddenimports))
 
 EXE_KWARGS = {

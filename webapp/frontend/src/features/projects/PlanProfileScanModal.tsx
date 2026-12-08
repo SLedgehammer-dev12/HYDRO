@@ -1,6 +1,10 @@
-import { useEffect, useId, useState } from "react";
-import { CheckCircle2, FileScan, Plus, Upload, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle2, FileScan, Plus, Upload } from "lucide-react";
 import { api } from "../../lib/api";
+import {
+  PlanProfileQueueList,
+  type PlanProfileQueueItem,
+} from "../ocr/components/PlanProfileQueueList";
 import { num } from "../../lib/format";
 import { mergePlanProfileScans, parseKpMeters } from "../../lib/kp";
 import type {
@@ -20,14 +24,6 @@ import { Modal } from "../../components/ui/Dialog";
 import { FieldGrid, NumberField } from "../../components/ui/Field";
 import { InlineNotice } from "../../components/ui/State";
 
-interface QueuedSheet {
-  id: string;
-  file: File;
-  status: "pending" | "scanning" | "done" | "error";
-  sectionCount?: number;
-  error?: string;
-}
-
 export function PlanProfileScanModal({
   open,
   onClose,
@@ -42,10 +38,12 @@ export function PlanProfileScanModal({
   const pushToast = useAppStore((state) => state.pushToast);
   const commitPlanProfile = useCommitPlanProfile();
 
-  const [scanQueue, setScanQueue] = useState<QueuedSheet[]>([]);
+  const [scanQueue, setScanQueue] = useState<PlanProfileQueueItem[]>([]);
   const [isScanningSheets, setIsScanningSheets] = useState(false);
   const [scanProgressText, setScanProgressText] = useState("");
   const [scannedDoneCount, setScannedDoneCount] = useState(0);
+  const [scanElapsedS, setScanElapsedS] = useState(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
   const [profileMode, setProfileMode] = useState<PlanProfileMode>("auto");
   const [commitMode, setCommitMode] = useState<PlanProfileCommitMode>("create_sections");
   const [maxSectionLenM, setMaxSectionLenM] = useState<number | null>(12_000);
@@ -58,21 +56,42 @@ export function PlanProfileScanModal({
   const modalAppendInputId = useId();
 
   useEffect(() => {
+    if (!isScanningSheets) return;
+    const started = Date.now();
+    setScanElapsedS(0);
+    const id = window.setInterval(() => {
+      setScanElapsedS(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isScanningSheets]);
+
+  useEffect(() => {
     if (open) {
+      scanAbortRef.current?.abort();
       setScanQueue([]);
       setIsScanningSheets(false);
       setScanProgressText("");
       setScannedDoneCount(0);
+      setScanElapsedS(0);
       setProfileMode("auto");
       setCommitMode("create_sections");
       setScanResult(null);
       setEditableDrafts([]);
       setMasterAlignment(null);
+    } else {
+      scanAbortRef.current?.abort();
     }
   }, [open]);
 
+  useEffect(
+    () => () => {
+      scanAbortRef.current?.abort();
+    },
+    [],
+  );
+
   function addModalScanFiles(files: FileList | File[] | null) {
-    if (!files || files.length === 0) return;
+    if (isScanningSheets || !files || files.length === 0) return;
     const incoming = Array.from(files);
     setScanQueue((prev) => {
       const seen = new Set(prev.map((q) => q.id));
@@ -99,10 +118,15 @@ export function PlanProfileScanModal({
     }
     setIsScanningSheets(true);
     setScannedDoneCount(0);
+    setScanElapsedS(0);
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
     setScanQueue((prev) =>
       prev.map((item) => ({
         ...item,
         status: "pending",
+        progress: undefined,
         sectionCount: undefined,
         error: undefined,
       })),
@@ -110,40 +134,69 @@ export function PlanProfileScanModal({
 
     const results: PlanProfileScanResponse[] = [];
     for (let idx = 0; idx < scanQueue.length; idx += 1) {
+      if (controller.signal.aborted) break;
       const item = scanQueue[idx];
       setScanProgressText(
         `Pafta taranıyor: ${idx + 1} / ${scanQueue.length} — ${item.file.name}`,
       );
       setScanQueue((prev) =>
-        prev.map((entry, eIdx) => (eIdx === idx ? { ...entry, status: "scanning" } : entry)),
+        prev.map((entry) => (entry.id === item.id ? { ...entry, status: "scanning" } : entry)),
       );
       try {
-        const res = await api.scanPlanProfile({
-          file: item.file,
-          maxSectionLengthM: maxSectionLenM ?? 12_000,
-          maxElevationDiffM: maxElevDiffM,
-          profileMode,
-        });
+        const res = await api.scanPlanProfile(
+          {
+            file: item.file,
+            maxSectionLengthM: maxSectionLenM ?? 12_000,
+            maxElevationDiffM: maxElevDiffM,
+            profileMode,
+            onProgress: (prog) => {
+              setScanQueue((prev) =>
+                prev.map((entry) =>
+                  entry.id === item.id ? { ...entry, status: "scanning", progress: prog } : entry,
+                ),
+              );
+            },
+          },
+          controller.signal,
+        );
         results.push(res);
         setScanQueue((prev) =>
-          prev.map((entry, eIdx) =>
-            eIdx === idx
-              ? { ...entry, status: "done", sectionCount: res.draft_sections.length }
+          prev.map((entry) =>
+            entry.id === item.id
+              ? {
+                  ...entry,
+                  status: "done",
+                  sectionCount: res.draft_sections.length,
+                  progress: {
+                    stage: "done",
+                    percent: 100,
+                    detail: "Tamamlandı",
+                    pages_done: entry.progress?.pages_total ?? res.page_count ?? 1,
+                    pages_total: entry.progress?.pages_total ?? res.page_count ?? 1,
+                    engine: entry.progress?.engine ?? null,
+                    orientation_deg: entry.progress?.orientation_deg ?? null,
+                    elapsed_s: entry.progress?.elapsed_s ?? 0,
+                  },
+                }
               : entry,
           ),
         );
       } catch (err) {
+        if (controller.signal.aborted) break;
         const msg = err instanceof Error ? err.message : "Tarama hatası";
         setScanQueue((prev) =>
-          prev.map((entry, eIdx) =>
-            eIdx === idx ? { ...entry, status: "error", error: msg } : entry,
+          prev.map((entry) =>
+            entry.id === item.id ? { ...entry, status: "error", error: msg } : entry,
           ),
         );
       }
       setScannedDoneCount(idx + 1);
     }
 
-    setIsScanningSheets(false);
+    if (scanAbortRef.current === controller) {
+      setIsScanningSheets(false);
+    }
+    if (controller.signal.aborted) return;
     if (results.length === 0) {
       setScanProgressText("Hiçbir pafta okunamadı.");
       pushToast("error", "Paftalar taranamadı", "Yüklenen paftaların hiçbiri çözümlenemedi.");
@@ -352,58 +405,15 @@ export function PlanProfileScanModal({
                 </div>
               </div>
 
-              <ul className="max-h-32 space-y-1 overflow-y-auto scroll-thin pr-1">
-                {scanQueue.map((item, idx) => (
-                  <li
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 rounded border border-[var(--border)] px-2 py-1 text-[11px]"
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="mr-1.5 font-mono text-[10px] text-[var(--text-faint)]">
-                        #{idx + 1}
-                      </span>
-                      {item.file.name}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      {item.status === "scanning" ? (
-                        <Badge tone="info">Taranıyor...</Badge>
-                      ) : item.status === "done" ? (
-                        <Badge tone="pass">{item.sectionCount ?? 0} kesit</Badge>
-                      ) : item.status === "error" ? (
-                        <span title={item.error}>
-                          <Badge tone="fail">Hata</Badge>
-                        </span>
-                      ) : (
-                        <Badge tone="neutral">Hazır</Badge>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isScanningSheets}
-                        aria-label={`${item.file.name} paftasını çıkar`}
-                        onClick={() =>
-                          setScanQueue((prev) => prev.filter((q) => q.id !== item.id))
-                        }
-                        className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] disabled:opacity-40"
-                      >
-                        <X size={12} aria-hidden />
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              {isScanningSheets || scanProgressText ? (
-                <div className="space-y-1" role="status" aria-live="polite">
-                  {isScanningSheets ? (
-                    <progress
-                      value={scannedDoneCount}
-                      max={scanQueue.length}
-                      className="h-1.5 w-full accent-[var(--primary)]"
-                    />
-                  ) : null}
-                  <p className="text-[10.5px] text-[var(--text-muted)]">{scanProgressText}</p>
-                </div>
-              ) : null}
+              <PlanProfileQueueList
+                items={scanQueue}
+                isScanning={isScanningSheets}
+                elapsedS={scanElapsedS}
+                progressText={scanProgressText}
+                onRemove={(id) => setScanQueue((prev) => prev.filter((q) => q.id !== id))}
+                compact
+                sectionUnit="kesit"
+              />
             </div>
           ) : null}
 

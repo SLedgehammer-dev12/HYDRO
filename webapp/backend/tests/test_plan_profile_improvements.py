@@ -477,6 +477,10 @@ def test_plan_profile_scan_async_queue_and_workspace_isolation(
     assert job["status"] == "completed", job
     assert job["result"]["extraction_method"] == "dxf-ezdxf"
     assert isinstance(job["result"]["similar_projects"], list)
+    assert isinstance(job.get("progress"), dict)
+    assert job["progress"]["stage"] == "done"
+    assert job["progress"]["percent"] == 100
+    assert job["progress"]["elapsed_s"] >= 0.0
 
     # 2) Workspace isolation (anti-IDOR)
     other_resp = client.get(

@@ -7,9 +7,11 @@ import math
 import re
 import sys
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator, Literal, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal, Sequence
 
 if TYPE_CHECKING:
     import numpy as np
@@ -174,6 +176,8 @@ _STAMP_NOISE_RE = re.compile(
 )
 
 _RAPID_OCR_ENGINE: Any = None
+_RAPID_OCR_LOCK = threading.Lock()
+_NATIVE_PDF_LOCK = threading.Lock()
 
 
 @dataclass
@@ -472,9 +476,11 @@ def classify_feature_text(text: str) -> tuple[FeatureKind, bool, bool] | None:
 def _get_rapid_ocr_engine() -> Any:
     global _RAPID_OCR_ENGINE
     if _RAPID_OCR_ENGINE is None:
-        from rapidocr_onnxruntime import RapidOCR
+        with _RAPID_OCR_LOCK:
+            if _RAPID_OCR_ENGINE is None:
+                from rapidocr_onnxruntime import RapidOCR
 
-        _RAPID_OCR_ENGINE = RapidOCR()
+                _RAPID_OCR_ENGINE = RapidOCR()
     return _RAPID_OCR_ENGINE
 
 
@@ -631,34 +637,34 @@ def _run_tokens_single_image(
         except Exception as exc:
             errors.append(f"ocrmac: {exc}")
 
-    if sys.platform == "win32":
-        try:
-            engine = _get_rapid_ocr_engine()
-            result, _ = engine(str(tmp_img))
-            tokens = []
-            for item in result or []:
-                if not item or len(item) < 2 or not str(item[1]).strip():
-                    continue
-                poly = item[0]
-                txt = str(item[1]).strip()
-                conf = float(item[2]) if len(item) > 2 and item[2] is not None else 0.72
-                xs = [float(p[0]) for p in poly] if poly else [0.0]
-                ys = [float(p[1]) for p in poly] if poly else [0.0]
-                tokens.append(
-                    OcrToken(
-                        text=txt,
-                        confidence=conf,
-                        x0=offset_x + min(xs),
-                        y0=offset_y + min(ys),
-                        x1=offset_x + max(xs),
-                        y1=offset_y + max(ys),
-                    )
+    try:
+        engine = _get_rapid_ocr_engine()
+        result, _ = engine(str(tmp_img))
+        tokens = []
+        for item in result or []:
+            if not item or len(item) < 2 or not str(item[1]).strip():
+                continue
+            poly = item[0]
+            txt = str(item[1]).strip()
+            conf = float(item[2]) if len(item) > 2 and item[2] is not None else 0.72
+            xs = [float(p[0]) for p in poly] if poly else [0.0]
+            ys = [float(p[1]) for p in poly] if poly else [0.0]
+            tokens.append(
+                OcrToken(
+                    text=txt,
+                    confidence=conf,
+                    x0=offset_x + min(xs),
+                    y0=offset_y + min(ys),
+                    x1=offset_x + max(xs),
+                    y1=offset_y + max(ys),
                 )
-            if tokens:
-                return (tokens, "rapidocr", None)
-        except Exception as exc:
-            errors.append(f"rapidocr: {exc}")
+            )
+        if tokens:
+            return (tokens, "rapidocr", None)
+    except Exception as exc:
+        errors.append(f"rapidocr: {exc}")
 
+    if sys.platform == "win32":
         try:
             win_tokens = _run_windows_winrt_tokens(pil_img, offset_x=offset_x, offset_y=offset_y)
             if win_tokens:
@@ -1669,14 +1675,76 @@ def parse_scanned_profile_band_image(
     )
 
 
+def _emit_progress(progress_callback: Callable[..., None] | None, **kwargs: Any) -> None:
+    if progress_callback is None:
+        return
+    try:
+        progress_callback(**kwargs)
+    except Exception:
+        pass
+
+
+def _count_pdf_pages_capped(pdf_path: Path, max_pages: int) -> int:
+    """Return min(actual_page_count, max_pages) without rendering any page."""
+    try:
+        import fitz
+
+        with fitz.open(str(pdf_path)) as doc:
+            return min(len(doc), max_pages)
+    except Exception:
+        pass
+    try:
+        import importlib
+
+        pdfium = importlib.import_module("pypdfium2")
+        pdf_doc = pdfium.PdfDocument(str(pdf_path))
+        try:
+            return min(len(pdf_doc), max_pages)
+        finally:
+            pdf_doc.close()
+    except Exception:
+        pass
+    try:
+        from hidrostatik_test.services import report_ocr as _report_ocr
+
+        cnt = int(_report_ocr._safe_pdf_page_count(pdf_path) or 0)
+        if cnt > 0:
+            return min(cnt, max_pages)
+    except Exception:
+        pass
+    return 0
+
+
+def _compute_render_dpi(
+    width_pt: float,
+    height_pt: float,
+    *,
+    requested_dpi: int,
+    dynamic_preflight: bool,
+    max_pixels: int,
+    min_dpi: int = 90,
+) -> int:
+    """Compute bounded render DPI (HydroSection preflight: 160 portrait / 120 landscape <= 24M px)."""
+    if dynamic_preflight:
+        base_dpi = 160 if height_pt > width_pt else 120
+    else:
+        base_dpi = requested_dpi
+    est_px = max(1.0, (width_pt * base_dpi / 72.0) * (height_pt * base_dpi / 72.0))
+    if est_px <= float(max_pixels):
+        return base_dpi
+    return max(min_dpi, int(base_dpi * math.sqrt(float(max_pixels) / est_px)))
+
+
 def _iter_pdf_page_images(
     pdf_path: Path,
     *,
-    dpi: int = 200,
+    dpi: int = 160,
     max_pages: int = 25,
     band_crop: tuple[float, float, float, float] | None = None,
+    dynamic_preflight: bool = False,
+    max_pixels: int = 24_000_000,
 ) -> Iterator[tuple[int, Image.Image]]:
-    """Render PDF pages to RGB Pillow images via PyMuPDF (fitz) or pypdfium2 fallback."""
+    """Render PDF pages to RGB Pillow images via PyMuPDF (fitz), pypdfium2, or OS native fallback."""
     from PIL import Image, ImageOps
 
     try:
@@ -1685,32 +1753,46 @@ def _iter_pdf_page_images(
         fitz = None
 
     if fitz is not None:
-        with fitz.open(str(pdf_path)) as doc:
-            for pno in range(min(len(doc), max_pages)):
+        with _NATIVE_PDF_LOCK, fitz.open(str(pdf_path)) as doc:
+            page_total = min(len(doc), max_pages)
+            rendered_pngs: list[tuple[int, bytes]] = []
+            for pno in range(page_total):
                 page = doc[pno]
+                rect = page.rect
                 if band_crop is not None:
                     rx0, ry0, rx1, ry1 = band_crop
-                    rect = page.rect
                     clip = fitz.Rect(
                         rect.x0 + rect.width * rx0,
                         rect.y0 + rect.height * ry0,
                         rect.x0 + rect.width * rx1,
                         rect.y0 + rect.height * ry1,
                     )
-                    est_px = max(1.0, (clip.width * dpi / 72.0) * (clip.height * dpi / 72.0))
-                    eff_dpi = (
-                        dpi
-                        if est_px <= 45_000_000
-                        else max(160, int(dpi * math.sqrt(45_000_000.0 / est_px)))
+                    eff_dpi = _compute_render_dpi(
+                        clip.width,
+                        clip.height,
+                        requested_dpi=dpi,
+                        dynamic_preflight=False,
+                        max_pixels=max(max_pixels, 45_000_000),
+                        min_dpi=160,
                     )
-                    pix = page.get_pixmap(dpi=eff_dpi, clip=clip)
+                    pix = page.get_pixmap(dpi=eff_dpi, clip=clip, alpha=False)
                 else:
-                    pix = page.get_pixmap(dpi=dpi)
-                with Image.open(io.BytesIO(pix.tobytes("png"))) as raw_im:
-                    if band_crop is not None:
-                        yield pno, ImageOps.autocontrast(raw_im.convert("RGB"), cutoff=1)
-                    else:
-                        yield pno, _prepare_rgb_frame(raw_im)
+                    eff_dpi = _compute_render_dpi(
+                        rect.width,
+                        rect.height,
+                        requested_dpi=dpi,
+                        dynamic_preflight=dynamic_preflight,
+                        max_pixels=max_pixels,
+                        min_dpi=90,
+                    )
+                    pix = page.get_pixmap(dpi=eff_dpi, alpha=False)
+                rendered_pngs.append((pno, pix.tobytes("png")))
+        for pno, png_bytes in rendered_pngs:
+            with Image.open(io.BytesIO(png_bytes)) as raw_im:
+                if band_crop is not None:
+                    yield pno, ImageOps.autocontrast(raw_im.convert("RGB"), cutoff=1)
+                else:
+                    yield pno, _prepare_rgb_frame(raw_im)
         return
 
     pdfium: Any = None
@@ -1722,55 +1804,68 @@ def _iter_pdf_page_images(
         pdfium = None
 
     if pdfium is not None:
-        try:
-            pdf_doc = pdfium.PdfDocument(str(pdf_path))
-        except Exception:
-            pdf_doc = None
-        if pdf_doc is not None:
+        rendered_pil_pages: list[tuple[int, Image.Image]] = []
+        with _NATIVE_PDF_LOCK:
             try:
-                for pno in range(min(len(pdf_doc), max_pages)):
-                    page = pdf_doc[pno]
-                    try:
-                        pw, ph = page.get_size()
-                        scale = dpi / 72.0
+                pdf_doc = pdfium.PdfDocument(str(pdf_path))
+            except Exception:
+                pdf_doc = None
+            if pdf_doc is not None:
+                try:
+                    for pno in range(min(len(pdf_doc), max_pages)):
+                        page = pdf_doc[pno]
+                        try:
+                            pw, ph = page.get_size()
+                            # Always cap DPI against full page dimensions (pypdfium2 renders uncropped page)
+                            eff_dpi = _compute_render_dpi(
+                                pw,
+                                ph,
+                                requested_dpi=dpi,
+                                dynamic_preflight=dynamic_preflight and band_crop is None,
+                                max_pixels=(
+                                    max(max_pixels, 45_000_000)
+                                    if band_crop is not None
+                                    else max_pixels
+                                ),
+                                min_dpi=120 if band_crop is not None else 90,
+                            )
+                            bitmap = page.render(scale=eff_dpi / 72.0)
+                            try:
+                                pdfium_pil = bitmap.to_pil().copy()
+                            finally:
+                                bitmap.close()
+                        finally:
+                            page.close()
                         if band_crop is not None:
                             rx0, ry0, rx1, ry1 = band_crop
-                            est_px = max(
-                                1.0,
-                                (pw * (rx1 - rx0) * scale) * (ph * (ry1 - ry0) * scale),
+                            bw, bh = pdfium_pil.size
+                            cropped = pdfium_pil.crop(
+                                (
+                                    max(0, int(bw * rx0)),
+                                    max(0, int(bh * ry0)),
+                                    min(bw, int(bw * rx1)),
+                                    min(bh, int(bh * ry1)),
+                                )
                             )
-                            if est_px > 45_000_000:
-                                scale = max(160.0 / 72.0, scale * math.sqrt(45_000_000.0 / est_px))
-                        bitmap = page.render(scale=scale)
-                        try:
-                            pdfium_pil = bitmap.to_pil().copy()
-                        finally:
-                            bitmap.close()
-                    finally:
-                        page.close()
-                    if band_crop is not None:
-                        rx0, ry0, rx1, ry1 = band_crop
-                        bw, bh = pdfium_pil.size
-                        cropped = pdfium_pil.crop(
-                            (
-                                max(0, int(bw * rx0)),
-                                max(0, int(bh * ry0)),
-                                min(bw, int(bw * rx1)),
-                                min(bh, int(bh * ry1)),
+                            rendered_pil_pages.append(
+                                (pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1))
                             )
-                        )
-                        yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
-                    else:
-                        yield pno, _prepare_rgb_frame(pdfium_pil)
-            finally:
-                pdf_doc.close()
+                        else:
+                            rendered_pil_pages.append((pno, _prepare_rgb_frame(pdfium_pil)))
+                finally:
+                    pdf_doc.close()
+        if rendered_pil_pages:
+            yield from rendered_pil_pages
             return
 
     # Fallback: use report_ocr's native OS PDF renderers (macOS Quartz / Windows WinRT PDF)
     from hidrostatik_test.services import report_ocr as _report_ocr
 
+    fallback_dpi = 160 if dynamic_preflight else dpi
     for pno, pil_raw in enumerate(
-        _report_ocr._iter_rendered_pdf_pages(pdf_path, start_page=0, max_pages=max_pages, dpi=dpi)
+        _report_ocr._iter_rendered_pdf_pages(
+            pdf_path, start_page=0, max_pages=max_pages, dpi=fallback_dpi
+        )
     ):
         if band_crop is not None:
             rx0, ry0, rx1, ry1 = band_crop
@@ -1785,6 +1880,14 @@ def _iter_pdf_page_images(
             )
             yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
         else:
+            # Cap oversized fallback frames to stay <= 2700px max side in preflight mode
+            if dynamic_preflight and max(pil_raw.size) > 2700:
+                fw, fh = pil_raw.size
+                ratio = 2700.0 / float(max(fw, fh))
+                pil_raw = pil_raw.resize(
+                    (max(1, int(round(fw * ratio))), max(1, int(round(fh * ratio)))),
+                    _pil_lanczos(),
+                )
             yield pno, _prepare_rgb_frame(pil_raw)
 
 
@@ -1792,6 +1895,8 @@ def parse_scanned_profile_band_pdf(
     pdf_path: Path | str,
     *,
     max_pages: int = 10,
+    progress_callback: Callable[..., None] | None = None,
+    deadline_monotonic: float | None = None,
 ) -> ScannedProfileResult:
     """Render profile band (3%..92% W, 60%..94% H) at 160-220 DPI and extract RANSAC KP->Elev."""
     path = Path(pdf_path)
@@ -1799,13 +1904,44 @@ def parse_scanned_profile_band_pdf(
     all_warns: list[str] = []
     text_chunks: list[str] = []
     engine_used = "none"
+    total_pages = _count_pdf_pages_capped(path, max_pages)
+    if total_pages > 0:
+        _emit_progress(
+            progress_callback,
+            stage="ocr_extract",
+            pages_done=0,
+            pages_total=total_pages,
+            detail=f"Profil bandı OCR: Sayfa 1 / {total_pages}",
+        )
 
     for pno, band_img in _iter_pdf_page_images(
         path, dpi=220, max_pages=max_pages, band_crop=(0.03, 0.60, 0.92, 0.94)
     ):
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            all_warns.append(
+                f"Profil bandı OCR zaman bütçesi dolduğu için {pno} sayfada durduruldu."
+            )
+            break
+        if total_pages > 0:
+            _emit_progress(
+                progress_callback,
+                stage="ocr_extract",
+                pages_done=pno,
+                pages_total=total_pages,
+                detail=f"Profil bandı OCR: Sayfa {pno + 1} / {total_pages}",
+            )
         band_tokens, eng, warn = ocr_profile_band_image(band_img)
         if eng != "none":
             engine_used = eng
+        if total_pages > 0:
+            _emit_progress(
+                progress_callback,
+                stage="ocr_extract",
+                pages_done=pno + 1,
+                pages_total=total_pages,
+                engine=engine_used if engine_used != "none" else None,
+                detail=f"Profil bandı OCR: Sayfa {pno + 1} / {total_pages} tamamlandı",
+            )
         if not band_tokens:
             if warn:
                 all_warns.append(f"{path.name} (Sayfa {pno + 1}): {warn}")
@@ -2577,15 +2713,60 @@ def parse_hydrotest_section_profile_image(
 def parse_hydrotest_section_profile_pdf(
     pdf_path: Path | str,
     *,
-    dpi: int = 200,
+    dpi: int = 160,
     max_pages: int = 25,
+    progress_callback: Callable[..., None] | None = None,
+    deadline_monotonic: float | None = None,
 ) -> list[ScannedProfileResult]:
     """Render and parse graphical hydrotest activity section profile pages from a PDF."""
     path = Path(pdf_path)
     results: list[ScannedProfileResult] = []
-    for pno, rgb_img in _iter_pdf_page_images(path, dpi=dpi, max_pages=max_pages):
-        oriented_img, deg, probe_tokens, _, _ = auto_orient_scanned_page(rgb_img)
+    total_pages = _count_pdf_pages_capped(path, max_pages)
+    if total_pages > 0:
+        _emit_progress(
+            progress_callback,
+            stage="ocr_extract",
+            pages_done=0,
+            pages_total=total_pages,
+            detail=f"Sayfa 1 / {total_pages} OCR okunuyor",
+        )
+    for pno, rgb_img in _iter_pdf_page_images(
+        path,
+        dpi=dpi,
+        max_pages=max_pages,
+        dynamic_preflight=True,
+        max_pixels=24_000_000,
+    ):
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            if results:
+                results[-1].warnings.append(
+                    f"Hidrostatik profil OCR zaman bütçesi dolduğu için {pno} sayfada durduruldu."
+                )
+            break
+        oriented_img, deg, probe_tokens, eng, _ = auto_orient_scanned_page(rgb_img)
+        if total_pages > 0:
+            _emit_progress(
+                progress_callback,
+                stage="ocr_extract",
+                pages_done=pno,
+                pages_total=total_pages,
+                engine=eng if eng != "none" else None,
+                orientation_deg=deg,
+                detail=f"Sayfa {pno + 1} / {total_pages} profil ayrıştırılıyor",
+            )
         if not is_hydrotest_section_profile(probe_tokens):
+            # Allow 1 cover/index page, then early-exit if first 2 pages have no hydrotest profile
+            if pno >= 1 and not results:
+                break
+            if total_pages > 0:
+                _emit_progress(
+                    progress_callback,
+                    stage="ocr_extract",
+                    pages_done=pno + 1,
+                    pages_total=total_pages,
+                    engine=eng if eng != "none" else None,
+                    orientation_deg=deg,
+                )
             continue
         results.append(
             parse_hydrotest_section_profile_image(
@@ -2596,4 +2777,14 @@ def parse_hydrotest_section_profile_pdf(
                 orientation_deg=deg,
             )
         )
+        if total_pages > 0:
+            _emit_progress(
+                progress_callback,
+                stage="ocr_extract",
+                pages_done=pno + 1,
+                pages_total=total_pages,
+                engine=eng if eng != "none" else None,
+                orientation_deg=deg,
+                detail=f"Sayfa {pno + 1} / {total_pages} tamamlandı",
+            )
     return results

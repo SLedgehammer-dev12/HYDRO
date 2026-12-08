@@ -413,6 +413,31 @@ jobs:
           printf '%s\n' "$HYDRO_UPDATE_PRIVATE_KEY" > "$key_dir/update_signing_key.pem"
           chmod 600 "$key_dir/update_signing_key.pem"
 
+      - name: Bundle LibreDWG (dwg2dxf + dylib relocation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install libredwg
+          mkdir -p bundled_bin
+          DWG2DXF_BIN="$(command -v dwg2dxf)"
+          cp -fL "${DWG2DXF_BIN}" bundled_bin/dwg2dxf
+          chmod +x bundled_bin/dwg2dxf
+          for dep in $(otool -L bundled_bin/dwg2dxf | awk 'NR>1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local)/' || true); do
+            dep_base="$(basename "${dep}")"
+            cp -fL "${dep}" "bundled_bin/${dep_base}"
+            chmod +x "bundled_bin/${dep_base}"
+            install_name_tool -id "@loader_path/${dep_base}" "bundled_bin/${dep_base}"
+            install_name_tool -change "${dep}" "@loader_path/${dep_base}" bundled_bin/dwg2dxf
+            codesign --force --sign - "bundled_bin/${dep_base}"
+          done
+          codesign --force --sign - bundled_bin/dwg2dxf
+          if otool -L bundled_bin/dwg2dxf | awk 'NR>1 {print $1}' | grep -qE '^(/opt/homebrew|/usr/local)/'; then
+            echo "HATA: dwg2dxf hala sistem dylib yoluna bagli!"
+            otool -L bundled_bin/dwg2dxf
+            exit 1
+          fi
+          ./bundled_bin/dwg2dxf --version
+
       - name: Build HYDRO Web macOS arm64 DMG
         run: |
           chmod +x ./build_web_dmg.sh
@@ -522,6 +547,23 @@ jobs:
           $keyPath = Join-Path $keyDir "update_signing_key.pem"
           $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText($keyPath, $env:HYDRO_UPDATE_PRIVATE_KEY.TrimEnd() + "`n", $utf8NoBom)
+
+      - name: Bundle LibreDWG (dwg2dxf.exe + companion DLLs)
+        shell: pwsh
+        run: |
+          $url = "https://github.com/LibreDWG/libredwg/releases/download/0.15/libredwg-0.15-win64.zip"
+          $zipPath = Join-Path $env:RUNNER_TEMP "libredwg-win64.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "libredwg-win64"
+          Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          New-Item -ItemType Directory -Path ".\bundled_bin" -Force | Out-Null
+          $dwgExe = Get-ChildItem -Path $extractDir -Recurse -Filter "dwg2dxf.exe" | Select-Object -First 1
+          if (-not $dwgExe) { throw "dwg2dxf.exe bulunamadi!" }
+          Copy-Item -LiteralPath $dwgExe.FullName -Destination ".\bundled_bin\" -Force
+          Get-ChildItem -Path $dwgExe.DirectoryName -File -Filter "*.dll" | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination ".\bundled_bin\" -Force
+          }
+          & ".\bundled_bin\dwg2dxf.exe" --version
 
       - name: Build HYDRO Web Windows Setup EXE and Portable ZIP
         run: |

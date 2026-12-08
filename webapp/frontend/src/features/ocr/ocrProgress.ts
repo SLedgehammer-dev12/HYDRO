@@ -52,6 +52,9 @@ const ENGINE_LABELS: Record<string, string> = {
   tesseract: "Tesseract",
   windows_ocr: "Windows OCR",
   rapidocr: "RapidOCR",
+  libredwg: "LibreDWG",
+  ezdxf: "ezdxf",
+  fitz: "PyMuPDF",
 };
 
 export function engineLabel(engine: string | null | undefined): string | null {

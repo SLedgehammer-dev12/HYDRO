@@ -903,7 +903,10 @@ def _iter_vector_pdf_page_words(
 
     if importlib.util.find_spec("pypdfium2") is None:
         return []
-    import pypdfium2 as pdfium
+    try:
+        pdfium = importlib.import_module("pypdfium2")
+    except Exception:
+        return []
 
     try:
         pdf_doc = pdfium.PdfDocument(str(path))

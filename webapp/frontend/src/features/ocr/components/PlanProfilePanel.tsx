@@ -1,11 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   FileScan,
-  FileSpreadsheet,
   FolderOpen,
   Layers,
   Loader2,
@@ -13,7 +12,6 @@ import {
   Ruler,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
 import { SectionCard, KpiCard } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
@@ -27,6 +25,7 @@ import {
   useSessions,
 } from "../../../hooks/queries";
 import { api } from "../../../lib/api";
+import { PlanProfileQueueList, type PlanProfileQueueItem } from "./PlanProfileQueueList";
 import { useAppStore } from "../../../store/useAppStore";
 import { formatKp, mergePlanProfileScans, parseKpMeters, pickBestDetectedProjectName } from "../../../lib/kp";
 import { num } from "../../../lib/format";
@@ -37,16 +36,6 @@ import type {
   PlanProfileMode,
   PlanProfileScanResponse,
 } from "../../../lib/types";
-
-type QueueStatus = "pending" | "scanning" | "done" | "error";
-
-interface FileQueueItem {
-  id: string;
-  file: File;
-  status: QueueStatus;
-  sectionCount?: number;
-  error?: string;
-}
 
 function fileKey(file: File): string {
   return `${file.name}::${file.size}::${file.lastModified}`;
@@ -79,10 +68,29 @@ export default function PlanProfilePanel() {
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectCode, setNewProjectCode] = useState("");
 
-  const [fileQueue, setFileQueue] = useState<FileQueueItem[]>([]);
+  const [fileQueue, setFileQueue] = useState<PlanProfileQueueItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgressText, setScanProgressText] = useState("");
   const [scannedDoneCount, setScannedDoneCount] = useState(0);
+  const [scanElapsedS, setScanElapsedS] = useState(0);
+  const scanAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!isScanning) return;
+    const started = Date.now();
+    setScanElapsedS(0);
+    const id = window.setInterval(() => {
+      setScanElapsedS(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isScanning]);
+
+  useEffect(
+    () => () => {
+      scanAbortRef.current?.abort();
+    },
+    [],
+  );
   const [profileMode, setProfileMode] = useState<PlanProfileMode>("auto");
   const [commitMode, setCommitMode] = useState<PlanProfileCommitMode>("create_sections");
   const [maxSectionLengthM, setMaxSectionLengthM] = useState<number>(12000);
@@ -104,7 +112,7 @@ export default function PlanProfilePanel() {
   const existingSessions = existingSessionsQuery.data ?? [];
 
   function addFilesToQueue(files: FileList | File[] | null) {
-    if (!files || files.length === 0) return;
+    if (isScanning || !files || files.length === 0) return;
     const incoming = Array.from(files);
     if (incoming.length > 1) {
       incoming.sort((a, b) => a.name.localeCompare(b.name, "tr", { numeric: true }));
@@ -151,8 +159,18 @@ export default function PlanProfilePanel() {
     setIsScanning(true);
     setCreatedCount(null);
     setScannedDoneCount(0);
+    setScanElapsedS(0);
+    scanAbortRef.current?.abort();
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
     setFileQueue((prev) =>
-      prev.map((item) => ({ ...item, status: "pending", sectionCount: undefined, error: undefined })),
+      prev.map((item) => ({
+        ...item,
+        status: "pending",
+        progress: undefined,
+        sectionCount: undefined,
+        error: undefined,
+      })),
     );
 
     const elevNum = maxElevDiffM.trim() ? Number(maxElevDiffM) : null;
@@ -160,37 +178,68 @@ export default function PlanProfilePanel() {
 
     const completedScans: PlanProfileScanResponse[] = [];
     for (let idx = 0; idx < fileQueue.length; idx += 1) {
+      if (controller.signal.aborted) break;
       const item = fileQueue[idx];
       setScanProgressText(`Pafta taranıyor: ${idx + 1} / ${fileQueue.length} — ${item.file.name}`);
       setFileQueue((prev) =>
-        prev.map((entry, eIdx) => (eIdx === idx ? { ...entry, status: "scanning" } : entry)),
+        prev.map((entry) => (entry.id === item.id ? { ...entry, status: "scanning" } : entry)),
       );
 
       try {
-        const res = await api.scanPlanProfile({
-          file: item.file,
-          maxSectionLengthM,
-          maxElevationDiffM: validElev,
-          profileMode,
-        });
+        const res = await api.scanPlanProfile(
+          {
+            file: item.file,
+            maxSectionLengthM,
+            maxElevationDiffM: validElev,
+            profileMode,
+            onProgress: (prog) => {
+              setFileQueue((prev) =>
+                prev.map((entry) =>
+                  entry.id === item.id ? { ...entry, status: "scanning", progress: prog } : entry,
+                ),
+              );
+            },
+          },
+          controller.signal,
+        );
         completedScans.push(res);
         setFileQueue((prev) =>
-          prev.map((entry, eIdx) =>
-            eIdx === idx
-              ? { ...entry, status: "done", sectionCount: res.draft_sections.length }
+          prev.map((entry) =>
+            entry.id === item.id
+              ? {
+                  ...entry,
+                  status: "done",
+                  sectionCount: res.draft_sections.length,
+                  progress: {
+                    stage: "done",
+                    percent: 100,
+                    detail: "Tamamlandı",
+                    pages_done: entry.progress?.pages_total ?? res.page_count ?? 1,
+                    pages_total: entry.progress?.pages_total ?? res.page_count ?? 1,
+                    engine: entry.progress?.engine ?? null,
+                    orientation_deg: entry.progress?.orientation_deg ?? null,
+                    elapsed_s: entry.progress?.elapsed_s ?? 0,
+                  },
+                }
               : entry,
           ),
         );
       } catch (err) {
+        if (controller.signal.aborted) break;
         const msg = err instanceof Error ? err.message : "Tarama hatası";
         setFileQueue((prev) =>
-          prev.map((entry, eIdx) => (eIdx === idx ? { ...entry, status: "error", error: msg } : entry)),
+          prev.map((entry) =>
+            entry.id === item.id ? { ...entry, status: "error", error: msg } : entry,
+          ),
         );
       }
       setScannedDoneCount(idx + 1);
     }
 
-    setIsScanning(false);
+    if (scanAbortRef.current === controller) {
+      setIsScanning(false);
+    }
+    if (controller.signal.aborted) return;
 
     if (completedScans.length === 0) {
       setScanProgressText("Hiçbir pafta okunamadı.");
@@ -567,60 +616,14 @@ export default function PlanProfilePanel() {
                   </div>
                 </div>
 
-                <ul className="max-h-40 space-y-1.5 overflow-y-auto scroll-thin pr-1">
-                  {fileQueue.map((item, idx) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[11.5px]"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <FileSpreadsheet size={13} className="shrink-0 text-[var(--text-muted)]" aria-hidden />
-                        <span className="font-mono text-[10px] text-[var(--text-faint)]">#{idx + 1}</span>
-                        <span className="truncate font-medium text-[var(--text)]" title={item.file.name}>
-                          {item.file.name}
-                        </span>
-                        <span className="shrink-0 text-[10px] text-[var(--text-faint)]">
-                          ({(item.file.size / 1024).toFixed(0)} KB)
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {item.status === "scanning" ? (
-                          <Badge tone="info">Taranıyor...</Badge>
-                        ) : item.status === "done" ? (
-                          <Badge tone="pass">{item.sectionCount ?? 0} bölüm</Badge>
-                        ) : item.status === "error" ? (
-                          <span title={item.error}>
-                            <Badge tone="fail">Hata</Badge>
-                          </span>
-                        ) : (
-                          <Badge tone="neutral">Bekliyor</Badge>
-                        )}
-                        <button
-                          type="button"
-                          disabled={isScanning}
-                          onClick={() => removeFileFromQueue(item.id)}
-                          aria-label={`${item.file.name} paftasını kaldır`}
-                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger)] disabled:opacity-40"
-                        >
-                          <X size={12} aria-hidden />
-                        </button>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-
-                {isScanning || scanProgressText ? (
-                  <div className="space-y-1 pt-1" role="status" aria-live="polite">
-                    {isScanning ? (
-                      <progress
-                        value={scannedDoneCount}
-                        max={fileQueue.length}
-                        className="h-1.5 w-full accent-[var(--primary)]"
-                      />
-                    ) : null}
-                    <p className="text-[11px] text-[var(--text-muted)]">{scanProgressText}</p>
-                  </div>
-                ) : null}
+                <PlanProfileQueueList
+                  items={fileQueue}
+                  isScanning={isScanning}
+                  elapsedS={scanElapsedS}
+                  progressText={scanProgressText}
+                  onRemove={removeFileFromQueue}
+                  sectionUnit="bölüm"
+                />
               </div>
             ) : null}
 

@@ -361,10 +361,22 @@ export function apiErrorMessage(error: unknown): string {
   return "Beklenmeyen bir hata oluştu.";
 }
 
-interface PlanProfileScanJob {
+export interface PlanProfileScanProgress {
+  stage: string;
+  percent: number;
+  detail: string | null;
+  pages_done: number;
+  pages_total: number;
+  engine: string | null;
+  orientation_deg: number | null;
+  elapsed_s: number;
+}
+
+export interface PlanProfileScanJob {
   job_id: string;
   status: "queued" | "running" | "completed" | "failed";
   file_name: string;
+  progress?: PlanProfileScanProgress | null;
   result: PlanProfileScanResponse | null;
   error_code: string | null;
   error_message: string | null;
@@ -692,6 +704,10 @@ export const api = {
       maxSectionLengthM?: number;
       maxElevationDiffM?: number | null;
       profileMode?: import("./types").PlanProfileMode;
+      onProgress?: (
+        progress: PlanProfileScanProgress,
+        status: PlanProfileScanJob["status"],
+      ) => void;
     },
     signal?: AbortSignal,
   ): Promise<PlanProfileScanResponse> => {
@@ -706,9 +722,10 @@ export const api = {
     }
     const lowerName = params.file.name.toLowerCase();
     const useAsync =
+      Boolean(params.onProgress) ||
       lowerName.endsWith(".dwg") ||
       lowerName.endsWith(".dxf") ||
-      (lowerName.endsWith(".pdf") && params.file.size > 2 * 1024 * 1024) ||
+      lowerName.endsWith(".pdf") ||
       params.file.size > 10 * 1024 * 1024;
     if (!useAsync) {
       return apiFetch<PlanProfileScanResponse>("/projects/plan-profile/scan", {
@@ -719,6 +736,33 @@ export const api = {
       });
     }
 
+    let lastEmittedPct = 2;
+    const emitProgress = (
+      progress: PlanProfileScanProgress,
+      status: PlanProfileScanJob["status"],
+    ) => {
+      const nextPct =
+        status === "completed"
+          ? 100
+          : Math.max(lastEmittedPct, Math.min(99, Math.round(progress.percent)));
+      lastEmittedPct = nextPct;
+      params.onProgress?.({ ...progress, percent: nextPct }, status);
+    };
+
+    emitProgress(
+      {
+        stage: "upload",
+        percent: 2,
+        detail: "Dosya yükleniyor...",
+        pages_done: 0,
+        pages_total: 0,
+        engine: null,
+        orientation_deg: null,
+        elapsed_s: 0,
+      },
+      "queued",
+    );
+
     form.append("async_mode", "true");
     let job = await apiFetch<PlanProfileScanJob>("/projects/plan-profile/scan", {
       method: "POST",
@@ -726,7 +770,11 @@ export const api = {
       signal,
       timeoutMs: 60_000,
     });
-    const deadline = Date.now() + 300_000;
+    if (job.progress) {
+      emitProgress(job.progress, job.status);
+    }
+    const deadline = Date.now() + 420_000;
+    let consecutivePollErrors = 0;
     while (job.status === "queued" || job.status === "running") {
       if (Date.now() >= deadline) {
         throw new ApiError(
@@ -735,11 +783,33 @@ export const api = {
           "Plan-profil taraması zaman aşımına uğradı.",
         );
       }
-      await sleepWithSignal(1_200, signal);
-      job = await apiFetch<PlanProfileScanJob>(`/projects/plan-profile/scan-jobs/${job.job_id}`, {
-        signal,
-        timeoutMs: 15_000,
-      });
+      await sleepWithSignal(700, signal);
+      try {
+        job = await apiFetch<PlanProfileScanJob>(`/projects/plan-profile/scan-jobs/${job.job_id}`, {
+          signal,
+          timeoutMs: 15_000,
+        });
+        consecutivePollErrors = 0;
+        if (job.progress) {
+          emitProgress(job.progress, job.status);
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        // Do not retry non-transient 4xx errors (e.g. 401/403/404)
+        if (
+          err instanceof ApiError &&
+          err.status >= 400 &&
+          err.status < 500 &&
+          err.status !== 408 &&
+          err.status !== 429
+        ) {
+          throw err;
+        }
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors >= 3) {
+          throw err;
+        }
+      }
     }
     if (job.status === "failed") {
       throw new ApiError(
