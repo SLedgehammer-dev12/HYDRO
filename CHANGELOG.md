@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.6 - 2026-12-08
+
+### Fixed
+
+- **Çok Sayfalı Taranmış Hidrostatik Test Profili PDF'lerinin Tek Bölüme Çökmesi (`scanned_profile_ocr.py`, `report_ocr.py`, `plan_profile.py`, `_pyinstaller_hook.py`, `HydroWeb.spec`)**:
+  - **Apple Quartz 200-DPI Render Düzeltmesi (`report_ocr.py`)**: `CGPDFPageGetDrawingTransform` 72 DPI üzerine büyütme yapmadığı için Quartz yedek çiziminin neredeyse boş çıkması `CGContextScaleCTM(ctx, scale, scale)` eklenerek giderildi.
+  - **OS Yerel Render & OCR Eşitlemesi (`scanned_profile_ocr.py`)**: `_iter_pdf_page_images` içine `fitz`/`pypdfium2` yokluğunda macOS Quartz / Windows WinRT PDF yedeği eklendi (`pypdfium2` `bitmap.close()` sızıntı düzeltmesiyle); Windows Python 3.13 paketleri için `_run_windows_winrt_tokens` (MTA/timeout korumalı `_run_winrt_coro` + `finally: close()`) ve macOS `ocrmac` dil-fallback retry eklendi.
+  - **Sayfa Bazlı Hidrostatik Metin Yedeği (`plan_profile.py`)**: `scanned_profile_ocr` başarısız olsa bile `report_ocr.extract_text` çıktısı tek metne düzleştirilmeden önce `_parse_multipage_hydrotest_text_pages` (`safe_mode != "detailed_plan_profile"`) ile her sayfadan `SECTION`/`BÖLÜM`, `EM:` aralığı, `Hs/Hmax/Hmin/He` ve et kalınlığı kurtarılır; `_try_scanned_profile_fallback` hataları artık `logger.warning(..., exc_info=True)` ile loglanır.
+  - **Parser & Paketleme İyileştirmeleri**: Birleşik `"5,20 mm / 1995,58 m"` WT+uzunluk token'ları, tireli `SECTION-13`, boşluklu `EM: 31 + 138,40`, alt antetli sayfalarda `_score_orientation` 180° rotasyon skoru, `numpy 2.x` (`numpy._core`) PyInstaller hook/spec yolları ve macOS `CoreFoundation` paketlemesi düzeltildi.
+
 ## 2.9.5 - 2026-12-06
 
 ### Added & Changed

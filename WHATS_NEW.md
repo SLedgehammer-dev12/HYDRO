@@ -1,7 +1,13 @@
-# Neler Yeni — HYDRO v2.9.5 (What's New)
+# Neler Yeni — HYDRO v2.9.6 (What's New)
 
-**Sürüm:** `v2.9.5` (`hidrostatik-test-v2.9.5`)  
-**Tarih:** 2026-12-06
+**Sürüm:** `v2.9.6` (`hidrostatik-test-v2.9.6`)  
+**Tarih:** 2026-12-08
+
+---
+
+### v2.9.6 Öne Çıkanlar
+- **Çok Sayfalı Taranmış Hidrostatik Test Profillerinde Kesin Bölüm Kurtarma:** Paketli macOS/Windows uygulamalarında `scanned_profile_ocr` yedek motoru (macOS Quartz 200-DPI ölçekleme + Windows WinRT OCR) ve sayfa bazlı hidrostatik metin ayrıştırıcısı eklendi; çok sayfalı `SECTION 13..23` gibi taranmış PDF'ler artık hem `Otomatik` hem `Hidrostatik Test Profili` modunda tek bölüme çökmeden tüm test bölümleriyle çıkarılır.
+- **Birleşik Et Kalınlığı + Uzunluk & Alt Antet Rotasyon İyileştirmesi:** `"5,20 mm / 1995,58 m"` biçimindeki birleşik OCR etiketleri, tireli `SECTION-13` başlıkları, alt antetli 90° yatık paftalar ve `numpy 2.x` / `CoreFoundation` PyInstaller paketlemesi düzeltildi.
 
 ---
 

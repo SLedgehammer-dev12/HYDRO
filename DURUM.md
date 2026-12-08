@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-06
-> **Dal:** `main` (`v2.9.5` — Detaylı Plan-Profil vs Hidrostatik Test Profili Ayrımı & 2D/3D Hibrit Güzergâh)
-> **Son commit:** `hidrostatik-test-v2.9.5` (`v2.9.5` — Çok-Sinyalli Pafta Sınıflandırma, DWG EM Önceliği & 2D/3D Hibrit Master Alignment Overlay)
+> **Son güncelleme:** 2026-12-08
+> **Dal:** `main` (`v2.9.6` — Çok Sayfalı Taranmış Hidrostatik Profil OCR Kurtarma, Quartz 200-DPI & WinRT OCR)
+> **Son commit:** `hidrostatik-test-v2.9.6` (`v2.9.6` — Çok Sayfalı Hidrostatik Metin Fallback, Quartz 200-DPI Render & WinRT OCR Sertleştirme)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.9.5` / `2.9.5` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.9.6` / `2.9.6` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
