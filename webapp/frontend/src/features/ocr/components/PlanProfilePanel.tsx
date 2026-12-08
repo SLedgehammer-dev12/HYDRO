@@ -5,6 +5,8 @@ import {
   Building2,
   CheckCircle2,
   FileScan,
+  FileSpreadsheet,
+  FileText,
   FolderOpen,
   Layers,
   Loader2,
@@ -13,6 +15,11 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import {
+  PipeMaterialParamBar,
+  type PipeMaterialParams,
+} from "../../projects/PipeMaterialParamBar";
+import type { HydraulicAuditResponse } from "../../../lib/types";
 import { SectionCard, KpiCard } from "../../../components/ui/Card";
 import { Badge } from "../../../components/ui/Badge";
 import { Button } from "../../../components/ui/Button";
@@ -100,6 +107,17 @@ export default function PlanProfilePanel() {
   const [masterAlignment, setMasterAlignment] = useState<MasterAlignmentPayload | null>(null);
   const [createdCount, setCreatedCount] = useState<number | null>(null);
   const [savedMasterAlignment, setSavedMasterAlignment] = useState(false);
+  const [lastHydraulicAudit, setLastHydraulicAudit] = useState<HydraulicAuditResponse | null>(null);
+  const [committedProjectId, setCommittedProjectId] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState<"pdf" | "xlsx" | null>(null);
+  const [pipeParams, setPipeParams] = useState<PipeMaterialParams>({
+    outside_diameter_mm: null,
+    wall_thickness_mm: null,
+    smys_mpa: null,
+    material_grade: "",
+    design_pressure_bar: null,
+    default_location_class: 1,
+  });
 
   const fileInputId = useId();
   const appendInputId = useId();
@@ -301,6 +319,15 @@ export default function PlanProfilePanel() {
     setScanResult(mergedScan);
     setDraftRows(drafts);
     setMasterAlignment(mergedAlignment);
+    setLastHydraulicAudit(null);
+    setPipeParams({
+      outside_diameter_mm: mergedScan.pipe_meta.outside_diameter_mm ?? null,
+      wall_thickness_mm: mergedScan.pipe_meta.wall_thickness_mm ?? null,
+      smys_mpa: mergedScan.pipe_meta.smys_mpa ?? null,
+      material_grade: mergedScan.pipe_meta.material_grade ?? "",
+      design_pressure_bar: mergedScan.pipe_meta.design_pressure_bar ?? null,
+      default_location_class: 1,
+    });
     const nextCommitMode: PlanProfileCommitMode =
       mergedScan.recommended_commit_mode ?? "create_sections";
     setCommitMode(nextCommitMode);
@@ -421,6 +448,53 @@ export default function PlanProfilePanel() {
     setDraftRows((prev) => prev.filter((_, i) => i !== index));
   }
 
+  function enrichedDrafts(): DraftSectionItem[] {
+    return draftRows.map((row) => ({
+      ...row,
+      outside_diameter_mm: row.outside_diameter_mm ?? pipeParams.outside_diameter_mm,
+      wall_thickness_mm: row.wall_thickness_mm ?? pipeParams.wall_thickness_mm,
+      smys_mpa: row.smys_mpa ?? pipeParams.smys_mpa,
+      material_grade: row.material_grade || pipeParams.material_grade,
+      design_pressure_bar: row.design_pressure_bar ?? pipeParams.design_pressure_bar,
+    }));
+  }
+
+  function enrichedMasterAlignment(): MasterAlignmentPayload | null {
+    if (!masterAlignment) return null;
+    return {
+      ...masterAlignment,
+      pipe_meta: {
+        outside_diameter_mm: pipeParams.outside_diameter_mm ?? masterAlignment.pipe_meta.outside_diameter_mm,
+        wall_thickness_mm: pipeParams.wall_thickness_mm ?? masterAlignment.pipe_meta.wall_thickness_mm,
+        design_pressure_bar: pipeParams.design_pressure_bar ?? masterAlignment.pipe_meta.design_pressure_bar,
+        material_grade: pipeParams.material_grade || masterAlignment.pipe_meta.material_grade,
+        smys_mpa: pipeParams.smys_mpa ?? masterAlignment.pipe_meta.smys_mpa,
+      },
+    };
+  }
+
+  async function downloadPostCommitReport(kind: "pdf" | "xlsx") {
+    const pid = committedProjectId || targetProjectId || selectedProject?.id;
+    if (!pid) return;
+    setExportBusy(kind);
+    try {
+      const dl =
+        kind === "pdf"
+          ? await api.exportHydraulicDetailedPdf(pid, {})
+          : await api.exportHydraulicExcel(pid, {});
+      const url = URL.createObjectURL(dl.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = dl.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      pushToast("error", "Rapor indirilemedi", err instanceof Error ? err.message : "Bilinmeyen hata");
+    } finally {
+      setExportBusy(null);
+    }
+  }
+
   async function handleCreateNewProject() {
     if (!newProjectName.trim()) {
       pushToast("error", "Proje adı gerekli", "Yeni proje için bir ad girin.");
@@ -433,13 +507,15 @@ export default function PlanProfilePanel() {
           project_name: newProjectName.trim(),
           project_code: newProjectCode.trim() || null,
           commit_mode: commitMode,
-          sections: commitMode === "master_alignment_only" ? [] : draftRows,
-          master_alignment: masterAlignment,
+          sections: commitMode === "master_alignment_only" ? [] : enrichedDrafts(),
+          master_alignment: enrichedMasterAlignment(),
         },
         {
           onSuccess: (res) => {
             setCreatedCount(res.created_count + (res.updated_count ?? 0));
             setSavedMasterAlignment(Boolean(res.master_alignment_saved));
+            setLastHydraulicAudit(res.hydraulic_audit ?? null);
+            setCommittedProjectId(res.project.id);
             setTargetProjectId(res.project.id);
             setProject(res.project);
             setShowNewProject(false);
@@ -506,13 +582,15 @@ export default function PlanProfilePanel() {
         project_name: useNewProject ? newProjectName.trim() : null,
         project_code: useNewProject && newProjectCode.trim() ? newProjectCode.trim() : null,
         commit_mode: commitMode,
-        sections: commitMode === "master_alignment_only" ? [] : draftRows,
-        master_alignment: masterAlignment,
+        sections: commitMode === "master_alignment_only" ? [] : enrichedDrafts(),
+        master_alignment: enrichedMasterAlignment(),
       },
       {
         onSuccess: (res) => {
           setCreatedCount(res.created_count + (res.updated_count ?? 0));
           setSavedMasterAlignment(Boolean(res.master_alignment_saved));
+          setLastHydraulicAudit(res.hydraulic_audit ?? null);
+          setCommittedProjectId(res.project.id);
           setTargetProjectId(res.project.id);
           setProject(res.project);
           setShowNewProject(false);
@@ -549,7 +627,7 @@ export default function PlanProfilePanel() {
                 id={fileInputId}
                 type="file"
                 multiple
-                accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.tif,.tiff"
+                accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.tif,.tiff,.xlsx,.xlsm,.csv,.tsv,.txt,.ncn,.kml,.kmz,.geojson,.gpx,.xml"
                 className="visually-hidden"
                 onChange={(e) => {
                   addFilesToQueue(e.target.files);
@@ -589,7 +667,7 @@ export default function PlanProfilePanel() {
                         id={appendInputId}
                         type="file"
                         multiple
-                        accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.tif,.tiff"
+                        accept=".pdf,.dwg,.dxf,.png,.jpg,.jpeg,.tif,.tiff,.xlsx,.xlsm,.csv,.tsv,.txt,.ncn,.kml,.kmz,.geojson,.gpx,.xml"
                         className="visually-hidden"
                         disabled={isScanning}
                         onChange={(e) => {
@@ -973,6 +1051,12 @@ export default function PlanProfilePanel() {
             </InlineNotice>
           ) : null}
 
+          <PipeMaterialParamBar
+            value={pipeParams}
+            onChange={setPipeParams}
+            title="Boru & Malzeme Parametreleri (OCR'da Okunamayan Alanları Buradan Girin)"
+          />
+
           {createdCount !== null ? (
             <InlineNotice
               tone="success"
@@ -985,8 +1069,50 @@ export default function PlanProfilePanel() {
               {savedMasterAlignment && createdCount === 0 ? (
                 <p className="text-[11.5px]">
                   Detaylı plan-profil kotları, yatay kurp koordinatları ve et kalınlığı verileri
-                  proje referansı olarak kaydedildi. 2D/3D sahnede önizleyebilir veya test
-                  raporlarını yüklemeye geçebilirsiniz.
+                  proje referansı olarak kaydedildi. <strong>Projeler</strong> sayfasındaki{" "}
+                  <strong>Profil & Bölümleme Stüdyosu</strong> ile otomatik test bölümleri oluşturabilirsiniz.
+                </p>
+              ) : null}
+              {lastHydraulicAudit?.plan ? (
+                <div className="mt-2 rounded-lg border border-slate-200/80 bg-white/80 p-3 text-[11.5px] dark:border-slate-700 dark:bg-slate-900/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      Otomatik Hidrolik Kontrol Özeti (NGTL 5007):{" "}
+                      {lastHydraulicAudit.plan.feasible_all ? "TÜM BÖLÜMLER UYGUN" : "AŞIM TESPİT EDİLDİ"}
+                    </span>
+                    <span className="font-mono text-slate-600 dark:text-slate-300">
+                      {lastHydraulicAudit.plan.section_count} bölüm · {(lastHydraulicAudit.plan.total_length_m / 1000).toFixed(2)} km ·{" "}
+                      {lastHydraulicAudit.plan.total_volume_m3.toFixed(1)} m³ · Net Su: {lastHydraulicAudit.plan.net_water_demand_m3.toFixed(1)} m³
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={exportBusy === "pdf" ? <Loader2 size={13} className="animate-spin" /> : <FileText size={13} />}
+                      disabled={exportBusy !== null}
+                      onClick={() => void downloadPostCommitReport("pdf")}
+                    >
+                      Detaylı Hidrolik PDF (A4+A3)
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={exportBusy === "xlsx" ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} />}
+                      disabled={exportBusy !== null}
+                      onClick={() => void downloadPostCommitReport("xlsx")}
+                    >
+                      7 Sekmeli Hidrolik Excel
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setTab("reports")}>
+                      Raporlar & Hidrolik Kontrolü Aç
+                    </Button>
+                  </div>
+                </div>
+              ) : lastHydraulicAudit?.status === "incomplete_inputs" ? (
+                <p className="mt-1 text-[11.5px] text-amber-700 dark:text-amber-300">
+                  Hidrolik kontrol için bazı bölümlerde boru/kot bilgisi eksik. Yukarıdaki Boru & Malzeme
+                  alanlarını doldurup Raporlar → Hidrolik Kontrol sekmesinden hesaplayabilirsiniz.
                 </p>
               ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1002,7 +1128,7 @@ export default function PlanProfilePanel() {
                   Tüm Projeyi 3D Görünümde Aç
                 </Button>
                 <Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} onClick={() => setTab("projects")}>
-                  Projeler & Kesitler'de Görüntüle
+                  Projeler & Profil Stüdyosu'nda Aç
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setTab("geometry")}>
                   Geometri & Saha'ya Geç

@@ -559,6 +559,73 @@ class OcrApproveRequest(StrictWriteModel):
     reviewer_note: str = Field(default="", max_length=2000)
 
 
+# ---------------------------------------------------------------------------
+# Hydraulic Control Audit & Sectioning Studio
+# ---------------------------------------------------------------------------
+
+
+class HydraulicAuditPolicyIn(StrictModel):
+    max_length_m: float = Field(default=20000.0, gt=0)
+    max_volume_m3: float = Field(default=12500.0, gt=0)
+    smys_limit_pct: float = Field(default=100.0, gt=0, le=100.0)
+    pressure_margin_bar: float = Field(default=0.0, ge=0.0)
+    water_temp_c: float = Field(default=15.0, ge=0.0, le=40.0)
+    split_on_wt_change: bool = False
+    split_on_class_change: bool = False
+    split_at_stations: bool = True
+    forbid_header_in_crossings: bool = True
+    crossing_buffer_m: float = Field(default=25.0, ge=0.0)
+    isolate_crossings_as_pretest: bool = False
+    locked_split_kps: list[float] = Field(default_factory=list)
+    water_source_preference_weight: float = Field(default=1.0, ge=0.0)
+    local_smys_check: bool = False
+    penalize_steep_headers: bool = True
+
+
+class HydraulicAuditEvaluateRequest(StrictModel):
+    policy: HydraulicAuditPolicyIn | None = None
+    pipe_override: dict[str, Any] | None = None
+    section_overrides: dict[str, dict[str, Any]] | None = None
+    persist: bool = True
+
+
+class MasterAlignmentUpdateRequest(StrictModel):
+    profile_points: list[dict[str, Any]] = Field(default_factory=list, max_length=5000)
+    wt_segments: list[dict[str, Any]] = Field(default_factory=list, max_length=512)
+    class_zones: list[dict[str, Any]] = Field(default_factory=list, max_length=512)
+    landmarks: list[dict[str, Any]] = Field(default_factory=list, max_length=512)
+    features: list[dict[str, Any]] = Field(default_factory=list, max_length=512)
+    water_sources: list[dict[str, Any]] = Field(default_factory=list, max_length=256)
+    horizontal_curves: list[dict[str, Any]] = Field(default_factory=list, max_length=512)
+    pipe_meta: dict[str, Any] = Field(default_factory=dict)
+    source_files: list[str] = Field(default_factory=list, max_length=64)
+
+
+class SectioningOptimizeRequest(StrictModel):
+    policy: HydraulicAuditPolicyIn | None = None
+    alignment_override: dict[str, Any] | None = None
+    pipe_override: dict[str, Any] | None = None
+
+
+class SectioningEvaluateRequest(StrictModel):
+    split_kps: list[float] = Field(default_factory=list)
+    policy: HydraulicAuditPolicyIn | None = None
+    alignment_override: dict[str, Any] | None = None
+    pipe_override: dict[str, Any] | None = None
+
+
+class HydraulicReportExportRequest(StrictModel):
+    contractor_name: str = Field(default="", max_length=200)
+    client_name: str = Field(default="BOTAŞ", max_length=200)
+    document_title: str = Field(default="HİDROSTATİK TEST HİDROLİK KONTROL RAPORU", max_length=240)
+    revision: str = Field(default="Rev.0", max_length=32)
+    report_date: str = Field(default="", max_length=32)
+    policy: HydraulicAuditPolicyIn | None = None
+    pipe_override: dict[str, Any] | None = None
+    section_overrides: dict[str, dict[str, Any]] | None = None
+
+
+
 class OcrApplyRequest(StrictWriteModel):
     session_id: str | None = None
     fields: list[str] | None = None

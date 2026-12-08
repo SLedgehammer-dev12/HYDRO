@@ -2380,3 +2380,149 @@ export function useDecideApproval() {
     },
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Hidrolik Kontrol Denetimi & Profil Bölümleme Kancaları             */
+/* ------------------------------------------------------------------ */
+
+export function useProjectHydraulicAudit(projectId: string | null) {
+  const backend = useAppStore((state) => state.backend);
+  return useQuery<import("../lib/types").HydraulicAuditResponse>({
+    queryKey: ["hydraulic-audit", projectId],
+    queryFn: ({ signal }) => api.getProjectHydraulicAudit(projectId!, signal),
+    enabled: Boolean(projectId) && backend === "online",
+    staleTime: 15_000,
+  });
+}
+
+export function useEvaluateHydraulicAudit() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    import("../lib/types").HydraulicAuditResponse,
+    Error,
+    {
+      projectId: string;
+      policy?: Partial<import("../lib/types").HydraulicAuditPolicy>;
+      pipe_override?: Record<string, unknown>;
+      section_overrides?: Record<string, Record<string, unknown>>;
+      persist?: boolean;
+    }
+  >({
+    mutationFn: ({ projectId, ...body }) => api.evaluateProjectHydraulicAudit(projectId, body),
+    onSuccess: (data, vars) => {
+      queryClient.setQueryData(["hydraulic-audit", vars.projectId], data);
+      void queryClient.invalidateQueries({ queryKey: ["sessions", vars.projectId] });
+      const msg =
+        data.status === "ok"
+          ? `${data.plan?.section_count ?? 0} bölümün tamamı NGTL 5007 kriterlerine uygun.`
+          : data.status === "violations"
+            ? "Bazı bölümlerde SMYS / uzunluk / hacim aşımı tespit edildi."
+            : "Eksik boru/kot verileri nedeniyle kısmi veya bekleyen hesap.";
+      useAppStore
+        .getState()
+        .pushToast(data.status === "ok" ? "success" : "warning", "Hidrolik Kontrol Hesaplandı", msg);
+    },
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Hidrolik hesap hatası", error.message);
+    },
+  });
+}
+
+export function useProjectMasterAlignment(projectId: string | null) {
+  const backend = useAppStore((state) => state.backend);
+  return useQuery<import("../lib/types").MasterAlignmentStateResponse>({
+    queryKey: ["master-alignment", projectId],
+    queryFn: ({ signal }) => api.getProjectMasterAlignment(projectId!, signal),
+    enabled: Boolean(projectId) && backend === "online",
+    staleTime: 15_000,
+  });
+}
+
+export function useUpdateMasterAlignment() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    import("../lib/types").MasterAlignmentStateResponse,
+    Error,
+    { projectId: string; payload: Record<string, unknown> }
+  >({
+    mutationFn: ({ projectId, payload }) => api.updateProjectMasterAlignment(projectId, payload),
+    onSuccess: (data, vars) => {
+      queryClient.setQueryData(["master-alignment", vars.projectId], data);
+      void queryClient.invalidateQueries({ queryKey: ["project-scene", vars.projectId] });
+      useAppStore.getState().pushToast("success", "Ana Güzergâh Kaydedildi", data.project_name);
+    },
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Ana güzergâh kaydedilemedi", error.message);
+    },
+  });
+}
+
+export function useOptimizeSectioning() {
+  return useMutation<
+    import("../lib/types").SectioningOptimizeResponse,
+    Error,
+    {
+      projectId: string;
+      policy?: Partial<import("../lib/types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    }
+  >({
+    mutationFn: ({ projectId, ...body }) => api.optimizeProjectSectioning(projectId, body),
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Otomatik bölümleme hatası", error.message);
+    },
+  });
+}
+
+export function useEvaluateSectioning() {
+  return useMutation<
+    import("../lib/types").SectioningOptimizeResponse,
+    Error,
+    {
+      projectId: string;
+      split_kps: number[];
+      policy?: Partial<import("../lib/types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    }
+  >({
+    mutationFn: ({ projectId, ...body }) => api.evaluateProjectSectioning(projectId, body),
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Sınır değerlendirme hatası", error.message);
+    },
+  });
+}
+
+export function useCommitSectioning() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    Record<string, unknown>,
+    Error,
+    {
+      projectId: string;
+      split_kps: number[];
+      policy?: Partial<import("../lib/types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    }
+  >({
+    mutationFn: ({ projectId, ...body }) => api.commitProjectSectioning(projectId, body),
+    onSuccess: (_, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ["sessions", vars.projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["hydraulic-audit", vars.projectId] });
+      void queryClient.invalidateQueries({ queryKey: ["project-scene", vars.projectId] });
+      useAppStore
+        .getState()
+        .pushToast(
+          "success",
+          "Test Bölümleri Oluşturuldu",
+          "Bölümler projeye kaydedildi ve hidrolik kontrol otomatik çalıştırıldı.",
+        );
+    },
+    onError: (error) => {
+      useAppStore.getState().pushToast("error", "Bölüm kaydetme hatası", error.message);
+    },
+  });
+}

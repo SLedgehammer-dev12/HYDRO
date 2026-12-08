@@ -2047,10 +2047,17 @@ def _extract_sideways_cad_plan_profile(
     return parsed
 
 
+from hidrostatik_test.services.profile_parsers import (
+    STRUCTURED_PROFILE_EXTENSIONS,
+    parse_structured_profile_file,
+)
+
 _SUPPORTED_CAD_EXTENSIONS = {".dwg", ".dxf"}
 _SUPPORTED_PLAN_PROFILE_EXTENSIONS = (
-    set(SUPPORTED_EXTENSIONS) - set(SPREADSHEET_EXTENSIONS)
-) | _SUPPORTED_CAD_EXTENSIONS
+    (set(SUPPORTED_EXTENSIONS) - set(SPREADSHEET_EXTENSIONS))
+    | _SUPPORTED_CAD_EXTENSIONS
+    | set(STRUCTURED_PROFILE_EXTENSIONS)
+)
 
 
 _SKIP_SURVEY_CLOUD_LAYERS = frozenset(
@@ -2914,6 +2921,16 @@ def _validate_plan_profile_magic_bytes(ext: str, data: bytes) -> None:
         ok = head.startswith(b"BM")
     elif ext == ".webp":
         ok = len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    elif ext in {".xlsx", ".xlsm", ".kmz"}:
+        ok = head.startswith(b"PK\x03\x04")
+    elif ext in {".kml", ".gpx", ".xml"}:
+        stripped = head.lstrip(b"\xef\xbb\xbf \t\r\n")
+        ok = stripped.startswith(b"<")
+    elif ext == ".geojson":
+        stripped = head.lstrip(b"\xef\xbb\xbf \t\r\n")
+        ok = stripped.startswith(b"{")
+    elif ext in {".csv", ".tsv", ".txt", ".ncn"}:
+        ok = len(head) > 0 and b"\x00" not in head[:2048]
     if not ok:
         raise AppError(
             "invalid_file_signature",
@@ -3158,6 +3175,12 @@ def _warn_missing_design_pressure(
 
     parsed["detected_sheet_kind"] = sheet_kind
     parsed["recommended_commit_mode"] = commit_mode
+    pm = parsed.get("pipe_meta") or {}
+    parsed["pipe_meta_missing"] = [
+        k
+        for k in ("outside_diameter_mm", "wall_thickness_mm", "smys_mpa", "design_pressure_bar")
+        if pm.get(k) is None or (isinstance(pm.get(k), (int, float)) and pm.get(k) <= 0)
+    ]
     return parsed
 
 
@@ -3969,6 +3992,34 @@ def scan_plan_profile_staged_file(
         percent=8,
         detail="Dosya doğrulandı",
     )
+
+    if ext in STRUCTURED_PROFILE_EXTENSIONS:
+        try:
+            _emit_scan_progress(
+                progress_callback,
+                stage="structured_parse",
+                percent=35,
+                detail=f"Yapısal profil dosyası okunuyor ({ext})...",
+                engine="profile_parsers",
+            )
+            parsed = parse_structured_profile_file(tmp_path, safe_name)
+            parsed["page_count"] = 1
+            parsed["extraction_method"] = parsed.get("engine", "structured_profile")
+            parsed["detected_sheet_kind"] = "detailed_plan_profile"
+            parsed["recommended_commit_mode"] = "master_alignment_only"
+            _emit_scan_progress(
+                progress_callback,
+                stage="assemble",
+                percent=95,
+                detail="Ana güzergâh noktaları hazırlandı.",
+            )
+            return parsed
+        finally:
+            if unlink_staged:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
     if ext in _SUPPORTED_CAD_EXTENSIONS:
         try:

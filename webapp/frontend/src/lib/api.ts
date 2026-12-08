@@ -1310,4 +1310,125 @@ export const api = {
         signal,
       },
     ),
+
+  /* ---------------------------------------------------------------- */
+  /* Hidrolik Kontrol Denetimi & Profil Bölümleme Stüdyosu            */
+  /* ---------------------------------------------------------------- */
+
+  getProjectMasterAlignment: (projectId: string, signal?: AbortSignal) =>
+    apiFetch<import("./types").MasterAlignmentStateResponse>(
+      `/projects/${encodeURIComponent(projectId)}/master-alignment`,
+      { signal },
+    ),
+
+  updateProjectMasterAlignment: (
+    projectId: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<import("./types").MasterAlignmentStateResponse>(
+      `/projects/${encodeURIComponent(projectId)}/master-alignment`,
+      { method: "PUT", body, signal },
+    ),
+
+  optimizeProjectSectioning: (
+    projectId: string,
+    body: {
+      policy?: Partial<import("./types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<import("./types").SectioningOptimizeResponse>(
+      `/projects/${encodeURIComponent(projectId)}/sectioning/optimize`,
+      { method: "POST", body, signal, timeoutMs: 60_000 },
+    ),
+
+  evaluateProjectSectioning: (
+    projectId: string,
+    body: {
+      split_kps: number[];
+      policy?: Partial<import("./types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<import("./types").SectioningOptimizeResponse>(
+      `/projects/${encodeURIComponent(projectId)}/sectioning/evaluate`,
+      { method: "POST", body, signal },
+    ),
+
+  commitProjectSectioning: (
+    projectId: string,
+    body: {
+      split_kps: number[];
+      policy?: Partial<import("./types").HydraulicAuditPolicy>;
+      alignment_override?: Record<string, unknown>;
+      pipe_override?: Record<string, unknown>;
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<Record<string, unknown>>(
+      `/projects/${encodeURIComponent(projectId)}/sectioning/commit`,
+      { method: "POST", body, signal },
+    ),
+
+  getProjectHydraulicAudit: (projectId: string, signal?: AbortSignal) =>
+    apiFetch<import("./types").HydraulicAuditResponse>(
+      `/projects/${encodeURIComponent(projectId)}/hydraulic-audit`,
+      { signal },
+    ),
+
+  evaluateProjectHydraulicAudit: (
+    projectId: string,
+    body: {
+      policy?: Partial<import("./types").HydraulicAuditPolicy>;
+      pipe_override?: Record<string, unknown>;
+      section_overrides?: Record<string, Record<string, unknown>>;
+      persist?: boolean;
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<import("./types").HydraulicAuditResponse>(
+      `/projects/${encodeURIComponent(projectId)}/hydraulic-audit/evaluate`,
+      { method: "POST", body, signal },
+    ),
+
+  exportHydraulicDetailedPdf: (
+    projectId: string,
+    body: import("./types").HydraulicReportMetaInput,
+    signal?: AbortSignal,
+  ) =>
+    apiDownload(`/projects/${encodeURIComponent(projectId)}/hydraulic-audit/export/pdf`, {
+      method: "POST",
+      body,
+      signal,
+      fallbackFilename: "hidrolik_kontrol_raporu.pdf",
+    }),
+
+  exportHydraulicOverviewPdf: (
+    projectId: string,
+    body: import("./types").HydraulicReportMetaInput,
+    signal?: AbortSignal,
+  ) =>
+    apiDownload(`/projects/${encodeURIComponent(projectId)}/hydraulic-audit/export/overview-pdf`, {
+      method: "POST",
+      body,
+      signal,
+      fallbackFilename: "genel_profil_A3.pdf",
+    }),
+
+  exportHydraulicExcel: (
+    projectId: string,
+    body: import("./types").HydraulicReportMetaInput,
+    signal?: AbortSignal,
+  ) =>
+    apiDownload(`/projects/${encodeURIComponent(projectId)}/hydraulic-audit/export/xlsx`, {
+      method: "POST",
+      body,
+      signal,
+      fallbackFilename: "hidrolik_kontrol_7sekme.xlsx",
+    }),
 };

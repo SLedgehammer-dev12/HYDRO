@@ -33,6 +33,8 @@ import { applyOfflineSnapshot } from "../lib/normalize";
 import { buildReportText, buildSnapshot, downloadJson, downloadText, reportFileName } from "../lib/report";
 import { dateOnly, fmt, nowIso, num, relativeTime } from "../lib/format";
 import { CHECK_DEFINITIONS } from "../lib/constants";
+import { HydraulicAuditPanel } from "../features/projects/HydraulicAuditPanel";
+import { ProfileSectionerPanel } from "../features/projects/ProfileSectionerPanel";
 import type { SnapshotMapping } from "../lib/types";
 
 type Format = "pdf" | "xlsx" | "txt";
@@ -74,7 +76,7 @@ export function ReportsPage() {
   const importDesktopSnapshot = useImportDesktopSnapshot();
 
   const [generatedAt, setGeneratedAt] = useState(() => new Date());
-  const [reportTab, setReportTab] = useState<"export" | "backup">("export");
+  const [reportTab, setReportTab] = useState<"export" | "hydraulic" | "sectioner" | "backup">("export");
   const [busy, setBusy] = useState<Format | null>(null);
   const [includeRawOcr, setIncludeRawOcr] = useState(false);
   const [snapshotBusy, setSnapshotBusy] = useState(false);
@@ -355,6 +357,8 @@ export function ReportsPage() {
         {(
           [
             ["export", "Resmî Rapor & İndir"],
+            ["hydraulic", "Proje Hidrolik Kontrolü & Rapor"],
+            ["sectioner", "Profil & Bölümleme Stüdyosu"],
             ["backup", "Yedekleme & Geçmiş"],
           ] as const
         ).map(([key, label]) => (
@@ -541,6 +545,13 @@ export function ReportsPage() {
             </details>
           </div>
         </div>
+      ) : reportTab === "hydraulic" ? (
+        <HydraulicAuditPanel projectId={projectId} />
+      ) : reportTab === "sectioner" ? (
+        <ProfileSectionerPanel
+          projectId={projectId}
+          onCommitted={() => setReportTab("hydraulic")}
+        />
       ) : (
         <div className="space-y-4">
           <SectionCard

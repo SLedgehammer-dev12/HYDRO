@@ -955,6 +955,7 @@ export interface MasterAlignmentPayload {
     material_grade: string;
     smys_mpa: number | null;
   };
+  pipe_meta_missing?: string[];
   profile_points: MasterAlignmentPointPayload[];
   wt_segments: WallSegmentItem[];
   landmarks: MasterAlignmentLandmarkPayload[];
@@ -985,6 +986,7 @@ export interface PlanProfileCommitResponse {
   } | null;
   items: SessionListItem[];
   project: Project;
+  hydraulic_audit?: HydraulicAuditResponse | null;
 }
 
 export interface PlanProfileScanResponse {
@@ -1006,6 +1008,7 @@ export interface PlanProfileScanResponse {
     material_grade: string;
     smys_mpa: number | null;
   };
+  pipe_meta_missing?: string[];
   profile_points: Array<{
     kp: string;
     station_m: number;
@@ -1678,4 +1681,230 @@ export interface ApprovalRequestItem {
   created_at: string;
   decided_at: string | null;
   consumed_at: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Hydraulic Control Audit & Sectioning Studio                        */
+/* ------------------------------------------------------------------ */
+
+export interface HydraulicAuditPolicy {
+  max_length_m: number;
+  max_volume_m3: number;
+  smys_limit_pct: number;
+  pressure_margin_bar: number;
+  water_temp_c: number;
+  split_on_wt_change: boolean;
+  split_on_class_change: boolean;
+  split_at_stations: boolean;
+  forbid_header_in_crossings: boolean;
+  crossing_buffer_m: number;
+  isolate_crossings_as_pretest: boolean;
+  locked_split_kps: number[];
+  water_source_preference_weight: number;
+  local_smys_check: boolean;
+  penalize_steep_headers: boolean;
+}
+
+export interface HydraulicWtBreakdownItem {
+  start_kp_m: number;
+  end_kp_m: number;
+  length_m: number;
+  wall_thickness_mm: number;
+  od_mm: number;
+  smys_mpa: number;
+  material_grade: string;
+  volume_m3: number;
+  p_100_smys_bar: number;
+}
+
+export interface HydraulicProbeLocation {
+  index: number;
+  kp_m: number;
+  kp_formatted: string;
+  distance_from_start_m: number;
+  role: string;
+  has_soil_probe: boolean;
+  soil_probe_offset_cm: number;
+}
+
+export interface HydraulicSectionResult {
+  section_no: number;
+  section_name: string;
+  session_id: string | null;
+  label: string;
+  start_kp_m: number;
+  end_kp_m: number;
+  start_kp_formatted: string;
+  end_kp_formatted: string;
+  length_m: number;
+  volume_m3: number;
+  start_elevation_m: number;
+  end_elevation_m: number;
+  min_elevation_m: number;
+  min_elevation_kp_m: number;
+  max_elevation_m: number;
+  max_elevation_kp_m: number;
+  governing_class: number;
+  min_test_factor: number;
+  design_pressure_bar: number;
+  p_min_bar: number;
+  hydraulic_span_bar: number;
+  p_max_bar: number;
+  p_start_bar: number;
+  p_end_bar: number;
+  limiting_wt_mm: number;
+  limiting_od_mm: number;
+  limiting_smys_mpa: number;
+  limiting_p_100_smys_bar: number;
+  allowable_p_max_bar: number;
+  smys_utilization_pct: number;
+  hoop_stress_min_mpa: number;
+  hoop_stress_max_mpa: number;
+  within_length_limit: boolean;
+  within_volume_limit: boolean;
+  within_pressure_limit: boolean;
+  feasible: boolean;
+  infeasible_reasons: string[];
+  infeasibility_causes: string[];
+  wt_breakdown: HydraulicWtBreakdownItem[];
+  probes: HydraulicProbeLocation[];
+  nearest_start_water_source: string | null;
+  nearest_end_water_source: string | null;
+  is_pretest_crossing: boolean;
+  features_inside: string[];
+  header_rating_bar: number;
+  vp_m3_per_bar: number;
+  dp_dt_bar_per_c: number;
+  yield_volume_02pct_m3: number;
+  fill_direction: string;
+  air_vent_kps: number[];
+  drain_kps: number[];
+}
+
+export interface HydraulicPlanResult {
+  project_name: string;
+  total_length_m: number;
+  total_volume_m3: number;
+  section_count: number;
+  feasible_all: boolean;
+  split_kps: number[];
+  locked_split_kps: number[];
+  forbidden_intervals: [number, number][];
+  sections: HydraulicSectionResult[];
+  warnings: string[];
+  policy: HydraulicAuditPolicy;
+  net_water_demand_m3: number;
+  cascade_reusable_m3: number;
+}
+
+export interface HydraulicProfileData {
+  project_name: string;
+  od_mm: number;
+  default_wall_thickness_mm: number;
+  smys_mpa: number;
+  material_grade: string;
+  design_pressure_bar: number;
+  default_location_class: number;
+  points: Array<{
+    kp_m: number;
+    ground_elev_m: number;
+    pipe_elev_m?: number | null;
+    plan_x_m?: number | null;
+    plan_z_m?: number | null;
+    source_file?: string;
+    confidence?: number;
+  }>;
+  wt_segments: Array<{
+    start_kp_m: number;
+    end_kp_m: number;
+    wall_thickness_mm: number;
+    od_mm?: number | null;
+    smys_mpa?: number | null;
+    material_grade?: string;
+  }>;
+  class_zones: Array<{
+    start_kp_m: number;
+    end_kp_m: number;
+    location_class: number;
+  }>;
+  features: Array<{
+    kp_start_m: number;
+    kp_end_m: number;
+    name: string;
+    feature_type: string;
+    protection_type?: string;
+    forbid_header?: boolean;
+    force_split?: boolean;
+    isolate_pretest?: boolean;
+  }>;
+  water_sources: Array<{
+    kp_m: number;
+    name: string;
+    has_road_access?: boolean;
+    purpose?: string;
+    notes?: string;
+  }>;
+  horizontal_curves?: Array<{
+    kp_m: number;
+    some_no?: string;
+    to_kp_m?: number | null;
+    tf_kp_m?: number | null;
+    radius_m?: number;
+  }>;
+  min_kp_m: number;
+  max_kp_m: number;
+  distinct_wall_thicknesses: number[];
+  has_multiple_wall_thicknesses: boolean;
+}
+
+export interface HydraulicAuditResponse {
+  status: "ok" | "violations" | "partial" | "incomplete_inputs" | "no_sections";
+  evaluated_at: string;
+  project_id: string;
+  project_name: string;
+  pipe_spec: {
+    project_name?: string;
+    od_mm: number | null;
+    default_wall_thickness_mm: number | null;
+    smys_mpa: number | null;
+    material_grade: string;
+    design_pressure_bar: number | null;
+    default_location_class: number;
+  };
+  pipe_meta_missing: string[];
+  policy: HydraulicAuditPolicy;
+  missing_sections: Array<{
+    session_id: string;
+    section_name: string;
+    missing_fields: string[];
+  }>;
+  profile: HydraulicProfileData | null;
+  plan: HydraulicPlanResult | null;
+}
+
+export interface MasterAlignmentStateResponse {
+  project_id: string;
+  project_name: string;
+  has_master_alignment: boolean;
+  master_alignment: Record<string, unknown>;
+  pipe_meta_missing: string[];
+  sectioning_policy: HydraulicAuditPolicy;
+}
+
+export interface SectioningOptimizeResponse {
+  status: "ok" | "violations" | "incomplete_inputs";
+  missing_fields: string[];
+  profile: HydraulicProfileData | null;
+  plan: HydraulicPlanResult | null;
+}
+
+export interface HydraulicReportMetaInput {
+  contractor_name?: string;
+  client_name?: string;
+  document_title?: string;
+  revision?: string;
+  report_date?: string;
+  policy?: Partial<HydraulicAuditPolicy>;
+  pipe_override?: Record<string, unknown>;
+  section_overrides?: Record<string, Record<string, unknown>>;
 }

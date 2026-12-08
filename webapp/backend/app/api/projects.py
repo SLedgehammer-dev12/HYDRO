@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -16,6 +17,7 @@ from ..core.rate_limit import enforce_rate_limit
 from ..core.timeutil import json_safe
 from ..db import get_db
 from ..services import dossier as dossier_service
+from ..services import hydraulic_audit as hydraulic_audit_service
 from ..services import plan_profile as plan_profile_service
 from ..services import project_archive as project_archive_service
 from ..services import project_data as project_data_service
@@ -311,6 +313,19 @@ def commit_plan_profile(
         master_alignment=master_dict,
     )
     result["master_alignment_saved"] = bool(master_dict)
+    try:
+        if (result.get("created_count", 0) + result.get("updated_count", 0)) > 0:
+            result["hydraulic_audit"] = hydraulic_audit_service.run_project_hydraulic_audit(
+                db,
+                project,
+                workspace.hash,
+                persist=True,
+                commit=True,
+            )
+        else:
+            result["hydraulic_audit"] = None
+    except Exception:
+        result["hydraulic_audit"] = None
     result["project"] = project_service.serialize_project(
         project, project_service.section_count(db, project.id)
     )
@@ -330,6 +345,20 @@ def create_sections_batch(
         project_id=project_id,
         drafts=[item.model_dump() for item in payload.sections],
     )
+    try:
+        if (result.get("created_count", 0) + result.get("updated_count", 0)) > 0:
+            project = project_service.get_project(db, project_id, workspace.hash)
+            result["hydraulic_audit"] = hydraulic_audit_service.run_project_hydraulic_audit(
+                db,
+                project,
+                workspace.hash,
+                persist=True,
+                commit=True,
+            )
+        else:
+            result["hydraulic_audit"] = None
+    except Exception:
+        result["hydraulic_audit"] = None
     return json_safe(result)
 
 
@@ -437,6 +466,219 @@ def export_project_archive(
         media_type="application/zip",
         filename=download_name,
         background=BackgroundTask(_unlink_temp_archive, zip_path),
+    )
+
+
+@router.get("/{project_id}/master-alignment")
+def get_master_alignment(
+    project_id: str,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(hydraulic_audit_service.get_project_master_alignment(project))
+
+
+@router.put("/{project_id}/master-alignment")
+def update_master_alignment(
+    project_id: str,
+    payload: schemas.MasterAlignmentUpdateRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(
+        hydraulic_audit_service.update_project_master_alignment(
+            db,
+            project,
+            workspace.hash,
+            payload.model_dump(),
+        )
+    )
+
+
+@router.post("/{project_id}/sectioning/optimize")
+def optimize_project_sectioning(
+    project_id: str,
+    payload: schemas.SectioningOptimizeRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(
+        hydraulic_audit_service.optimize_project_sectioning(
+            project,
+            alignment_override=payload.alignment_override,
+            pipe_override=payload.pipe_override,
+            policy_dict=payload.policy.model_dump() if payload.policy else None,
+        )
+    )
+
+
+@router.post("/{project_id}/sectioning/evaluate")
+def evaluate_project_sectioning(
+    project_id: str,
+    payload: schemas.SectioningEvaluateRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(
+        hydraulic_audit_service.evaluate_project_custom_splits(
+            project,
+            payload.split_kps,
+            alignment_override=payload.alignment_override,
+            pipe_override=payload.pipe_override,
+            policy_dict=payload.policy.model_dump() if payload.policy else None,
+        )
+    )
+
+
+@router.post("/{project_id}/sectioning/commit", status_code=201)
+def commit_project_sectioning(
+    project_id: str,
+    payload: schemas.SectioningEvaluateRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(
+        hydraulic_audit_service.commit_sectioning_plan(
+            db,
+            project,
+            workspace.hash,
+            split_kps=payload.split_kps,
+            alignment_override=payload.alignment_override,
+            pipe_override=payload.pipe_override,
+            policy_dict=payload.policy.model_dump() if payload.policy else None,
+        )
+    )
+
+
+@router.get("/{project_id}/hydraulic-audit")
+def get_project_hydraulic_audit(
+    project_id: str,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(hydraulic_audit_service.get_project_hydraulic_audit(db, project, workspace.hash))
+
+
+@router.post("/{project_id}/hydraulic-audit/evaluate")
+def evaluate_project_hydraulic_audit(
+    project_id: str,
+    payload: schemas.HydraulicAuditEvaluateRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> dict:
+    project = project_service.get_project(db, project_id, workspace.hash)
+    return json_safe(
+        hydraulic_audit_service.run_project_hydraulic_audit(
+            db,
+            project,
+            workspace.hash,
+            policy_dict=payload.policy.model_dump() if payload.policy else None,
+            pipe_override=payload.pipe_override,
+            section_overrides=payload.section_overrides,
+            persist=payload.persist,
+            commit=True,
+        )
+    )
+
+
+def _resolve_audit_for_export(
+    db: OrmSession,
+    project_id: str,
+    workspace_hash: str,
+    payload: schemas.HydraulicReportExportRequest,
+) -> tuple[Any, dict[str, Any], dict[str, str]]:
+    from ..core.errors import validation_error
+
+    project = project_service.get_project(db, project_id, workspace_hash)
+    if payload.policy or payload.pipe_override or payload.section_overrides:
+        audit_res = hydraulic_audit_service.run_project_hydraulic_audit(
+            db,
+            project,
+            workspace_hash,
+            policy_dict=payload.policy.model_dump() if payload.policy else None,
+            pipe_override=payload.pipe_override,
+            section_overrides=payload.section_overrides,
+            persist=True,
+            commit=True,
+        )
+    else:
+        audit_res = hydraulic_audit_service.get_project_hydraulic_audit(db, project, workspace_hash)
+
+    if not audit_res.get("plan") or not audit_res.get("profile"):
+        raise validation_error(
+            "Hidrolik rapor üretmek için geçerli test bölümleri ve boru/kot verileri gereklidir.",
+            field="hydraulic_audit",
+        )
+    meta = {
+        "contractor_name": payload.contractor_name or project.contractor or "",
+        "client_name": payload.client_name or project.client or "BOTAŞ",
+        "document_title": payload.document_title or "HİDROSTATİK TEST HİDROLİK KONTROL RAPORU",
+        "revision": payload.revision or "Rev.0",
+        "report_date": payload.report_date or "",
+    }
+    return project, audit_res, meta
+
+
+@router.post("/{project_id}/hydraulic-audit/export/pdf")
+def export_hydraulic_detailed_pdf(
+    project_id: str,
+    payload: schemas.HydraulicReportExportRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> Response:
+    from hidrostatik_test.services.hydraulic_report_export import build_detailed_hydraulic_pdf_bytes
+
+    project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
+    pdf_bytes = build_detailed_hydraulic_pdf_bytes(audit_res["profile"], audit_res["plan"], meta)
+    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}_hidrolik_rapor.pdf"'},
+    )
+
+
+@router.post("/{project_id}/hydraulic-audit/export/overview-pdf")
+def export_hydraulic_overview_pdf(
+    project_id: str,
+    payload: schemas.HydraulicReportExportRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> Response:
+    from hidrostatik_test.services.hydraulic_report_export import build_overview_pdf_bytes
+
+    project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
+    pdf_bytes = build_overview_pdf_bytes(audit_res["profile"], audit_res["plan"], meta)
+    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}_genel_profil_A3.pdf"'},
+    )
+
+
+@router.post("/{project_id}/hydraulic-audit/export/xlsx")
+def export_hydraulic_excel(
+    project_id: str,
+    payload: schemas.HydraulicReportExportRequest,
+    db: OrmSession = Depends(get_db),
+    workspace: Workspace = Depends(get_workspace),
+) -> Response:
+    from hidrostatik_test.services.hydraulic_report_export import build_hydraulic_excel_bytes
+
+    project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
+    xlsx_bytes = build_hydraulic_excel_bytes(audit_res["profile"], audit_res["plan"], meta)
+    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{safe_slug}_hidrolik_kontrol.xlsx"'},
     )
 
 
