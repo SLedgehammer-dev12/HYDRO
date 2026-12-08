@@ -118,6 +118,8 @@ binaries = []
 
 hiddenimports = [
     'CoolProp.CoolProp',
+    'numpy._core._multiarray_umath',
+    'numpy._core._multiarray_tests',
     'numpy.core._multiarray_umath',
     'numpy.core._multiarray_tests',
     'numpy.core._umath_tests',
@@ -166,7 +168,9 @@ _SUBMODULE_PACKAGES = [
 ]
 
 if sys.platform == 'darwin':
-    _SUBMODULE_PACKAGES.extend(['ocrmac', 'objc', 'Foundation', 'Vision', 'Quartz', 'AppKit'])
+    _SUBMODULE_PACKAGES.extend(
+        ['ocrmac', 'objc', 'Foundation', 'CoreFoundation', 'Vision', 'Quartz', 'AppKit']
+    )
 
 for _pkg in _SUBMODULE_PACKAGES:
     hiddenimports.extend(_safe_collect_submodules(_pkg))

@@ -1921,10 +1921,10 @@ def _iter_rendered_pdf_pages_with_quartz(
             continue
         rect = Quartz.CGPDFPageGetBoxRect(page, Quartz.kCGPDFCropBox)
         page_rot = int(Quartz.CGPDFPageGetRotationAngle(page) or 0) % 360
-        bw = rect.size.height * scale if page_rot in {90, 270} else rect.size.width * scale
-        bh = rect.size.width * scale if page_rot in {90, 270} else rect.size.height * scale
-        width = max(1, int(round(bw)))
-        height = max(1, int(round(bh)))
+        target_w_pt = rect.size.height if page_rot in {90, 270} else rect.size.width
+        target_h_pt = rect.size.width if page_rot in {90, 270} else rect.size.height
+        width = max(1, int(round(target_w_pt * scale)))
+        height = max(1, int(round(target_h_pt * scale)))
 
         ctx = Quartz.CGBitmapContextCreate(
             None,
@@ -1939,10 +1939,12 @@ def _iter_rendered_pdf_pages_with_quartz(
             raise ReportOcrError("Quartz bitmap baglami olusturulamadi.", ERROR_CORRUPT_DOCUMENT)
         Quartz.CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0)
         Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, width, height))
+        # CGPDFPageGetDrawingTransform never upscales above 72 DPI; scale the CTM first.
+        Quartz.CGContextScaleCTM(ctx, scale, scale)
         tx = Quartz.CGPDFPageGetDrawingTransform(
             page,
             Quartz.kCGPDFCropBox,
-            Quartz.CGRectMake(0, 0, width, height),
+            Quartz.CGRectMake(0, 0, target_w_pt, target_h_pt),
             0,
             True,
         )

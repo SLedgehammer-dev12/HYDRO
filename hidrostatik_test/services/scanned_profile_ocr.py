@@ -478,6 +478,112 @@ def _get_rapid_ocr_engine() -> Any:
     return _RAPID_OCR_ENGINE
 
 
+def _run_windows_winrt_tokens(
+    pil_img: Image.Image, *, offset_x: float = 0.0, offset_y: float = 0.0
+) -> list[OcrToken]:
+    """Run Windows 10/11 WinRT ``Windows.Media.Ocr`` and return positioned ``OcrToken`` items."""
+    import importlib
+
+    from hidrostatik_test.services import report_ocr as _report_ocr
+
+    ocr_mod = importlib.import_module("winrt.windows.media.ocr")
+    glob_mod = importlib.import_module("winrt.windows.globalization")
+    img_mod = importlib.import_module("winrt.windows.graphics.imaging")
+    streams_mod = importlib.import_module("winrt.windows.storage.streams")
+
+    rgb = pil_img.convert("RGB")
+    orig_w, orig_h = rgb.size
+    max_dim = 2600
+    raw_limit = getattr(ocr_mod.OcrEngine, "max_image_dimension", None)
+    if isinstance(raw_limit, int) and raw_limit > 0:
+        max_dim = raw_limit
+    scale = 1.0
+    if max(orig_w, orig_h) > max_dim:
+        scale = float(max_dim) / float(max(orig_w, orig_h))
+        rgb = rgb.resize(
+            (max(1, int(round(orig_w * scale))), max(1, int(round(orig_h * scale)))),
+            _pil_lanczos(),
+        )
+    scaled_w, scaled_h = rgb.size
+
+    png_buf = io.BytesIO()
+    rgb.save(png_buf, format="PNG")
+    png_bytes = png_buf.getvalue()
+    if not png_bytes:
+        return []
+
+    async def _recognize() -> list[list[tuple[str, float, float, float, float]]]:
+        stream = streams_mod.InMemoryRandomAccessStream()
+        writer = None
+        bitmap = None
+        try:
+            writer = streams_mod.DataWriter(stream)
+            writer.write_bytes(png_bytes)
+            await writer.store_async()
+            await writer.flush_async()
+            writer.detach_stream()
+            stream.seek(0)
+
+            decoder = await img_mod.BitmapDecoder.create_async(stream)
+            bitmap = await decoder.get_software_bitmap_async()
+            engine = None
+            for tag in ("tr-TR", "tr", "en-US"):
+                try:
+                    lang = glob_mod.Language(tag)
+                    if ocr_mod.OcrEngine.is_language_supported(lang):
+                        engine = ocr_mod.OcrEngine.try_create_from_language(lang)
+                        if engine is not None:
+                            break
+                except Exception:
+                    continue
+            if engine is None:
+                engine = ocr_mod.OcrEngine.try_create_from_user_profile_languages()
+            if engine is None:
+                return []
+
+            result = await engine.recognize_async(bitmap)
+            lines_words: list[list[tuple[str, float, float, float, float]]] = []
+            for line in getattr(result, "lines", []) or []:
+                words_out: list[tuple[str, float, float, float, float]] = []
+                for wd in getattr(line, "words", []) or []:
+                    wtxt = str(getattr(wd, "text", "") or "").strip()
+                    rect = getattr(wd, "bounding_rect", None)
+                    if not wtxt or rect is None:
+                        continue
+                    words_out.append(
+                        (
+                            wtxt,
+                            float(getattr(rect, "x", 0.0)),
+                            float(getattr(rect, "y", 0.0)),
+                            max(0.0, float(getattr(rect, "width", 0.0))),
+                            max(0.0, float(getattr(rect, "height", 0.0))),
+                        )
+                    )
+                if words_out:
+                    lines_words.append(words_out)
+            return lines_words
+        finally:
+            for obj in (bitmap, writer, stream):
+                if obj is not None:
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
+
+    lines_words = _report_ocr._run_winrt_coro(_recognize, timeout=45.0)
+    vision_blocks = _report_ocr._windows_ocr_words_to_vision_blocks(
+        lines_words, img_w=scaled_w, img_h=scaled_h
+    )
+    tokens: list[OcrToken] = []
+    for txt, conf, (bx, by_bot, bw, bh) in vision_blocks:
+        x0 = offset_x + bx * orig_w
+        x1 = offset_x + (bx + bw) * orig_w
+        y0 = offset_y + (1.0 - (by_bot + bh)) * orig_h
+        y1 = offset_y + (1.0 - by_bot) * orig_h
+        tokens.append(OcrToken(text=txt, confidence=conf, x0=x0, y0=y0, x1=x1, y1=y1))
+    return tokens
+
+
 def _run_tokens_single_image(
     pil_img: Image.Image, tmp_dir: Path, offset_x: float = 0.0, offset_y: float = 0.0
 ) -> tuple[list[OcrToken], str, str | None]:
@@ -491,9 +597,12 @@ def _run_tokens_single_image(
         try:
             from ocrmac import ocrmac
 
-            annotations = ocrmac.OCR(
-                str(tmp_img), language_preference=["tr-TR", "en-US"]
-            ).recognize()
+            try:
+                annotations = ocrmac.OCR(
+                    str(tmp_img), language_preference=["tr-TR", "en-US"]
+                ).recognize()
+            except ValueError:
+                annotations = ocrmac.OCR(str(tmp_img)).recognize()
             tokens: list[OcrToken] = []
             for item in annotations or []:
                 if not item or not item[0]:
@@ -549,6 +658,13 @@ def _run_tokens_single_image(
                 return (tokens, "rapidocr", None)
         except Exception as exc:
             errors.append(f"rapidocr: {exc}")
+
+        try:
+            win_tokens = _run_windows_winrt_tokens(pil_img, offset_x=offset_x, offset_y=offset_y)
+            if win_tokens:
+                return (win_tokens, "windows_ocr", None)
+        except Exception as exc:
+            errors.append(f"windows_ocr: {exc}")
 
     try:
         import pytesseract
@@ -939,8 +1055,8 @@ def _score_orientation(tokens: Sequence[OcrToken], width: int, height: int) -> f
             score += 3.5 if horiz else 0.5
         if KP_PATTERN.search(txt) or _WT_MM_RE.search(txt):
             score += 2.0 if horiz else 0.3
-        if any(k in up for k in ("SECTION", "HIDROSTATIK", "HMAX", "HS:")):
-            top_hits += 1 if tok.cy < 0.55 * height else -1
+        if any(k in up for k in ("HMAX", "HMIN", "HS:", "HE:")):
+            top_hits += 1 if tok.cy < 0.65 * height else -1
         if any(k in up for k in ("DWG BORU", "BOTAS", "SETYOL", "YATAY", "EGIK", "ARAZI", "ZEMIN")):
             bottom_hits += 1 if tok.cy > 0.55 * height else -1
     score += 4.0 * max(-2, min(4, top_hits + bottom_hits))
@@ -1565,7 +1681,7 @@ def _iter_pdf_page_images(
 
     try:
         import fitz
-    except ImportError:
+    except Exception:
         fitz = None
 
     if fitz is not None:
@@ -1597,43 +1713,79 @@ def _iter_pdf_page_images(
                         yield pno, _prepare_rgb_frame(raw_im)
         return
 
-    import pypdfium2 as pdfium
-
-    pdf_doc = pdfium.PdfDocument(str(pdf_path))
+    pdfium: Any = None
     try:
-        for pno in range(min(len(pdf_doc), max_pages)):
-            page = pdf_doc[pno]
+        import importlib
+
+        pdfium = importlib.import_module("pypdfium2")
+    except Exception:
+        pdfium = None
+
+    if pdfium is not None:
+        try:
+            pdf_doc = pdfium.PdfDocument(str(pdf_path))
+        except Exception:
+            pdf_doc = None
+        if pdf_doc is not None:
             try:
-                pw, ph = page.get_size()
-                scale = dpi / 72.0
-                if band_crop is not None:
-                    rx0, ry0, rx1, ry1 = band_crop
-                    est_px = max(
-                        1.0,
-                        (pw * (rx1 - rx0) * scale) * (ph * (ry1 - ry0) * scale),
-                    )
-                    if est_px > 45_000_000:
-                        scale = max(160.0 / 72.0, scale * math.sqrt(45_000_000.0 / est_px))
-                bitmap = page.render(scale=scale)
-                pil_raw = bitmap.to_pil()
+                for pno in range(min(len(pdf_doc), max_pages)):
+                    page = pdf_doc[pno]
+                    try:
+                        pw, ph = page.get_size()
+                        scale = dpi / 72.0
+                        if band_crop is not None:
+                            rx0, ry0, rx1, ry1 = band_crop
+                            est_px = max(
+                                1.0,
+                                (pw * (rx1 - rx0) * scale) * (ph * (ry1 - ry0) * scale),
+                            )
+                            if est_px > 45_000_000:
+                                scale = max(160.0 / 72.0, scale * math.sqrt(45_000_000.0 / est_px))
+                        bitmap = page.render(scale=scale)
+                        try:
+                            pdfium_pil = bitmap.to_pil().copy()
+                        finally:
+                            bitmap.close()
+                    finally:
+                        page.close()
+                    if band_crop is not None:
+                        rx0, ry0, rx1, ry1 = band_crop
+                        bw, bh = pdfium_pil.size
+                        cropped = pdfium_pil.crop(
+                            (
+                                max(0, int(bw * rx0)),
+                                max(0, int(bh * ry0)),
+                                min(bw, int(bw * rx1)),
+                                min(bh, int(bh * ry1)),
+                            )
+                        )
+                        yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
+                    else:
+                        yield pno, _prepare_rgb_frame(pdfium_pil)
             finally:
-                page.close()
-            if band_crop is not None:
-                rx0, ry0, rx1, ry1 = band_crop
-                bw, bh = pil_raw.size
-                cropped = pil_raw.crop(
-                    (
-                        max(0, int(bw * rx0)),
-                        max(0, int(bh * ry0)),
-                        min(bw, int(bw * rx1)),
-                        min(bh, int(bh * ry1)),
-                    )
+                pdf_doc.close()
+            return
+
+    # Fallback: use report_ocr's native OS PDF renderers (macOS Quartz / Windows WinRT PDF)
+    from hidrostatik_test.services import report_ocr as _report_ocr
+
+    for pno, pil_raw in enumerate(
+        _report_ocr._iter_rendered_pdf_pages(pdf_path, start_page=0, max_pages=max_pages, dpi=dpi)
+    ):
+        if band_crop is not None:
+            rx0, ry0, rx1, ry1 = band_crop
+            bw, bh = pil_raw.size
+            cropped = pil_raw.crop(
+                (
+                    max(0, int(bw * rx0)),
+                    max(0, int(bh * ry0)),
+                    min(bw, int(bw * rx1)),
+                    min(bh, int(bh * ry1)),
                 )
-                yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
-            else:
-                yield pno, _prepare_rgb_frame(pil_raw)
-    finally:
-        pdf_doc.close()
+            )
+            yield pno, ImageOps.autocontrast(cropped.convert("RGB"), cutoff=1)
+        else:
+            yield pno, _prepare_rgb_frame(pil_raw)
 
 
 def parse_scanned_profile_band_pdf(
@@ -1699,12 +1851,12 @@ def is_hydrotest_section_profile(tokens: Sequence[OcrToken]) -> bool:
     joined = "\n".join(t.text for t in tokens)
     up = _ascii_upper(joined)
     has_banner = bool(
-        re.search(r"HIDROSTATIK\s+TEST\s+AKTIVITESI\s+PROFILI", up)
-        or (re.search(r"\bSECTION\s*\d+\b", up) and "DWG BORU" in up)
+        re.search(r"HIDROSTATIK\s+TEST\s+(?:AKTIVITESI\s+)?PROFILI", up)
+        or (re.search(r"\bSECTION\s*[-:#]?\s*\d+\b", up) and "DWG BORU" in up)
     )
     callout_hits = len(_CALLOUT_ELEV_RE.findall(joined))
-    has_em = bool(re.search(r"(?i)\bEM\s*[:;.]?\s*-?\d+\+\d+", joined))
-    has_ym = bool(re.search(r"(?i)\bYM\s*[:;.]?\s*-?\d+\+\d+", joined))
+    has_em = bool(_EM_KP_RE.search(joined))
+    has_ym = bool(_YM_KP_RE.search(joined))
     signals = int(has_banner) + int(callout_hits >= 1) + int(has_em and has_ym)
     return signals >= 2
 
@@ -1889,13 +2041,14 @@ def _clean_wt_length_tokens(
             val = parse_number(re.sub(r"\s+", "", m_wt.group(1)))
             if val is not None and 2.5 <= val <= 45.0:
                 wt_cands.append((round(val, 2), tok.cx, tok.cy, tok.confidence + 1.0))
-        if "+" not in txt and "mm" not in txt.lower():
-            if m_len := _LEN_M_RE.search(txt):
+        len_txt = _WT_MM_RE.sub(" ", txt) if "mm" in txt.lower() else txt
+        if "+" not in len_txt:
+            if m_len := _LEN_M_RE.search(len_txt):
                 val = parse_number(re.sub(r"\s+", "", m_len.group(1)))
                 if val is not None and 0.5 <= val <= 25_000.0:
-                    bonus = 0.0 if txt.lstrip().startswith((",", ".")) else 1.0
+                    bonus = 0.0 if len_txt.lstrip().startswith((",", ".")) else 1.0
                     len_cands.append((round(val, 2), tok.cx, tok.cy, tok.confidence + bonus))
-            elif m_sp := _LEN_SPACE_M_RE.search(txt):
+            elif m_sp := _LEN_SPACE_M_RE.search(len_txt):
                 val = parse_number(f"{m_sp.group(1)}.{m_sp.group(2)}")
                 if val is not None and 0.5 <= val <= 25_000.0:
                     len_cands.append((round(val, 2), tok.cx, tok.cy, tok.confidence + 0.6))

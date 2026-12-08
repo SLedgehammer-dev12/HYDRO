@@ -213,3 +213,56 @@ def test_hybrid_project_scene_keeps_master_alignment_and_overlays_sections(clien
     assert cov_full["start_kp_matched"] is True
     assert cov_full["end_kp_matched"] is True
     assert cov_full["complete"] is True
+
+
+@pytest.mark.parametrize("mode", ["auto", "hydrotest_section_profile"])
+def test_multipage_hydrotest_text_fallback_preserves_all_sections(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """When scanned_profile_ocr returns None, per-page OCR text must still yield all 11 sections."""
+    from types import SimpleNamespace
+
+    section_specs = [
+        (13, "31+138,40", "33+773,76", "2.037,330", "2.104,516", "1.941,930", "5,20 mm"),
+        (14, "33+773,76", "34+499,04", "1.941,930", "2.150,230", "1.941,930", "5,20 mm"),
+        (15, "34+499,04", "36+218,29", "2.150,230", "2.275,052", "2.065,050", "5,20 mm"),
+        (16, "36+218,29", "37+177,85", "2.065,050", "2.065,216", "1.855,220", "5,20 mm"),
+        (17, "37+177,85", "37+881,80", "1.855,220", "1.855,220", "1.725,376", "6,40 mm"),
+    ]
+    fake_pages = [
+        SimpleNamespace(
+            page_number=idx + 1,
+            source="ocr",
+            text=(
+                f"HİZAN İLÇESİ DOĞAL GAZ BORU HATLARI YAPIM İŞİ PROJESİ\n"
+                f"EM: {skp} & EM: {ekp}\n"
+                f"HİDROSTATİK TEST AKTİVİTESİ PROFİLİ\n"
+                f"SECTION {sec_no}\n"
+                f"Hs: {hs}\nHmax: {hmax}\nHmin: {hmin}\n"
+                f"{wt}\n"
+                f"BOTAŞ SETYOL DWG BORU PROFİLİ\n"
+            ),
+        )
+        for idx, (sec_no, skp, ekp, hs, hmax, hmin, wt) in enumerate(section_specs)
+    ]
+
+    monkeypatch.setattr(pp, "_extract_pdf_text_fitz", lambda _p: None)
+    monkeypatch.setattr(pp, "_extract_sideways_cad_plan_profile", lambda *a, **kw: None)
+    monkeypatch.setattr(pp, "_extract_cad_plan_profile", lambda *a, **kw: None)
+    monkeypatch.setattr(pp, "_try_scanned_profile_fallback", lambda *a, **kw: None)
+    monkeypatch.setattr(pp, "_DEFAULT_EXTRACT_TEXT", lambda _p: fake_pages)
+    monkeypatch.setattr(pp, "extract_text", lambda _p: fake_pages)
+
+    res = pp.scan_plan_profile_upload(
+        file_name="scan_hizan_sections.pdf",
+        stream=io.BytesIO(b"%PDF-1.4\n%%EOF"),
+        profile_mode=mode,
+    )
+    assert res["detected_sheet_kind"] == "hydrotest_section_profile"
+    assert res["strategy"] == "explicit"
+    drafts = res["draft_sections"]
+    assert len(drafts) == len(section_specs)
+    assert [d["section_no"] for d in drafts] == [f"BÖLÜM {s[0]}" for s in section_specs]
+    assert drafts[0]["start_m"] == pytest.approx(31138.4, abs=0.2)
+    assert drafts[0]["end_m"] == pytest.approx(33773.76, abs=0.2)
+    assert drafts[-1]["end_m"] == pytest.approx(37881.8, abs=0.2)

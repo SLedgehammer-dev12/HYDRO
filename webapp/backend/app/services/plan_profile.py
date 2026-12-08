@@ -3290,8 +3290,167 @@ def _try_scanned_profile_fallback(
                 extraction_method="ocr-profile-band",
             )
     except Exception as exc:
-        logger.debug("Scanned profile OCR fallback failed for %s: %s", safe_name, exc)
+        logger.warning(
+            "Scanned profile OCR fallback failed for %s: %s",
+            safe_name,
+            exc,
+            exc_info=True,
+        )
     return None
+
+
+def _parse_multipage_hydrotest_text_pages(
+    page_texts: Sequence[str],
+    *,
+    base_parsed: dict[str, Any],
+    max_section_length_m: float,
+    file_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover per-page hydrotest sections when multi-page OCR text was flattened."""
+    if len(page_texts) < 2:
+        return None
+
+    spans: list[tuple[str, float, float]] = []
+    per_page_wt: dict[tuple[str, float, float], float] = {}
+    profile_points: list[tuple[float, float]] = []
+    stations: set[float] = set()
+    hydro_page_hits = 0
+
+    for idx, raw_page in enumerate(page_texts, start=1):
+        txt = raw_page or ""
+        if not txt.strip():
+            continue
+        up = scanned_profile_ocr._ascii_upper(txt)
+        is_hydro_page = bool(
+            _HYDRO_TITLE_RE.search(up)
+            or scanned_profile_ocr._SECTION_NUM_RE.search(up)
+            or (_HYDRO_EM_YM_RE.search(txt) and _HYDRO_CALLOUT_ELEV_RE.search(txt))
+        )
+        if not is_hydro_page:
+            continue
+        hydro_page_hits += 1
+
+        # 1) Section label
+        sec_lbl: str | None = None
+        m_sec = scanned_profile_ocr._SECTION_NUM_RE.search(txt)
+        if m_sec:
+            sec_lbl = f"BÖLÜM {m_sec.group(1)}"
+        else:
+            m_bol = re.search(r"(?i)\bB[ÖO]L[ÜU]M\s*[-:#]?\s*(\d+)\b", txt)
+            if m_bol:
+                sec_lbl = f"BÖLÜM {m_bol.group(1)}"
+
+        # 2) Start / End KP (prefer explicit EM: X & EM: Y range, then EM: KPs, then general KPs)
+        s_val: float | None = None
+        e_val: float | None = None
+        m_range = scanned_profile_ocr._TITLE_EM_RANGE_RE.search(txt)
+        if m_range:
+            k1 = scanned_profile_ocr.parse_kp_to_m(m_range.group(1))
+            k2 = scanned_profile_ocr.parse_kp_to_m(m_range.group(2))
+            if k1 is not None and k2 is not None and abs(k2 - k1) >= 1.0:
+                s_val, e_val = (min(k1, k2), max(k1, k2))
+
+        if s_val is None or e_val is None:
+            em_vals = [
+                v
+                for m in scanned_profile_ocr._EM_KP_RE.finditer(txt)
+                if (v := scanned_profile_ocr._clean_kp_token(m.group(1))) is not None
+            ]
+            if len(em_vals) >= 2:
+                lo, hi = min(em_vals), max(em_vals)
+                if 1.0 <= (hi - lo) <= 20_000.0:
+                    s_val, e_val = lo, hi
+
+        if (s_val is None or e_val is None) and is_hydro_page:
+            kp_vals = [
+                v
+                for m in scanned_profile_ocr.KP_PATTERN.finditer(txt)
+                if (v := scanned_profile_ocr.parse_kp_to_m(m.group(0))) is not None
+            ]
+            if len(kp_vals) >= 2:
+                lo, hi = min(kp_vals), max(kp_vals)
+                if 1.0 <= (hi - lo) <= 20_000.0:
+                    s_val, e_val = lo, hi
+
+        if s_val is None or e_val is None or (e_val - s_val) > 20_000.0:
+            continue
+
+        final_lbl = (
+            dossier_service.normalize_section_no(sec_lbl) if sec_lbl else f"BÖLÜM {idx}"
+        ) or f"BÖLÜM {idx}"
+        span_key = (final_lbl, round(s_val, 2), round(e_val, 2))
+        spans.append(span_key)
+        stations.add(span_key[1])
+        stations.add(span_key[2])
+
+        # 3) Extract Hs/He/Hmax/Hmin elevations for rough profile points
+        elev_map: dict[str, float] = {}
+        for m_el in scanned_profile_ocr._CALLOUT_ELEV_RE.finditer(txt):
+            key = re.sub(r"\s+", "", m_el.group(1).lower())
+            val = scanned_profile_ocr._parse_elev_value(m_el.group(2))
+            if val is not None:
+                elev_map[key] = val
+        hs_val = next((v for k, v in elev_map.items() if "hs" in k), None)
+        he_val = next((v for k, v in elev_map.items() if "he" in k), None)
+        hmax_val = next((v for k, v in elev_map.items() if "hmax" in k), None)
+        hmin_val = next((v for k, v in elev_map.items() if "hmin" in k), None)
+        mid_kp = round(0.5 * (span_key[1] + span_key[2]), 2)
+        if hs_val is not None:
+            profile_points.append((span_key[1], hs_val))
+        if hmax_val is not None:
+            profile_points.append((mid_kp, hmax_val))
+        if hmin_val is not None and hmin_val != hmax_val:
+            profile_points.append(
+                (round(span_key[1] + 0.6 * (span_key[2] - span_key[1]), 2), hmin_val)
+            )
+        if he_val is not None:
+            profile_points.append((span_key[2], he_val))
+
+        # 4) Extract page wall thickness (mm)
+        wt_vals = [
+            v
+            for m_wt in scanned_profile_ocr._WT_MM_RE.finditer(txt)
+            if (v := scanned_profile_ocr.parse_number(re.sub(r"\s+", "", m_wt.group(1))))
+            is not None
+            and 2.5 <= v <= 45.0
+        ]
+        if wt_vals:
+            per_page_wt[span_key] = round(min(wt_vals), 2)
+
+    if len(spans) < 2 or hydro_page_hits < 2:
+        return None
+
+    spans.sort(key=lambda item: item[1])
+    profile_points.sort(key=lambda pt: pt[0])
+    sorted_stations = sorted(stations)
+    pipe_meta = dict(base_parsed.get("pipe_meta") or {})
+    wt_fallback = pipe_meta.get("wall_thickness_mm") or (
+        min(per_page_wt.values()) if per_page_wt else None
+    )
+
+    resp = _assemble_scan_response(
+        strategy="explicit",
+        spans=spans,
+        sorted_stations=sorted_stations,
+        profile_points=profile_points,
+        max_len=max(500.0, float(max_section_length_m or 12_000.0)),
+        outside_diameter_mm=pipe_meta.get("outside_diameter_mm"),
+        wall_thickness_mm=wt_fallback,
+        design_pressure_bar=pipe_meta.get("design_pressure_bar"),
+        material_grade=str(pipe_meta.get("material_grade") or ""),
+        smys_mpa=pipe_meta.get("smys_mpa"),
+        warnings=[],
+    )
+    for ds, sp_key in zip(resp.get("draft_sections") or [], spans):
+        if sp_key in per_page_wt:
+            ds["wall_thickness_mm"] = per_page_wt[sp_key]
+    if base_parsed.get("detected_project_name"):
+        resp["detected_project_name"] = base_parsed["detected_project_name"]
+    elif file_name:
+        resp["detected_project_name"] = dossier_service.extract_project_name_from_text(
+            "\n".join(page_texts), max_lines=None
+        )
+    return resp
 
 
 def _build_vector_band_response(
@@ -3725,8 +3884,25 @@ def scan_plan_profile_upload(
         parsed = scanned_parsed
         extraction_method = str(scanned_parsed.get("extraction_method") or "ocr-profile-band")
     else:
-        parsed = text_parsed
-        extraction_method = default_source
+        page_texts = fitz_pages if fitz_pages is not None else [page.text for page in pages]
+        per_page_hydro = (
+            _parse_multipage_hydrotest_text_pages(
+                page_texts,
+                base_parsed=text_parsed,
+                max_section_length_m=max_section_length_m,
+                file_name=safe_name,
+            )
+            if safe_mode != "detailed_plan_profile"
+            and len(page_texts) >= 2
+            and text_parsed.get("strategy") != "explicit"
+            else None
+        )
+        if per_page_hydro is not None:
+            parsed = per_page_hydro
+            extraction_method = f"{default_source}-multipage-hydrotest"
+        else:
+            parsed = text_parsed
+            extraction_method = default_source
     parsed["file_name"] = safe_name
     parsed["page_count"] = page_count
     parsed["extraction_method"] = extraction_method

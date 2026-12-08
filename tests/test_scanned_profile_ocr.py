@@ -252,5 +252,67 @@ class TestBandProfileParser(unittest.TestCase):
         self.assertEqual(cls_hit[0], "highway")
 
 
+class TestScannedProfileOcrHardening(unittest.TestCase):
+    def test_clean_wt_length_tokens_extracts_combined_wt_and_length(self) -> None:
+        toks = [_tok("5,20 mm / 1995,58 m", 320, 620, 180, 16)]
+        wt_cands, len_cands = sp._clean_wt_length_tokens(toks, 1200, 800)
+        self.assertEqual(len(wt_cands), 1)
+        self.assertAlmostEqual(wt_cands[0][0], 5.20, places=2)
+        self.assertEqual(len(len_cands), 1)
+        self.assertAlmostEqual(len_cands[0][0], 1995.58, places=2)
+
+    def test_is_hydrotest_section_profile_accepts_hyphen_and_spaced_em(self) -> None:
+        toks = [
+            _tok("DWG BORU PROFILI", 100, 740, 200, 16),
+            _tok("SECTION-13", 320, 740, 120, 16),
+            _tok("EM: 31 + 138,40", 120, 200, 140, 16),
+            _tok("YM: 31 + 138,40", 120, 220, 140, 16),
+        ]
+        self.assertTrue(sp.is_hydrotest_section_profile(toks))
+
+    def test_score_orientation_does_not_penalize_bottom_title_block(self) -> None:
+        # Upright sheet where title block (SECTION / HIDROSTATIK / BOTAS / SETYOL) is at the bottom
+        upright = [
+            _tok("Hmax: 2.104,516", 500, 120, 160, 16),
+            _tok("Hs: 2.037,330", 150, 180, 150, 16),
+            _tok("HİDROSTATİK TEST AKTİVİTESİ PROFİLİ", 400, 700, 320, 16),
+            _tok("SECTION 13", 450, 725, 110, 16),
+            _tok("BOTAŞ SETYOL DWG BORU", 150, 740, 220, 16),
+        ]
+        upside_down = [
+            sp.OcrToken(
+                text=t.text,
+                confidence=t.confidence,
+                x0=1200 - t.x1,
+                y0=800 - t.y1,
+                x1=1200 - t.x0,
+                y1=800 - t.y0,
+            )
+            for t in upright
+        ]
+        self.assertGreater(
+            sp._score_orientation(upright, 1200, 800),
+            sp._score_orientation(upside_down, 1200, 800),
+        )
+
+    def test_iter_pdf_page_images_uses_report_ocr_fallback_without_fitz_or_pypdfium2(self) -> None:
+        import sys
+        from pathlib import Path
+
+        fake_page = Image.new("RGB", (600, 400), "white")
+        with (
+            mock.patch.dict(sys.modules, {"fitz": None, "pypdfium2": None}),
+            mock.patch(
+                "hidrostatik_test.services.report_ocr._iter_rendered_pdf_pages",
+                return_value=iter([fake_page]),
+            ) as mock_render,
+        ):
+            pages = list(sp._iter_pdf_page_images(Path("dummy.pdf"), dpi=200, max_pages=5))
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(pages[0][0], 0)
+        self.assertEqual(pages[0][1].size, (600, 400))
+        mock_render.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

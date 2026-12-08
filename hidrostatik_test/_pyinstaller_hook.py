@@ -17,6 +17,8 @@ def _setup_numpy_dll_paths() -> None:
 
         registered = set()
         for pattern in [
+            os.path.join(meipass, "numpy", "_core", "*.dll"),
+            os.path.join(meipass, "numpy", "_core", "*.pyd"),
             os.path.join(meipass, "numpy", "core", "*.dll"),
             os.path.join(meipass, "numpy", "core", "*.pyd"),
             os.path.join(meipass, "scipy", "**", "*.dll"),
@@ -37,6 +39,7 @@ def _setup_numpy_dll_paths() -> None:
         _orig_dyld = os.environ.get("DYLD_LIBRARY_PATH", "")
         numpy_lib_paths = []
         for candidate in [
+            os.path.join(meipass, "numpy", "_core"),
             os.path.join(meipass, "numpy", "core"),
             os.path.join(meipass, ".dylibs"),
         ]:
