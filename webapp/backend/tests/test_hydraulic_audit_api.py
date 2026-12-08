@@ -5,8 +5,7 @@ from __future__ import annotations
 
 def test_plan_profile_commit_triggers_hydraulic_audit(client, headers):
     commit_payload = {
-        "project_name": "Hizan Test Hattı",
-        "project_code": "HZ-01",
+        "project_name": "İSTANBUL ŞİLE KAĞIZMAN HİDROSTATİK",
         "commit_mode": "create_sections",
         "sections": [
             {

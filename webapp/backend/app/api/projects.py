@@ -625,6 +625,17 @@ def _resolve_audit_for_export(
     return project, audit_res, meta
 
 
+def _ascii_filename_slug(raw: str | None, fallback: str = "hidrolik") -> str:
+    import re
+    from urllib.parse import quote
+
+    tr_map = str.maketrans("ÇĞİIÖŞÜçğıiöşü", "CGIIOSUcgiiosu")
+    text = (raw or "").translate(tr_map)
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("._-")[:48]
+    _ = quote  # keep available if RFC 5987 needed
+    return slug or fallback
+
+
 @router.post("/{project_id}/hydraulic-audit/export/pdf")
 def export_hydraulic_detailed_pdf(
     project_id: str,
@@ -636,7 +647,7 @@ def export_hydraulic_detailed_pdf(
 
     project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
     pdf_bytes = build_detailed_hydraulic_pdf_bytes(audit_res["profile"], audit_res["plan"], meta)
-    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    safe_slug = _ascii_filename_slug(project.code or project.name)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -655,7 +666,7 @@ def export_hydraulic_overview_pdf(
 
     project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
     pdf_bytes = build_overview_pdf_bytes(audit_res["profile"], audit_res["plan"], meta)
-    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    safe_slug = _ascii_filename_slug(project.code or project.name)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -674,7 +685,7 @@ def export_hydraulic_excel(
 
     project, audit_res, meta = _resolve_audit_for_export(db, project_id, workspace.hash, payload)
     xlsx_bytes = build_hydraulic_excel_bytes(audit_res["profile"], audit_res["plan"], meta)
-    safe_slug = (project.code or project.name or "hidrolik").replace(" ", "_")[:48]
+    safe_slug = _ascii_filename_slug(project.code or project.name)
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

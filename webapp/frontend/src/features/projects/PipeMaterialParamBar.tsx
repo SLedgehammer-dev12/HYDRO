@@ -11,27 +11,52 @@ export interface PipeMaterialParams {
   default_location_class: number;
 }
 
-export const PIPE_INCH_PRESETS: Array<{ label: string; odMm: number }> = [
-  { label: '8"', odMm: 219.1 },
-  { label: '10"', odMm: 273.1 },
-  { label: '12"', odMm: 323.9 },
-  { label: '16"', odMm: 406.4 },
-  { label: '20"', odMm: 508.0 },
-  { label: '24"', odMm: 609.6 },
-  { label: '30"', odMm: 762.0 },
-  { label: '36"', odMm: 914.4 },
-  { label: '40"', odMm: 1016.0 },
-  { label: '48"', odMm: 1219.2 },
+export const PIPE_INCH_PRESETS: Array<{ label: string; dn: string; odMm: number }> = [
+  { label: '6"', dn: "DN150", odMm: 168.3 },
+  { label: '8"', dn: "DN200", odMm: 219.1 },
+  { label: '10"', dn: "DN250", odMm: 273.0 },
+  { label: '12"', dn: "DN300", odMm: 323.8 },
+  { label: '14"', dn: "DN350", odMm: 355.6 },
+  { label: '16"', dn: "DN400", odMm: 406.4 },
+  { label: '18"', dn: "DN450", odMm: 457.0 },
+  { label: '20"', dn: "DN500", odMm: 508.0 },
+  { label: '22"', dn: "DN550", odMm: 559.0 },
+  { label: '24"', dn: "DN600", odMm: 610.0 },
+  { label: '26"', dn: "DN650", odMm: 660.0 },
+  { label: '28"', dn: "DN700", odMm: 711.0 },
+  { label: '30"', dn: "DN750", odMm: 762.0 },
+  { label: '32"', dn: "DN800", odMm: 813.0 },
+  { label: '34"', dn: "DN850", odMm: 864.0 },
+  { label: '36"', dn: "DN900", odMm: 914.0 },
+  { label: '38"', dn: "DN950", odMm: 965.0 },
+  { label: '40"', dn: "DN1000", odMm: 1016.0 },
+  { label: '42"', dn: "DN1050", odMm: 1067.0 },
+  { label: '44"', dn: "DN1100", odMm: 1118.0 },
+  { label: '46"', dn: "DN1150", odMm: 1168.0 },
+  { label: '48"', dn: "DN1200", odMm: 1219.0 },
+  { label: '52"', dn: "DN1300", odMm: 1321.0 },
+  { label: '56"', dn: "DN1400", odMm: 1422.0 },
+  { label: '60"', dn: "DN1500", odMm: 1524.0 },
+  { label: '64"', dn: "DN1600", odMm: 1626.0 },
+  { label: '68"', dn: "DN1700", odMm: 1727.0 },
+  { label: '72"', dn: "DN1800", odMm: 1829.0 },
+  { label: '76"', dn: "DN1900", odMm: 1930.0 },
+  { label: '80"', dn: "DN2000", odMm: 2032.0 },
 ];
 
-export const API_GRADE_PRESETS: Array<{ label: string; grade: string; smysMpa: number }> = [
-  { label: "Gr.B", grade: "API 5L Gr.B", smysMpa: 245 },
-  { label: "X42", grade: "API 5L X42", smysMpa: 290 },
-  { label: "X52", grade: "API 5L X52", smysMpa: 359 },
-  { label: "X60", grade: "API 5L X60", smysMpa: 415 },
-  { label: "X65", grade: "API 5L X65", smysMpa: 450 },
-  { label: "X70", grade: "API 5L X70", smysMpa: 485 },
-  { label: "X80", grade: "API 5L X80", smysMpa: 555 },
+export const API_GRADE_PRESETS: Array<{ label: string; iso: string; grade: string; smysMpa: number }> = [
+  { label: "Gr.B", iso: "L245", grade: "API 5L PSL2 Grade B (L245)", smysMpa: 245 },
+  { label: "X42", iso: "L290", grade: "API 5L PSL2 X42 (L290)", smysMpa: 290 },
+  { label: "X46", iso: "L320", grade: "API 5L PSL2 X46 (L320)", smysMpa: 320 },
+  { label: "X52", iso: "L360", grade: "API 5L PSL2 X52 (L360)", smysMpa: 360 },
+  { label: "X56", iso: "L390", grade: "API 5L PSL2 X56 (L390)", smysMpa: 390 },
+  { label: "X60", iso: "L415", grade: "API 5L PSL2 X60 (L415)", smysMpa: 415 },
+  { label: "X65", iso: "L450", grade: "API 5L PSL2 X65 (L450)", smysMpa: 450 },
+  { label: "X70", iso: "L485", grade: "API 5L PSL2 X70 (L485)", smysMpa: 485 },
+  { label: "X80", iso: "L555", grade: "API 5L PSL2 X80 (L555)", smysMpa: 555 },
+  { label: "X90", iso: "L625", grade: "API 5L PSL2 X90 (L625)", smysMpa: 625 },
+  { label: "X100", iso: "L690", grade: "API 5L PSL2 X100 (L690)", smysMpa: 690 },
+  { label: "X120", iso: "L830", grade: "API 5L PSL2 X120 (L830)", smysMpa: 830 },
 ];
 
 interface PipeMaterialParamBarProps {
@@ -103,17 +128,20 @@ export function PipeMaterialParamBar({
         )}
       </div>
 
-      {/* Quick OD & Grade Presets */}
+      {/* Quick OD (ASME B36.10 6"–80") & API 5L PSL2 Grade Presets */}
       {!compact && (
-        <div className="mb-3 flex flex-wrap items-center gap-4 border-b border-[var(--border)] pb-3">
+        <div className="mb-3 space-y-2 border-b border-[var(--border)] pb-3">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">Çap:</span>
+            <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">
+              ASME B36.10 Çap (6"–80"):
+            </span>
             {PIPE_INCH_PRESETS.map((p) => {
-              const active = value.outside_diameter_mm != null && Math.abs(value.outside_diameter_mm - p.odMm) < 0.5;
+              const active = value.outside_diameter_mm != null && Math.abs(value.outside_diameter_mm - p.odMm) < 0.6;
               return (
                 <button
                   key={p.label}
                   type="button"
+                  title={`NPS ${p.label} (${p.dn}) · OD ${p.odMm.toFixed(1)} mm`}
                   onClick={() => patch({ outside_diameter_mm: p.odMm })}
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
                     active
@@ -127,13 +155,16 @@ export function PipeMaterialParamBar({
             })}
           </div>
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">API 5L:</span>
+            <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">
+              API 5L PSL2 Kalite:
+            </span>
             {API_GRADE_PRESETS.map((g) => {
               const active = value.smys_mpa != null && Math.abs(value.smys_mpa - g.smysMpa) < 1;
               return (
                 <button
                   key={g.label}
                   type="button"
+                  title={`${g.grade} · SMYS ${g.smysMpa} MPa`}
                   onClick={() => patch({ material_grade: g.grade, smys_mpa: g.smysMpa })}
                   className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
                     active
@@ -141,7 +172,7 @@ export function PipeMaterialParamBar({
                       : "border border-[var(--border)] bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface-3)]"
                   }`}
                 >
-                  {g.label}
+                  {g.label} ({g.iso})
                 </button>
               );
             })}
