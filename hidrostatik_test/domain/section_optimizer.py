@@ -120,7 +120,9 @@ def _collect_mandatory_splits(
     lo_limit = start_kp + 1.0
     hi_limit = end_kp - 1.0
     mandatory: list[float] = [start_kp, end_kp]
-    active_forbidden = forbidden if forbidden is not None else _collect_forbidden_intervals(profile, policy)
+    active_forbidden = (
+        forbidden if forbidden is not None else _collect_forbidden_intervals(profile, policy)
+    )
 
     locked: list[float] = []
     for kp in policy.locked_split_kps:
@@ -133,8 +135,14 @@ def _collect_mandatory_splits(
             mid = 0.5 * (feat.kp_start_m + feat.kp_end_m)
             if lo_limit < mid < hi_limit:
                 mandatory.append(mid)
-        elif (policy.isolate_crossings_as_pretest or feat.isolate_pretest) and feat.feature_type in CROSSING_TYPES:
-            pad = policy.crossing_buffer_m if (policy.forbid_header_in_crossings and feat.forbid_header) else 0.0
+        elif (
+            policy.isolate_crossings_as_pretest or feat.isolate_pretest
+        ) and feat.feature_type in CROSSING_TYPES:
+            pad = (
+                policy.crossing_buffer_m
+                if (policy.forbid_header_in_crossings and feat.forbid_header)
+                else 0.0
+            )
             pretest_intervals.append((feat.kp_start_m - pad, feat.kp_end_m + pad))
 
     if pretest_intervals:
@@ -233,7 +241,9 @@ def _generate_candidates_for_span(
                         prom = (
                             min(
                                 max(p.effective_elevation_m() for p in inside_pts[win_lo:idx]),
-                                max(p.effective_elevation_m() for p in inside_pts[idx + 1 : win_hi]),
+                                max(
+                                    p.effective_elevation_m() for p in inside_pts[idx + 1 : win_hi]
+                                ),
                             )
                             - el
                         )
@@ -375,7 +385,9 @@ def _prepare_fast_context(profile: PipelineProfile, policy: SectioningPolicy) ->
             else:
                 vpm = pipe_internal_volume_m3(profile.od_mm, profile.default_wall_thickness_mm, 1.0)
                 p100 = round(
-                    smys_pressure_bar(profile.od_mm, profile.default_wall_thickness_mm, profile.smys_mpa),
+                    smys_pressure_bar(
+                        profile.od_mm, profile.default_wall_thickness_mm, profile.smys_mpa
+                    ),
                     3,
                 )
             resolved_wt.append((a, b, vpm, p100))
@@ -402,9 +414,7 @@ def _prepare_fast_context(profile: PipelineProfile, policy: SectioningPolicy) ->
     }
 
 
-def _min_elev_on_interval(
-    kps: list[float], elevs: list[float], a_kp: float, b_kp: float
-) -> float:
+def _min_elev_on_interval(kps: list[float], elevs: list[float], a_kp: float, b_kp: float) -> float:
     min_el = min(_interp_elev_fast(kps, elevs, a_kp), _interp_elev_fast(kps, elevs, b_kp))
     lo_idx = bisect_right(kps, a_kp + 1e-6)
     hi_idx = bisect_left(kps, b_kp - 1e-6)
@@ -607,7 +617,9 @@ def _run_span_dp_candidates(
             )
 
             sliver_penalty = sliver_weight if seg_len < 200.0 and n > 2 else 0.0
-            boundary_pen = (header_pens[j] if j < n - 1 else 0.0) + sliver_penalty + (smys_util / 1000.0)
+            boundary_pen = (
+                (header_pens[j] if j < n - 1 else 0.0) + sliver_penalty + (smys_util / 1000.0)
+            )
 
             if feasible and not over_len and dp[i][0] < 10**9:
                 cand_cost = (dp[i][0] + 1, dp[i][1] + boundary_pen)
@@ -660,9 +672,7 @@ def _solve_span_dp(
     fast_ctx: dict | None = None,
 ) -> list[float]:
     ctx = fast_ctx or _prepare_fast_context(profile, policy)
-    quick_ok, *_ = _fast_eval_pair(
-        ctx, span_start, span_end, local_smys=policy.local_smys_check
-    )
+    quick_ok, *_ = _fast_eval_pair(ctx, span_start, span_end, local_smys=policy.local_smys_check)
     if quick_ok and (span_end - span_start) <= ctx["max_len"] + 1e-6:
         return []
 
@@ -759,7 +769,9 @@ def optimize_sections(
         points=sorted(profile.points, key=lambda p: p.kp_m),
     )
     forbidden = _collect_forbidden_intervals(sorted_profile, policy)
-    mandatory_kps, locked_kps = _collect_mandatory_splits(sorted_profile, policy, forbidden=forbidden)
+    mandatory_kps, locked_kps = _collect_mandatory_splits(
+        sorted_profile, policy, forbidden=forbidden
+    )
     fast_ctx = _prepare_fast_context(sorted_profile, policy)
 
     all_splits: list[float] = list(mandatory_kps)

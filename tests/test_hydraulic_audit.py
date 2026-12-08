@@ -62,12 +62,16 @@ def test_evaluate_section_accept_and_field_metrics() -> None:
     expected_span = hydraulic_head_bar(150.0, 15.0)
     assert math.isclose(res.hydraulic_span_bar, expected_span, abs_tol=0.01)
     assert math.isclose(res.p_max_bar, 93.75 + expected_span, abs_tol=0.01)
-    assert math.isclose(res.limiting_p_100_smys_bar, smys_pressure_bar(406.4, 6.4, 415.0), abs_tol=0.01)
+    assert math.isclose(
+        res.limiting_p_100_smys_bar, smys_pressure_bar(406.4, 6.4, 415.0), abs_tol=0.01
+    )
     assert math.isclose(res.header_rating_bar, round(1.33 * res.p_max_bar, 2), abs_tol=0.02)
     assert res.vp_m3_per_bar > 0
     assert res.dp_dt_bar_per_c > 0
     assert math.isclose(res.yield_volume_02pct_m3, round(0.002 * res.volume_m3, 3), abs_tol=1e-3)
-    assert math.isclose(res.hoop_stress_max_mpa, hoop_stress_mpa(res.p_max_bar, 406.4, 6.4), abs_tol=0.05)
+    assert math.isclose(
+        res.hoop_stress_max_mpa, hoop_stress_mpa(res.p_max_bar, 406.4, 6.4), abs_tol=0.05
+    )
     # 10,000 m section -> probes at 1 m, 2500.5 m, 5000 m, 7499.5 m, 9999 m (5 probes)
     assert len(res.probes) == 5
     assert res.probes[0].role == "start_offset"

@@ -122,7 +122,10 @@ def _detect_columns(headers: list[str]) -> dict[str, int]:
             cols.setdefault("wt", idx)
         elif any(k in h for k in ("sınıf", "sinif", "class")):
             cols.setdefault("location_class", idx)
-        elif any(k in h for k in ("geçiş", "gecis", "feature", "engel", "crossing", "açıklama", "aciklama")):
+        elif any(
+            k in h
+            for k in ("geçiş", "gecis", "feature", "engel", "crossing", "açıklama", "aciklama")
+        ):
             cols.setdefault("feature", idx)
     if kp_candidates:
         kp_candidates.sort(key=lambda pair: pair[0])
@@ -133,7 +136,13 @@ def _detect_columns(headers: list[str]) -> dict[str, int]:
 def _rows_to_profile(rows: list[list[Any]], file_name: str) -> dict[str, Any]:
     warnings: list[str] = []
     if not rows:
-        return {"profile_points": [], "wt_segments": [], "landmarks": [], "class_zones": [], "warnings": ["Tablo boş."]}
+        return {
+            "profile_points": [],
+            "wt_segments": [],
+            "landmarks": [],
+            "class_zones": [],
+            "warnings": ["Tablo boş."],
+        }
 
     header_idx = -1
     cols: dict[str, int] = {}
@@ -148,7 +157,9 @@ def _rows_to_profile(rows: list[list[Any]], file_name: str) -> dict[str, Any]:
     data_rows = rows[header_idx + 1 :] if header_idx >= 0 else rows
     if "kp" not in cols:
         cols = {"kp": 0, "ground_elev": 1}
-        warnings.append("Başlık satırı otomatik bulunamadı; 1. sütun KP, 2. sütun Kot olarak okundu.")
+        warnings.append(
+            "Başlık satırı otomatik bulunamadı; 1. sütun KP, 2. sütun Kot olarak okundu."
+        )
 
     # Check if numeric KP column looks like kilometers (e.g., max < 100 and monotonic)
     raw_kps: list[tuple[float, list[Any]]] = []
@@ -165,7 +176,13 @@ def _rows_to_profile(rows: list[list[Any]], file_name: str) -> dict[str, Any]:
         raw_kps.append((kp, row))
 
     if not raw_kps:
-        return {"profile_points": [], "wt_segments": [], "landmarks": [], "class_zones": [], "warnings": ["Geçerli KP-Kot satırı bulunamadı."]}
+        return {
+            "profile_points": [],
+            "wt_segments": [],
+            "landmarks": [],
+            "class_zones": [],
+            "warnings": ["Geçerli KP-Kot satırı bulunamadı."],
+        }
 
     kp_span = max(k for k, _ in raw_kps) - min(k for k, _ in raw_kps)
     km_scale = 1000.0 if (not has_plus_kp and 0 < kp_span < 120.0 and len(raw_kps) >= 5) else 1.0
@@ -276,7 +293,9 @@ def _parse_table_file(path: Path, safe_name: str) -> dict[str, Any]:
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
         try:
             for ws in wb.worksheets:
-                sheet_rows = [list(r) for r in ws.iter_rows(values_only=True) if any(c is not None for c in r)]
+                sheet_rows = [
+                    list(r) for r in ws.iter_rows(values_only=True) if any(c is not None for c in r)
+                ]
                 if len(sheet_rows) > len(rows):
                     rows = sheet_rows
         finally:
@@ -300,7 +319,13 @@ def _parse_table_file(path: Path, safe_name: str) -> dict[str, Any]:
 def _coords_to_profile(coords: list[tuple[float, float, float]], safe_name: str) -> dict[str, Any]:
     """Convert (lon, lat, elev) sequence into KP-elevation + local planar (plan_x_m, plan_z_m)."""
     if len(coords) < 2:
-        return {"profile_points": [], "wt_segments": [], "class_zones": [], "landmarks": [], "warnings": ["Yetersiz koordinat noktası."]}
+        return {
+            "profile_points": [],
+            "wt_segments": [],
+            "class_zones": [],
+            "landmarks": [],
+            "warnings": ["Yetersiz koordinat noktası."],
+        }
     lat0, lon0 = coords[0][1], coords[0][0]
     cos_lat0 = math.cos(math.radians(lat0))
     cum_kp = 0.0
@@ -350,7 +375,13 @@ def _parse_kml_or_kmz(path: Path, safe_name: str) -> dict[str, Any]:
         with zipfile.ZipFile(path, "r") as zf:
             kml_names = [n for n in zf.namelist() if n.lower().endswith(".kml")]
             if not kml_names:
-                return {"profile_points": [], "wt_segments": [], "class_zones": [], "landmarks": [], "warnings": ["KMZ içinde KML bulunamadı."]}
+                return {
+                    "profile_points": [],
+                    "wt_segments": [],
+                    "class_zones": [],
+                    "landmarks": [],
+                    "warnings": ["KMZ içinde KML bulunamadı."],
+                }
             return _parse_kml_bytes(zf.read(kml_names[0]), safe_name)
     return _parse_kml_bytes(path.read_bytes(), safe_name)
 
@@ -367,12 +398,16 @@ def _parse_geojson(path: Path, safe_name: str) -> dict[str, Any]:
         if gtype == "LineString":
             for pt in c:
                 if len(pt) >= 2:
-                    coords.append((float(pt[0]), float(pt[1]), float(pt[2]) if len(pt) >= 3 else 0.0))
+                    coords.append(
+                        (float(pt[0]), float(pt[1]), float(pt[2]) if len(pt) >= 3 else 0.0)
+                    )
         elif gtype == "MultiLineString":
             for line in c:
                 for pt in line:
                     if len(pt) >= 2:
-                        coords.append((float(pt[0]), float(pt[1]), float(pt[2]) if len(pt) >= 3 else 0.0))
+                        coords.append(
+                            (float(pt[0]), float(pt[1]), float(pt[2]) if len(pt) >= 3 else 0.0)
+                        )
 
     if data.get("type") == "FeatureCollection":
         for feat in data.get("features") or []:
@@ -414,9 +449,21 @@ def _parse_gpx_or_landxml(path: Path, safe_name: str) -> dict[str, Any]:
                 kp = _parse_float(parts[0])
                 el = _parse_float(parts[1])
                 if kp is not None and el is not None:
-                    points.append({"kp_m": round(kp, 3), "elevation_m": round(el, 3), "source_file": safe_name})
+                    points.append(
+                        {
+                            "kp_m": round(kp, 3),
+                            "elevation_m": round(el, 3),
+                            "source_file": safe_name,
+                        }
+                    )
     points.sort(key=lambda p: p["kp_m"])
-    return {"profile_points": points, "wt_segments": [], "class_zones": [], "landmarks": [], "warnings": []}
+    return {
+        "profile_points": points,
+        "wt_segments": [],
+        "class_zones": [],
+        "landmarks": [],
+        "warnings": [],
+    }
 
 
 def parse_structured_profile_file(file_path: str | Path, safe_name: str) -> dict[str, Any]:
@@ -451,7 +498,8 @@ def parse_structured_profile_file(file_path: str | Path, safe_name: str) -> dict
         "smys_mpa": None,
     }
     pipe_meta_missing = [
-        key for key in ("outside_diameter_mm", "wall_thickness_mm", "smys_mpa", "design_pressure_bar")
+        key
+        for key in ("outside_diameter_mm", "wall_thickness_mm", "smys_mpa", "design_pressure_bar")
         if not pipe_meta.get(key)
     ]
 

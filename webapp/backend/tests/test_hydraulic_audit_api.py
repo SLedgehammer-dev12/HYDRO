@@ -100,11 +100,16 @@ def test_plan_profile_commit_triggers_hydraulic_audit(client, headers):
 
 
 def test_master_alignment_manual_profile_and_dp_sectioning_flow(client, headers):
-    proj = client.post("/api/projects", json={"name": "Dağlık Proje", "code": "DP-01"}, headers=headers).json()
+    proj = client.post(
+        "/api/projects", json={"name": "Dağlık Proje", "code": "DP-01"}, headers=headers
+    ).json()
     pid = proj["id"]
 
     # PUT manual master alignment (12 km climb, 700 m elevation diff)
-    pts = [{"kp_m": float(kp), "elevation_m": 1000.0 + (700.0 * kp / 12000.0)} for kp in range(0, 12001, 500)]
+    pts = [
+        {"kp_m": float(kp), "elevation_m": 1000.0 + (700.0 * kp / 12000.0)}
+        for kp in range(0, 12001, 500)
+    ]
     put_resp = client.put(
         f"/api/projects/{pid}/master-alignment",
         json={
@@ -151,10 +156,7 @@ def test_master_alignment_manual_profile_and_dp_sectioning_flow(client, headers)
 
 def test_structured_csv_scan_via_plan_profile_endpoint(client, headers):
     csv_bytes = (
-        "KP,Zemin Kotu,Et Kalinligi\n"
-        "0+000,1000.0,6.4\n"
-        "3+000,1080.0,6.4\n"
-        "6+000,1040.0,8.74\n"
+        "KP,Zemin Kotu,Et Kalinligi\n0+000,1000.0,6.4\n3+000,1080.0,6.4\n6+000,1040.0,8.74\n"
     ).encode("utf-8")
     resp = client.post(
         "/api/projects/plan-profile/scan",

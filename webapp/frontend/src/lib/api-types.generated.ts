@@ -1031,6 +1031,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{project_id}/hydraulic-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Hydraulic Audit */
+        get: operations["get_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/hydraulic-audit/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate Project Hydraulic Audit */
+        post: operations["evaluate_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/hydraulic-audit/export/overview-pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export Hydraulic Overview Pdf */
+        post: operations["export_hydraulic_overview_pdf_api_projects__project_id__hydraulic_audit_export_overview_pdf_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/hydraulic-audit/export/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export Hydraulic Detailed Pdf */
+        post: operations["export_hydraulic_detailed_pdf_api_projects__project_id__hydraulic_audit_export_pdf_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/hydraulic-audit/export/xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export Hydraulic Excel */
+        post: operations["export_hydraulic_excel_api_projects__project_id__hydraulic_audit_export_xlsx_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/master-alignment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Master Alignment */
+        get: operations["get_master_alignment_api_projects__project_id__master_alignment_get"];
+        /** Update Master Alignment */
+        put: operations["update_master_alignment_api_projects__project_id__master_alignment_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{project_id}/scene": {
         parameters: {
             query?: never;
@@ -1042,6 +1145,57 @@ export interface paths {
         get: operations["get_project_scene_api_projects__project_id__scene_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sectioning/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Commit Project Sectioning */
+        post: operations["commit_project_sectioning_api_projects__project_id__sectioning_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sectioning/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate Project Sectioning */
+        post: operations["evaluate_project_sectioning_api_projects__project_id__sectioning_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{project_id}/sectioning/optimize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Optimize Project Sectioning */
+        post: operations["optimize_project_sectioning_api_projects__project_id__sectioning_optimize_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2114,6 +2268,139 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HydraulicAuditEvaluateRequest */
+        HydraulicAuditEvaluateRequest: {
+            /**
+             * Persist
+             * @default true
+             */
+            persist: boolean;
+            /** Pipe Override */
+            pipe_override?: {
+                [key: string]: unknown;
+            } | null;
+            policy?: components["schemas"]["HydraulicAuditPolicyIn"] | null;
+            /** Section Overrides */
+            section_overrides?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+        };
+        /** HydraulicAuditPolicyIn */
+        HydraulicAuditPolicyIn: {
+            /**
+             * Crossing Buffer M
+             * @default 25
+             */
+            crossing_buffer_m: number;
+            /**
+             * Forbid Header In Crossings
+             * @default true
+             */
+            forbid_header_in_crossings: boolean;
+            /**
+             * Isolate Crossings As Pretest
+             * @default false
+             */
+            isolate_crossings_as_pretest: boolean;
+            /**
+             * Local Smys Check
+             * @default false
+             */
+            local_smys_check: boolean;
+            /** Locked Split Kps */
+            locked_split_kps?: number[];
+            /**
+             * Max Length M
+             * @default 20000
+             */
+            max_length_m: number;
+            /**
+             * Max Volume M3
+             * @default 12500
+             */
+            max_volume_m3: number;
+            /**
+             * Penalize Steep Headers
+             * @default true
+             */
+            penalize_steep_headers: boolean;
+            /**
+             * Pressure Margin Bar
+             * @default 0
+             */
+            pressure_margin_bar: number;
+            /**
+             * Smys Limit Pct
+             * @default 100
+             */
+            smys_limit_pct: number;
+            /**
+             * Split At Stations
+             * @default true
+             */
+            split_at_stations: boolean;
+            /**
+             * Split On Class Change
+             * @default false
+             */
+            split_on_class_change: boolean;
+            /**
+             * Split On Wt Change
+             * @default false
+             */
+            split_on_wt_change: boolean;
+            /**
+             * Water Source Preference Weight
+             * @default 1
+             */
+            water_source_preference_weight: number;
+            /**
+             * Water Temp C
+             * @default 15
+             */
+            water_temp_c: number;
+        };
+        /** HydraulicReportExportRequest */
+        HydraulicReportExportRequest: {
+            /**
+             * Client Name
+             * @default BOTAŞ
+             */
+            client_name: string;
+            /**
+             * Contractor Name
+             * @default
+             */
+            contractor_name: string;
+            /**
+             * Document Title
+             * @default HİDROSTATİK TEST HİDROLİK KONTROL RAPORU
+             */
+            document_title: string;
+            /** Pipe Override */
+            pipe_override?: {
+                [key: string]: unknown;
+            } | null;
+            policy?: components["schemas"]["HydraulicAuditPolicyIn"] | null;
+            /**
+             * Report Date
+             * @default
+             */
+            report_date: string;
+            /**
+             * Revision
+             * @default Rev.0
+             */
+            revision: string;
+            /** Section Overrides */
+            section_overrides?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
+        };
         /** MappingProfileCreate */
         MappingProfileCreate: {
             /** Format Key */
@@ -2219,6 +2506,43 @@ export interface components {
             plan_x_m?: number | null;
             /** Plan Z M */
             plan_z_m?: number | null;
+        };
+        /** MasterAlignmentUpdateRequest */
+        MasterAlignmentUpdateRequest: {
+            /** Class Zones */
+            class_zones?: {
+                [key: string]: unknown;
+            }[];
+            /** Features */
+            features?: {
+                [key: string]: unknown;
+            }[];
+            /** Horizontal Curves */
+            horizontal_curves?: {
+                [key: string]: unknown;
+            }[];
+            /** Landmarks */
+            landmarks?: {
+                [key: string]: unknown;
+            }[];
+            /** Pipe Meta */
+            pipe_meta?: {
+                [key: string]: unknown;
+            };
+            /** Profile Points */
+            profile_points?: {
+                [key: string]: unknown;
+            }[];
+            /** Source Files */
+            source_files?: string[];
+            /** Water Sources */
+            water_sources?: {
+                [key: string]: unknown;
+            }[];
+            /** Wt Segments */
+            wt_segments?: {
+                [key: string]: unknown;
+            }[];
         };
         /** OcrApplyRequest */
         OcrApplyRequest: {
@@ -2729,6 +3053,32 @@ export interface components {
             start_kp_m: number;
             /** Wall Thickness Mm */
             wall_thickness_mm: number;
+        };
+        /** SectioningEvaluateRequest */
+        SectioningEvaluateRequest: {
+            /** Alignment Override */
+            alignment_override?: {
+                [key: string]: unknown;
+            } | null;
+            /** Pipe Override */
+            pipe_override?: {
+                [key: string]: unknown;
+            } | null;
+            policy?: components["schemas"]["HydraulicAuditPolicyIn"] | null;
+            /** Split Kps */
+            split_kps?: number[];
+        };
+        /** SectioningOptimizeRequest */
+        SectioningOptimizeRequest: {
+            /** Alignment Override */
+            alignment_override?: {
+                [key: string]: unknown;
+            } | null;
+            /** Pipe Override */
+            pipe_override?: {
+                [key: string]: unknown;
+            } | null;
+            policy?: components["schemas"]["HydraulicAuditPolicyIn"] | null;
         };
         /** SessionCreate */
         SessionCreate: {
@@ -5127,6 +5477,251 @@ export interface operations {
             };
         };
     };
+    get_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluate_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydraulicAuditEvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_hydraulic_overview_pdf_api_projects__project_id__hydraulic_audit_export_overview_pdf_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydraulicReportExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_hydraulic_detailed_pdf_api_projects__project_id__hydraulic_audit_export_pdf_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydraulicReportExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_hydraulic_excel_api_projects__project_id__hydraulic_audit_export_xlsx_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HydraulicReportExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_master_alignment_api_projects__project_id__master_alignment_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_master_alignment_api_projects__project_id__master_alignment_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MasterAlignmentUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_scene_api_projects__project_id__scene_get: {
         parameters: {
             query?: never;
@@ -5137,6 +5732,117 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    commit_project_sectioning_api_projects__project_id__sectioning_commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SectioningEvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evaluate_project_sectioning_api_projects__project_id__sectioning_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SectioningEvaluateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    optimize_project_sectioning_api_projects__project_id__sectioning_optimize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SectioningOptimizeRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

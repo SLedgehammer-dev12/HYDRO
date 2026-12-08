@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.10.0 - 2026-12-09
+
+### Added
+
+- **Çoklu Test Bölümü NGTL 5007 Hidrolik Kontrol Motoru (`hidrostatik_test/domain/hydraulic_audit.py`, `webapp/backend/app/services/hydraulic_audit.py`)**:
+  - `Hydrostatik Test Section` projesindeki NGTL 5007 / ASME B31.8 hidrolik kontrol hesapları (`Pmin/Pmax/Ps/Pe`, hidrostatik yük $\Delta P$, Barlow %100 SMYS, $\sigma_{\text{hoop}}$, muhafazakâr ve yerel KP SMYS, çoklu WT hacim dağılımı, $1.33\times P_{\max}$, $A/B$ katsayıları, $V_p$, $dP/dT$, $V_{0.2\%}$, Madde 10.4.3 sıcaklık probları, kaskad su yeniden kullanımı) HYDRO çekirdeğine adapte edildi.
+  - `POST /api/projects/plan-profile/commit` ve `POST /api/projects/{id}/sections/batch` akışlarına test bölümü oluşturulduğunda otomatik (non-blocking) hidrolik kontrol kancası eklendi.
+- **Profil Oluşturma, Çoklu Format Okuma ve DP Otomatik Bölümleme (`section_optimizer.py`, `profile_parsers.py`, `ProfileSectionerPanel.tsx`, `InteractiveProfileChart.tsx`)**:
+  - Excel/CSV/TXT/NCN, KML/KMZ ve GeoJSON/GPX/LandXML profil okuyucuları `plan-profile/scan` boru hattına bağlandı.
+  - Kayıtlı `master_alignment` veya sıfırdan manuel profil üzerinde NGTL 5007 DP otomatik bölümleme (`/sectioning/optimize`, `/sectioning/evaluate`, `/sectioning/commit`) ve sürüklenebilir/kilitlenebilir 2D SVG kot + basınç zarfı grafiği eklendi.
+- **Manuel Boru & Malzeme Girişi (`PipeMaterialParamBar.tsx`)**:
+  - OCR'da okunamayan OD, WT, SMYS, Malzeme Sınıfı, Tasarım Basıncı ($P_d$) ve Lokasyon Sınıfı için uyarı rozetleri, **ASME B36.10 6"–80"** (30 çap) ve **API 5L PSL2 Gr.B–X120** (12 kalite) hızlı seçimi ve **Canlı Hidrolik Basınç Penceresi** eklendi.
+- **Kurumsal Hidrolik Rapor Merkezi (`hydraulic_report_export.py`, `HydraulicAuditPanel.tsx`, `ReportsPage.tsx`)**:
+  - Detaylı Hidrolik PDF (A4 kapak + imza bloğu + %100 SMYS referans tablosu + özet + bölüm başına A4 hesap sayfası + A3 yatay 2D kot/basınç grafiği), A3 Genel Profil PDF ve formül-enjeksiyon korumalı 7 sekmeli canlı formüllü Excel dışa aktarımı eklendi.
+
 ## 2.9.7 - 2026-12-08
 
 ### Added & Changed

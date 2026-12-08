@@ -562,7 +562,9 @@ def get_project_hydraulic_audit(
     workspace: Workspace = Depends(get_workspace),
 ) -> dict:
     project = project_service.get_project(db, project_id, workspace.hash)
-    return json_safe(hydraulic_audit_service.get_project_hydraulic_audit(db, project, workspace.hash))
+    return json_safe(
+        hydraulic_audit_service.get_project_hydraulic_audit(db, project, workspace.hash)
+    )
 
 
 @router.post("/{project_id}/hydraulic-audit/evaluate")
@@ -689,7 +691,9 @@ def export_hydraulic_excel(
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{safe_slug}_hidrolik_kontrol.xlsx"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_slug}_hidrolik_kontrol.xlsx"'
+        },
     )
 
 

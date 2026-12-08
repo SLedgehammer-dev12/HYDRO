@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-08
-> **Dal:** `main` (`v2.9.7` — Hızlı PDF/DWG Motoru, Yerleşik LibreDWG & Canlı Kuyruk Yüzde İlerleme Barları)
-> **Son commit:** `hidrostatik-test-v2.9.7` (`v2.9.7` — Preflight PDF OCR, bisect/LibreDWG DWG Motoru & Dosya/Genel İlerleme Barları)
+> **Son güncelleme:** 2026-12-09
+> **Dal:** `main` (`v2.10.0` — Çoklu Bölüm NGTL 5007 Hidrolik Kontrol, DP Bölümleme Stüdyosu & Kurumsal PDF/Excel Raporlama)
+> **Son commit:** `hidrostatik-test-v2.10.0` (`v2.10.0` — Hidrolik Kontrol, DP Bölümleme, ASME B36.10 / API 5L PSL2 & Rapor Merkezi)
 
 ---
 
@@ -13,9 +13,9 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.9.7` / `2.9.7` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.10.0` / `2.10.0` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
-| OpenAPI Sözleşme Yüzeyi | `100` path / `117` operation | `webapp/docs/openapi.json` |
+| OpenAPI Sözleşme Yüzeyi | `109` path / `127` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
 
 | Alan | Durum | Kanıt |

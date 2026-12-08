@@ -1057,6 +1057,219 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HydraulicAuditEvaluateRequest": {
+        "properties": {
+          "persist": {
+            "default": true,
+            "title": "Persist",
+            "type": "boolean"
+          },
+          "pipe_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipe Override"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HydraulicAuditPolicyIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "section_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Overrides"
+          }
+        },
+        "title": "HydraulicAuditEvaluateRequest",
+        "type": "object"
+      },
+      "HydraulicAuditPolicyIn": {
+        "properties": {
+          "crossing_buffer_m": {
+            "default": 25.0,
+            "minimum": 0.0,
+            "title": "Crossing Buffer M",
+            "type": "number"
+          },
+          "forbid_header_in_crossings": {
+            "default": true,
+            "title": "Forbid Header In Crossings",
+            "type": "boolean"
+          },
+          "isolate_crossings_as_pretest": {
+            "default": false,
+            "title": "Isolate Crossings As Pretest",
+            "type": "boolean"
+          },
+          "local_smys_check": {
+            "default": false,
+            "title": "Local Smys Check",
+            "type": "boolean"
+          },
+          "locked_split_kps": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Locked Split Kps",
+            "type": "array"
+          },
+          "max_length_m": {
+            "default": 20000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Length M",
+            "type": "number"
+          },
+          "max_volume_m3": {
+            "default": 12500.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Volume M3",
+            "type": "number"
+          },
+          "penalize_steep_headers": {
+            "default": true,
+            "title": "Penalize Steep Headers",
+            "type": "boolean"
+          },
+          "pressure_margin_bar": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Pressure Margin Bar",
+            "type": "number"
+          },
+          "smys_limit_pct": {
+            "default": 100.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Smys Limit Pct",
+            "type": "number"
+          },
+          "split_at_stations": {
+            "default": true,
+            "title": "Split At Stations",
+            "type": "boolean"
+          },
+          "split_on_class_change": {
+            "default": false,
+            "title": "Split On Class Change",
+            "type": "boolean"
+          },
+          "split_on_wt_change": {
+            "default": false,
+            "title": "Split On Wt Change",
+            "type": "boolean"
+          },
+          "water_source_preference_weight": {
+            "default": 1.0,
+            "minimum": 0.0,
+            "title": "Water Source Preference Weight",
+            "type": "number"
+          },
+          "water_temp_c": {
+            "default": 15.0,
+            "maximum": 40.0,
+            "minimum": 0.0,
+            "title": "Water Temp C",
+            "type": "number"
+          }
+        },
+        "title": "HydraulicAuditPolicyIn",
+        "type": "object"
+      },
+      "HydraulicReportExportRequest": {
+        "properties": {
+          "client_name": {
+            "default": "BOTAŞ",
+            "maxLength": 200,
+            "title": "Client Name",
+            "type": "string"
+          },
+          "contractor_name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Contractor Name",
+            "type": "string"
+          },
+          "document_title": {
+            "default": "HİDROSTATİK TEST HİDROLİK KONTROL RAPORU",
+            "maxLength": 240,
+            "title": "Document Title",
+            "type": "string"
+          },
+          "pipe_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipe Override"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HydraulicAuditPolicyIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_date": {
+            "default": "",
+            "maxLength": 32,
+            "title": "Report Date",
+            "type": "string"
+          },
+          "revision": {
+            "default": "Rev.0",
+            "maxLength": 32,
+            "title": "Revision",
+            "type": "string"
+          },
+          "section_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Overrides"
+          }
+        },
+        "title": "HydraulicReportExportRequest",
+        "type": "object"
+      },
       "MappingProfileCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1366,6 +1579,88 @@
           "elevation_m"
         ],
         "title": "MasterAlignmentPointIn",
+        "type": "object"
+      },
+      "MasterAlignmentUpdateRequest": {
+        "properties": {
+          "class_zones": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 512,
+            "title": "Class Zones",
+            "type": "array"
+          },
+          "features": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 512,
+            "title": "Features",
+            "type": "array"
+          },
+          "horizontal_curves": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 512,
+            "title": "Horizontal Curves",
+            "type": "array"
+          },
+          "landmarks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 512,
+            "title": "Landmarks",
+            "type": "array"
+          },
+          "pipe_meta": {
+            "additionalProperties": true,
+            "title": "Pipe Meta",
+            "type": "object"
+          },
+          "profile_points": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 5000,
+            "title": "Profile Points",
+            "type": "array"
+          },
+          "source_files": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Source Files",
+            "type": "array"
+          },
+          "water_sources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 256,
+            "title": "Water Sources",
+            "type": "array"
+          },
+          "wt_segments": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 512,
+            "title": "Wt Segments",
+            "type": "array"
+          }
+        },
+        "title": "MasterAlignmentUpdateRequest",
         "type": "object"
       },
       "OcrApplyRequest": {
@@ -2807,6 +3102,93 @@
         "title": "SectionWallSegmentIn",
         "type": "object"
       },
+      "SectioningEvaluateRequest": {
+        "properties": {
+          "alignment_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alignment Override"
+          },
+          "pipe_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipe Override"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HydraulicAuditPolicyIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "split_kps": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Split Kps",
+            "type": "array"
+          }
+        },
+        "title": "SectioningEvaluateRequest",
+        "type": "object"
+      },
+      "SectioningOptimizeRequest": {
+        "properties": {
+          "alignment_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alignment Override"
+          },
+          "pipe_override": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipe Override"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HydraulicAuditPolicyIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "SectioningOptimizeRequest",
+        "type": "object"
+      },
       "SessionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3307,7 +3689,7 @@
   "info": {
     "description": "Hidrostatik test degerlendirme API'si. Hesaplama motoru hidrostatik_test paketinden import edilir.",
     "title": "HYDRO Web API",
-    "version": "2.9.7"
+    "version": "2.10.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -6346,6 +6728,350 @@
         ]
       }
     },
+    "/api/projects/{project_id}/hydraulic-audit": {
+      "get": {
+        "operationId": "get_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Project Hydraulic Audit Api Projects  Project Id  Hydraulic Audit Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Project Hydraulic Audit",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hydraulic-audit/evaluate": {
+      "post": {
+        "operationId": "evaluate_project_hydraulic_audit_api_projects__project_id__hydraulic_audit_evaluate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydraulicAuditEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Evaluate Project Hydraulic Audit Api Projects  Project Id  Hydraulic Audit Evaluate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Project Hydraulic Audit",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hydraulic-audit/export/overview-pdf": {
+      "post": {
+        "operationId": "export_hydraulic_overview_pdf_api_projects__project_id__hydraulic_audit_export_overview_pdf_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydraulicReportExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Hydraulic Overview Pdf",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hydraulic-audit/export/pdf": {
+      "post": {
+        "operationId": "export_hydraulic_detailed_pdf_api_projects__project_id__hydraulic_audit_export_pdf_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydraulicReportExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Hydraulic Detailed Pdf",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/hydraulic-audit/export/xlsx": {
+      "post": {
+        "operationId": "export_hydraulic_excel_api_projects__project_id__hydraulic_audit_export_xlsx_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HydraulicReportExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Hydraulic Excel",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/master-alignment": {
+      "get": {
+        "operationId": "get_master_alignment_api_projects__project_id__master_alignment_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Master Alignment Api Projects  Project Id  Master Alignment Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Master Alignment",
+        "tags": [
+          "projects"
+        ]
+      },
+      "put": {
+        "operationId": "update_master_alignment_api_projects__project_id__master_alignment_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterAlignmentUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Master Alignment Api Projects  Project Id  Master Alignment Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Master Alignment",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/projects/{project_id}/scene": {
       "get": {
         "operationId": "get_project_scene_api_projects__project_id__scene_get",
@@ -6385,6 +7111,168 @@
           }
         },
         "summary": "Get Project Scene",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/sectioning/commit": {
+      "post": {
+        "operationId": "commit_project_sectioning_api_projects__project_id__sectioning_commit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectioningEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Commit Project Sectioning Api Projects  Project Id  Sectioning Commit Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Commit Project Sectioning",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/sectioning/evaluate": {
+      "post": {
+        "operationId": "evaluate_project_sectioning_api_projects__project_id__sectioning_evaluate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectioningEvaluateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Evaluate Project Sectioning Api Projects  Project Id  Sectioning Evaluate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Evaluate Project Sectioning",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/projects/{project_id}/sectioning/optimize": {
+      "post": {
+        "operationId": "optimize_project_sectioning_api_projects__project_id__sectioning_optimize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SectioningOptimizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Optimize Project Sectioning Api Projects  Project Id  Sectioning Optimize Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Optimize Project Sectioning",
         "tags": [
           "projects"
         ]

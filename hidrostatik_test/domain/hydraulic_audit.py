@@ -506,7 +506,7 @@ class ExistingSectionInput:
 def water_density_kg_per_m3(temp_c: float = 15.0) -> float:
     """Return water density at atmospheric pressure for the given temperature (NGTL 5007 / 5.6)."""
     try:
-        return float(calculate_water_density(float(temp_c)))
+        return float(calculate_water_density(float(temp_c), 1.01325))
     except Exception:
         t = float(temp_c)
         return (
@@ -763,19 +763,20 @@ def _resolve_wt_breakdown(
             raw_spans.append((a, b, *spec))
 
     return [
-        _build_wt_item(a, b, b - a, wt, od, smys, grade)
-        for a, b, wt, od, smys, grade in raw_spans
+        _build_wt_item(a, b, b - a, wt, od, smys, grade) for a, b, wt, od, smys, grade in raw_spans
     ]
 
 
-def _governing_location_class(
-    profile: PipelineProfile, start_kp_m: float, end_kp_m: float
-) -> int:
+def _governing_location_class(profile: PipelineProfile, start_kp_m: float, end_kp_m: float) -> int:
     overlapping: list[tuple[float, float, int]] = []
     for zone in profile.class_zones:
         if zone.end_kp_m > start_kp_m + 1e-6 and zone.start_kp_m < end_kp_m - 1e-6:
             overlapping.append(
-                (max(start_kp_m, zone.start_kp_m), min(end_kp_m, zone.end_kp_m), zone.location_class)
+                (
+                    max(start_kp_m, zone.start_kp_m),
+                    min(end_kp_m, zone.end_kp_m),
+                    zone.location_class,
+                )
             )
     if not overlapping:
         return profile.default_location_class
@@ -900,7 +901,9 @@ def evaluate_section(
                 else limiting_seg
             )
             seg_allow = max(seg_here.p_100_smys_bar * smys_factor - policy.pressure_margin_bar, 0.0)
-            util = (p_loc / seg_here.p_100_smys_bar * 100.0) if seg_here.p_100_smys_bar > 0 else 999.0
+            util = (
+                (p_loc / seg_here.p_100_smys_bar * 100.0) if seg_here.p_100_smys_bar > 0 else 999.0
+            )
             if util > max_local_util:
                 max_local_util = util
                 worst_local_seg = seg_here
@@ -917,7 +920,9 @@ def evaluate_section(
     within_length = length_m <= policy.max_length_m + 1e-6
     within_volume = total_volume_m3 <= policy.max_volume_m3 + 1e-6
     within_pressure = (
-        (not local_exceeded) if policy.local_smys_check else (p_max_bar <= allowable_p_max_bar + 1e-6)
+        (not local_exceeded)
+        if policy.local_smys_check
+        else (p_max_bar <= allowable_p_max_bar + 1e-6)
     )
 
     reasons: list[str] = []
@@ -980,9 +985,8 @@ def evaluate_section(
         if feat.kp_end_m > start_kp_m + 1e-3 and feat.kp_start_m < end_kp_m - 1e-3:
             features_inside.append(f"{feat.name} ({format_kp(feat.kp_start_m)})")
             if (
-                (policy.isolate_crossings_as_pretest or feat.isolate_pretest)
-                and feat.feature_type not in {"pig_station", "valve_station"}
-            ):
+                policy.isolate_crossings_as_pretest or feat.isolate_pretest
+            ) and feat.feature_type not in {"pig_station", "valve_station"}:
                 pretest_spans.append((feat.kp_start_m - feat_tol, feat.kp_end_m + feat_tol))
     if pretest_spans:
         pretest_spans.sort()
@@ -1076,11 +1080,15 @@ def synthesize_existing_section_points(sec: ExistingSectionInput) -> list[Elevat
     raw_pts: list[tuple[float, float]] = [(s_kp, float(sec.hs_m)), (e_kp, float(sec.he_m))]
     if sec.hmax_m > max(sec.hs_m, sec.he_m) + 0.01:
         cand_hmax_kp = sec.hmax_kp_m if sec.hmax_kp_m is not None else (s_kp + 0.35 * span)
-        kp_max = min(e_kp - min(0.5, span * 0.1), max(s_kp + min(0.5, span * 0.1), float(cand_hmax_kp)))
+        kp_max = min(
+            e_kp - min(0.5, span * 0.1), max(s_kp + min(0.5, span * 0.1), float(cand_hmax_kp))
+        )
         raw_pts.append((kp_max, float(sec.hmax_m)))
     if sec.hmin_m < min(sec.hs_m, sec.he_m) - 0.01:
         cand_hmin_kp = sec.hmin_kp_m if sec.hmin_kp_m is not None else (s_kp + 0.65 * span)
-        kp_min = min(e_kp - min(0.5, span * 0.1), max(s_kp + min(0.5, span * 0.1), float(cand_hmin_kp)))
+        kp_min = min(
+            e_kp - min(0.5, span * 0.1), max(s_kp + min(0.5, span * 0.1), float(cand_hmin_kp))
+        )
         if any(abs(kp_min - k) <= 0.25 for k, _ in raw_pts):
             for frac in (0.65, 0.35, 0.5, 0.25, 0.75):
                 alt_kp = s_kp + frac * span
@@ -1193,7 +1201,9 @@ def evaluate_existing_sections(
             water_sources=list(sec.water_sources),
             warnings=list(sec.warnings),
         )
-        res = evaluate_section(sub_profile, sec.start_kp_m, sec.end_kp_m, policy, section_no=idx + 1)
+        res = evaluate_section(
+            sub_profile, sec.start_kp_m, sec.end_kp_m, policy, section_no=idx + 1
+        )
         res = replace(
             res,
             section_name=(sec.name or "").strip(),

@@ -58,26 +58,23 @@ def _policy_from_dict(raw: dict[str, Any] | None) -> SectioningPolicy:
     d = raw or {}
     locked_raw = d.get("locked_split_kps") or []
     locked = tuple(float(x) for x in locked_raw if as_float(x) is not None)
+    wt_temp = as_float(d.get("water_temp_c"))
+    cross_buf = as_float(d.get("crossing_buffer_m"))
+    ws_weight = as_float(d.get("water_source_preference_weight"))
     return SectioningPolicy(
         max_length_m=float(d.get("max_length_m") or 20000.0),
         max_volume_m3=float(d.get("max_volume_m3") or 12500.0),
         smys_limit_pct=float(d.get("smys_limit_pct") or 100.0),
         pressure_margin_bar=float(d.get("pressure_margin_bar") or 0.0),
-        water_temp_c=float(d.get("water_temp_c") if d.get("water_temp_c") is not None else 15.0),
+        water_temp_c=wt_temp if wt_temp is not None else 15.0,
         split_on_wt_change=bool(d.get("split_on_wt_change", False)),
         split_on_class_change=bool(d.get("split_on_class_change", False)),
         split_at_stations=bool(d.get("split_at_stations", True)),
         forbid_header_in_crossings=bool(d.get("forbid_header_in_crossings", True)),
-        crossing_buffer_m=float(
-            d.get("crossing_buffer_m") if d.get("crossing_buffer_m") is not None else 25.0
-        ),
+        crossing_buffer_m=cross_buf if cross_buf is not None else 25.0,
         isolate_crossings_as_pretest=bool(d.get("isolate_crossings_as_pretest", False)),
         locked_split_kps=locked,
-        water_source_preference_weight=float(
-            d.get("water_source_preference_weight")
-            if d.get("water_source_preference_weight") is not None
-            else 1.0
-        ),
+        water_source_preference_weight=ws_weight if ws_weight is not None else 1.0,
         local_smys_check=bool(d.get("local_smys_check", False)),
         penalize_steep_headers=bool(d.get("penalize_steep_headers", True)),
     )
@@ -110,7 +107,9 @@ def _build_profile_from_master_alignment(
     smys_mpa = as_float(pm.get("smys_mpa"))
     design_p = as_float(pm.get("design_pressure_bar"))
     grade = str(pm.get("material_grade") or "")
-    default_cls = _extract_location_class(pm.get("default_location_class") or pm.get("location_class"), 1)
+    default_cls = _extract_location_class(
+        pm.get("default_location_class") or pm.get("location_class"), 1
+    )
 
     missing: list[str] = []
     if not od_mm or od_mm <= 0:
@@ -129,10 +128,11 @@ def _build_profile_from_master_alignment(
         el = as_float(p.get("elevation_m") if "elevation_m" in p else p.get("ground_elev_m"))
         if kp is None or el is None:
             continue
+        g_el = as_float(p.get("ground_elev_m"))
         pts.append(
             ElevationPoint(
                 kp_m=kp,
-                ground_elev_m=as_float(p.get("ground_elev_m")) if p.get("ground_elev_m") is not None else el,
+                ground_elev_m=g_el if g_el is not None else el,
                 pipe_elev_m=as_float(p.get("pipe_elev_m")),
                 plan_x_m=as_float(p.get("plan_x_m")),
                 plan_z_m=as_float(p.get("plan_z_m")),
@@ -171,7 +171,9 @@ def _build_profile_from_master_alignment(
         e_kp = as_float(z.get("end_kp_m"))
         c_val = _extract_location_class(z.get("location_class"), 0)
         if s_kp is not None and e_kp is not None and e_kp >= s_kp and 1 <= c_val <= 4:
-            cls_zones.append(LocationClassZone(start_kp_m=s_kp, end_kp_m=e_kp, location_class=c_val))
+            cls_zones.append(
+                LocationClassZone(start_kp_m=s_kp, end_kp_m=e_kp, location_class=c_val)
+            )
 
     features: list[SpecialFeature] = []
     for f in alignment.get("features") or alignment.get("landmarks") or []:
@@ -329,11 +331,32 @@ def _session_to_existing_section(
     if hs is None or he is None or hmax is None or hmin is None:
         missing.append("elevations")
 
-    od_mm = as_float(ovr.get("od_mm")) or as_float(geom.get("outside_diameter_mm")) or as_float(project_pipe_defaults.get("od_mm"))
-    wt_mm = as_float(ovr.get("wall_thickness_mm")) or as_float(geom.get("wall_thickness_mm")) or as_float(project_pipe_defaults.get("default_wall_thickness_mm"))
-    smys_mpa = as_float(ovr.get("smys_mpa")) or as_float(prof.get("smys_mpa")) or as_float(project_pipe_defaults.get("smys_mpa"))
-    design_p = as_float(ovr.get("design_pressure_bar")) or as_float(prof.get("design_pressure_bar")) or as_float(project_pipe_defaults.get("design_pressure_bar"))
-    grade = str(ovr.get("material_grade") or inp.get("material_grade") or project_pipe_defaults.get("material_grade") or "")
+    od_mm = (
+        as_float(ovr.get("od_mm"))
+        or as_float(geom.get("outside_diameter_mm"))
+        or as_float(project_pipe_defaults.get("od_mm"))
+    )
+    wt_mm = (
+        as_float(ovr.get("wall_thickness_mm"))
+        or as_float(geom.get("wall_thickness_mm"))
+        or as_float(project_pipe_defaults.get("default_wall_thickness_mm"))
+    )
+    smys_mpa = (
+        as_float(ovr.get("smys_mpa"))
+        or as_float(prof.get("smys_mpa"))
+        or as_float(project_pipe_defaults.get("smys_mpa"))
+    )
+    design_p = (
+        as_float(ovr.get("design_pressure_bar"))
+        or as_float(prof.get("design_pressure_bar"))
+        or as_float(project_pipe_defaults.get("design_pressure_bar"))
+    )
+    grade = str(
+        ovr.get("material_grade")
+        or inp.get("material_grade")
+        or project_pipe_defaults.get("material_grade")
+        or ""
+    )
 
     if not od_mm or od_mm <= 0:
         missing.append("outside_diameter_mm")
@@ -476,7 +499,9 @@ def _extract_project_pipe_defaults(
     return {
         "project_name": project.name,
         "od_mm": as_float(_pick("od_mm", "outside_diameter_mm")),
-        "default_wall_thickness_mm": as_float(_pick("default_wall_thickness_mm", "wall_thickness_mm")),
+        "default_wall_thickness_mm": as_float(
+            _pick("default_wall_thickness_mm", "wall_thickness_mm")
+        ),
         "smys_mpa": as_float(_pick("smys_mpa")),
         "material_grade": str(_pick("material_grade") or ""),
         "design_pressure_bar": as_float(_pick("design_pressure_bar")),
@@ -510,7 +535,9 @@ def run_project_hydraulic_audit(
     )
 
     defaults = dict(project.defaults or {})
-    saved_policy = (defaults.get("hydraulic_audit") or {}).get("policy") or defaults.get("sectioning_policy")
+    saved_policy = (defaults.get("hydraulic_audit") or {}).get("policy") or defaults.get(
+        "sectioning_policy"
+    )
     policy = _policy_from_dict(policy_dict if policy_dict is not None else saved_policy)
     pipe_defaults = _extract_project_pipe_defaults(project, pipe_override=pipe_override)
 
@@ -580,10 +607,15 @@ def run_project_hydraulic_audit(
     effective_pipe_spec = {
         "project_name": project.name,
         "od_mm": pipe_defaults.get("od_mm") or first_wt.od_mm or 406.4,
-        "default_wall_thickness_mm": pipe_defaults.get("default_wall_thickness_mm") or first_wt.wall_thickness_mm,
+        "default_wall_thickness_mm": pipe_defaults.get("default_wall_thickness_mm")
+        or first_wt.wall_thickness_mm,
         "smys_mpa": pipe_defaults.get("smys_mpa") or first_wt.smys_mpa or 415.0,
-        "material_grade": pipe_defaults.get("material_grade") or first_wt.material_grade or "API 5L",
-        "design_pressure_bar": pipe_defaults.get("design_pressure_bar") or valid_inputs[0].design_pressure_bar or 75.0,
+        "material_grade": pipe_defaults.get("material_grade")
+        or first_wt.material_grade
+        or "API 5L",
+        "design_pressure_bar": pipe_defaults.get("design_pressure_bar")
+        or valid_inputs[0].design_pressure_bar
+        or 75.0,
         "default_location_class": pipe_defaults.get("default_location_class") or 1,
     }
 
@@ -677,7 +709,11 @@ def update_project_master_alignment(
     defaults = dict(project.defaults or {})
     pts = alignment_payload.get("profile_points") or []
     pts_sorted = sorted(
-        [p for p in pts if as_float(p.get("kp_m")) is not None and as_float(p.get("elevation_m")) is not None],
+        [
+            p
+            for p in pts
+            if as_float(p.get("kp_m")) is not None and as_float(p.get("elevation_m")) is not None
+        ],
         key=lambda p: float(p["kp_m"]),
     )
     min_kp = float(pts_sorted[0]["kp_m"]) if pts_sorted else 0.0
@@ -688,8 +724,12 @@ def update_project_master_alignment(
         "profile_points": pts_sorted,
         "wt_segments": list(alignment_payload.get("wt_segments") or []),
         "class_zones": list(alignment_payload.get("class_zones") or []),
-        "landmarks": list(alignment_payload.get("landmarks") or alignment_payload.get("features") or []),
-        "features": list(alignment_payload.get("features") or alignment_payload.get("landmarks") or []),
+        "landmarks": list(
+            alignment_payload.get("landmarks") or alignment_payload.get("features") or []
+        ),
+        "features": list(
+            alignment_payload.get("features") or alignment_payload.get("landmarks") or []
+        ),
         "water_sources": list(alignment_payload.get("water_sources") or []),
         "horizontal_curves": list(alignment_payload.get("horizontal_curves") or []),
         "pipe_meta": dict(alignment_payload.get("pipe_meta") or {}),
@@ -723,8 +763,14 @@ def optimize_project_sectioning(
     policy_dict: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     defaults = dict(project.defaults or {})
-    alignment = alignment_override if alignment_override is not None else dict(defaults.get("master_alignment") or {})
-    profile, missing = _build_profile_from_master_alignment(project, alignment, pipe_override=pipe_override)
+    alignment = (
+        alignment_override
+        if alignment_override is not None
+        else dict(defaults.get("master_alignment") or {})
+    )
+    profile, missing = _build_profile_from_master_alignment(
+        project, alignment, pipe_override=pipe_override
+    )
     policy = _policy_from_dict(policy_dict)
     if profile is None:
         return {
@@ -751,8 +797,14 @@ def evaluate_project_custom_splits(
     policy_dict: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     defaults = dict(project.defaults or {})
-    alignment = alignment_override if alignment_override is not None else dict(defaults.get("master_alignment") or {})
-    profile, missing = _build_profile_from_master_alignment(project, alignment, pipe_override=pipe_override)
+    alignment = (
+        alignment_override
+        if alignment_override is not None
+        else dict(defaults.get("master_alignment") or {})
+    )
+    profile, missing = _build_profile_from_master_alignment(
+        project, alignment, pipe_override=pipe_override
+    )
     policy = _policy_from_dict(policy_dict)
     if profile is None:
         return {
@@ -805,7 +857,12 @@ def commit_sectioning_plan(
         sliced_pts = [
             {
                 "station_m": round(float(p["kp_m"]) - s_kp, 2),
-                "elevation_m": round(float(p["pipe_elev_m"] if p.get("pipe_elev_m") is not None else p["ground_elev_m"]), 3),
+                "elevation_m": round(
+                    float(
+                        p["pipe_elev_m"] if p.get("pipe_elev_m") is not None else p["ground_elev_m"]
+                    ),
+                    3,
+                ),
                 "plan_x_m": p.get("plan_x_m"),
                 "plan_z_m": p.get("plan_z_m"),
             }

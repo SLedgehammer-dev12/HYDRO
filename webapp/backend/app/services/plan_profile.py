@@ -24,6 +24,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from hidrostatik_test.services import scanned_profile_ocr, vector_profile_parser
+from hidrostatik_test.services.profile_parsers import (
+    STRUCTURED_PROFILE_EXTENSIONS,
+    parse_structured_profile_file,
+)
 from hidrostatik_test.services.report_ocr import (
     SPREADSHEET_EXTENSIONS,
     SUPPORTED_EXTENSIONS,
@@ -2047,11 +2051,6 @@ def _extract_sideways_cad_plan_profile(
     return parsed
 
 
-from hidrostatik_test.services.profile_parsers import (
-    STRUCTURED_PROFILE_EXTENSIONS,
-    parse_structured_profile_file,
-)
-
 _SUPPORTED_CAD_EXTENSIONS = {".dwg", ".dxf"}
 _SUPPORTED_PLAN_PROFILE_EXTENSIONS = (
     (set(SUPPORTED_EXTENSIONS) - set(SPREADSHEET_EXTENSIONS))
@@ -3179,7 +3178,7 @@ def _warn_missing_design_pressure(
     parsed["pipe_meta_missing"] = [
         k
         for k in ("outside_diameter_mm", "wall_thickness_mm", "smys_mpa", "design_pressure_bar")
-        if pm.get(k) is None or (isinstance(pm.get(k), (int, float)) and pm.get(k) <= 0)
+        if (val := pm.get(k)) is None or (isinstance(val, (int, float)) and val <= 0)
     ]
     return parsed
 

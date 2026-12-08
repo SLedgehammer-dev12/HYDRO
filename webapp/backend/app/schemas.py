@@ -625,7 +625,6 @@ class HydraulicReportExportRequest(StrictModel):
     section_overrides: dict[str, dict[str, Any]] | None = None
 
 
-
 class OcrApplyRequest(StrictWriteModel):
     session_id: str | None = None
     fields: list[str] | None = None

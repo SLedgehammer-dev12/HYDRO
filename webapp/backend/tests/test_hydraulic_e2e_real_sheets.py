@@ -220,8 +220,12 @@ def test_e2e_csv_master_alignment_dp_sectioning_custom_split_and_reports(client,
     assert cs["hydraulic_audit"]["status"] == "ok"
 
     # 6. Export Detailed PDF & Excel from committed sections
-    pdf_resp = client.post(f"/api/projects/{pid}/hydraulic-audit/export/pdf", json={}, headers=headers)
+    pdf_resp = client.post(
+        f"/api/projects/{pid}/hydraulic-audit/export/pdf", json={}, headers=headers
+    )
     assert pdf_resp.status_code == 200 and pdf_resp.content.startswith(b"%PDF-")
 
-    xls_resp = client.post(f"/api/projects/{pid}/hydraulic-audit/export/xlsx", json={}, headers=headers)
+    xls_resp = client.post(
+        f"/api/projects/{pid}/hydraulic-audit/export/xlsx", json={}, headers=headers
+    )
     assert xls_resp.status_code == 200 and xls_resp.content.startswith(b"PK\x03\x04")

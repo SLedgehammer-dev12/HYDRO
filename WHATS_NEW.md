@@ -1,7 +1,15 @@
-# Neler Yeni — HYDRO v2.9.7 (What's New)
+# Neler Yeni — HYDRO v2.10.0 (What's New)
 
-**Sürüm:** `v2.9.7` (`hidrostatik-test-v2.9.7`)  
-**Tarih:** 2026-12-08
+**Sürüm:** `v2.10.0` (`hidrostatik-test-v2.10.0`)  
+**Tarih:** 2026-12-09
+
+---
+
+### v2.10.0 Öne Çıkanlar
+- **Çoklu Test Bölümü NGTL 5007 Hidrolik Kontrol Motoru (`Hidrolik Kontrolü Hesapla`):** OCR Plan-Profil veya Hidrostatik Test Profili akışından proje ve test bölümleri oluşturulduğunda tüm bölümler için otomatik olarak $P_{\min}/P_{\max}$, hidrostatik yük $\Delta P$, Barlow %100 SMYS, çevresel gerilme ($\sigma_{\text{hoop}}$), muhafazakâr ve yerel KP SMYS kontrolü, çoklu WT hacim dağılımı, $1.33\times P_{\max}$ başlık derecesi, $V_p$, $dP/dT$, %0.2 akma hacmi, Madde 10.4.3 sıcaklık probları ve kaskad su yeniden kullanımı hesaplanır.
+- **Profil & Bölümleme Stüdyosu (DP Otomatik Bölümleme + 2D Etkileşimli Grafik):** Kayıtlı Ana Güzergâh veya sıfırdan manuel profil üzerinde NGTL 5007 Dinamik Programlama (DP) motoruyla optimum test bölümleri üretilir; 2D SVG kot + sürekli hidrostatik basınç zarfı grafiğinde sınırlar sürüklenebilir, kilitlenebilir ve tek tıkla projeye kaydedilebilir.
+- **Çoklu Format Profil Okuma & Manuel Boru/Malzeme Girişi:** Excel/CSV/TXT/NCN, KML/KMZ ve GeoJSON/GPX/LandXML profil desteği eklendi; OCR'da okunamayan alanlar için **ASME B36.10 (6"–80")** tüm çaplar, **API 5L PSL2 (Gr.B/L245 – X120/L830)** tüm kaliteler ve **Canlı Hidrolik Basınç Penceresi** eklendi.
+- **Kurumsal Hidrolik Rapor Merkezi (PDF A4+A3 & 7 Sekmeli Excel):** Kapak + imza bloğu + %100 SMYS referans tablosu + bölüm başına 6 bloklu hesap sayfası ve A3 yatay 2D kot/basınç grafiği içeren Detaylı PDF, A3 Genel Profil PDF ve canlı formüllü 7 sekmeli Excel çıktıları eklendi.
 
 ---
 
