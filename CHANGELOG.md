@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.9.7 - 2026-12-08
+
+### Added & Changed
+
+- **Kuyrukta Dosya Bazlı & Genel Yüzde İlerleme Barı (`plan_profile_queue.py`, `projects.py`, `api.ts`, `PlanProfileQueueList.tsx`, `PlanProfilePanel.tsx`, `PlanProfileScanModal.tsx`)**:
+  - `PlanProfileScanQueue` (`max_workers=4`) çift disk kopyalamasını kaldırdı (`scan_plan_profile_staged_file`), `GET /api/projects/plan-profile/scan-jobs/{job_id}` `async def` yapıldı ve her iş için canlı monotonik `progress` (`stage`, `percent`, `detail`, `pages_done`, `pages_total`, `engine`, `orientation_deg`, `elapsed_s`) eklendi.
+  - Tüm PDF/DWG/DXF/görsel yüklemeleri 700 ms polling + 3 geçici hata retry'ı + `AbortController` ile çalışır; kuyruk üstünde **genel ilerleme yüzdesi barı + geçen/kalan ETA**, her dosya satırında **canlı yüzde barı + aşama/sayfa/motor/yön** gösterilir.
+- **Yerleşik LibreDWG (`dwg2dxf`) Paketleme (`HydroWeb.spec`, `release.yml`, `plan_profile.py`)**:
+  - macOS (`@loader_path` dylib relocation + codesign) ve Windows (`dwg2dxf.exe` + companion DLLs) release derlemelerine yerleşik `bundled_bin` paketlemesi ve `_find_dwg2dxf` otomatik keşfi eklendi.
+
+### Fixed
+
+- **PDF OCR 2–10× Hızlandırma & Zaman Aşımı Düzeltmesi (`scanned_profile_ocr.py`, `report_ocr.py`, `plan_profile.py`, `vector_profile_parser.py`)**:
+  - Dinamik preflight DPI (`160` dikey / `120` yatay, ≤ 24M px) ile A3 taranmış sayfaların `> 2800 px` sınırını aşıp sayfa başına 25–60+ karolu OCR'a patlaması giderildi (11 sayfalık Hizan PDF: 46–300+ sn → **19–23 sn**, 11/11 bölüm).
+  - Tek geçişli metin katmanı kontrolü (`_pdf_has_embedded_text`), `tried_scanned_fallback` çift tarama koruması, `_classification_text` korunumu, kapak sayfası toleranslı erken çıkış, `pypdfium2`/`fitz`/`RapidOCR` thread kilidi, Quartz 36M-px tavanı ve macOS'ta Apple Vision önceliği eklendi.
+- **DWG/DXF Hızlandırma & Bozuk Dosya Kurtarma (`plan_profile.py`)**:
+  - Survey-cloud katman eleme (`Y_KOT_NOKTASI`, `NKOT`, `N_TAKEOMETRI`, `UCGEN_MODEL`, `EGRI_1M/2M`) ve `bisect` $O(\log K)$ KP/kot eşleştirmesiyle gerçek BOTAŞ DWG paftaları **4–7 sn**'ye indirildi.
+  - İzole ASCII çalışma dizini (`input.dwg`), pozitif exit code'da `EOF` kontrollü DXF kabulü, tüm dönüşüm/timeout/parse hatalarında `-m` kurtarma yedeği ve `latin-1` + güvenli satır bölme (`0x85`/`∅` bozulmaz) + group code `5`/`105` desteği eklendi.
+
 ## 2.9.6 - 2026-12-08
 
 ### Fixed

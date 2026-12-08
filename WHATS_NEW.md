@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.9.6 (What's New)
+# Neler Yeni — HYDRO v2.9.7 (What's New)
 
-**Sürüm:** `v2.9.6` (`hidrostatik-test-v2.9.6`)  
+**Sürüm:** `v2.9.7` (`hidrostatik-test-v2.9.7`)  
 **Tarih:** 2026-12-08
+
+---
+
+### v2.9.7 Öne Çıkanlar
+- **Kuyrukta Canlı Dosya Bazlı & Genel Yüzde İlerleme Barları:** Plan-Profil tarama kuyruğundaki her dosya için ayrı canlı yüzde barı + aşama/sayfa/motor/yön bilgisi ve üstte genel ilerleme yüzdesi + tahmini kalan süre (`ETA`) eklendi.
+- **PDF & DWG Okuma Hızında Büyük Sıçrama (HydroSection Mimarisi):** Dinamik preflight DPI (`160/120`, ≤ 24M px) ve tek geçişli tarama ile 11 sayfalık taranmış hidrostatik profil PDF'leri ~19–23 saniyede 11/11 bölüm çıkarır; DWG paftaları katman eleme + `bisect` $O(\log K)$ ve dayanıklı `-m` kurtarma ile 4–7 saniyede tamamlanır.
+- **Yerleşik LibreDWG (`dwg2dxf`) Paketlemesi:** macOS ve Windows kurulum paketlerine `dwg2dxf` doğrudan dahil edildi; harici kurulum gerekmeden `.dwg` paftaları okunabilir.
 
 ---
 
