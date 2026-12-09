@@ -2065,9 +2065,9 @@ def evaluate_all_form_findings(
             )
             if prof_calc.get("passed") is not None and form_code == "strength":
                 p_obs_max = _finite(str_calc.get("p_max_obs_bar"))
-                p_req_min = _finite(prof_calc.get("min_required_pressure_bar"))
-                p_req_max = _finite(prof_calc.get("max_allowed_pressure_bar"))
-                p_100 = _finite(prof_calc.get("pressure_at_100_smys_bar"))
+                p_req_min = _finite(prof_calc.get("p_min_bar"))
+                p_req_max = _finite(prof_calc.get("p_max_bar"))
+                p_100 = _finite(prof_calc.get("p_100_smys_bar"))
                 win_ok = bool(prof_calc["passed"])
                 obs_note = ""
                 if p_obs_max is not None and p_req_min is not None and p_req_max is not None:

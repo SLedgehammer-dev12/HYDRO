@@ -43,6 +43,11 @@ from hidrostatik_test.domain import (
 )
 from hidrostatik_test.domain.operations import get_pig_speed_limit
 from hidrostatik_test.domain.pressurization import PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT
+from hidrostatik_test.domain.pressurization_monitor import (
+    PressurizationRampInputs,
+    PressurizationReading,
+    evaluate_pressurization_ramp,
+)
 from hidrostatik_test.domain.time_series import (
     THERMAL_BALANCE_MIN_HOURS,
     THERMAL_BALANCE_THRESHOLD_C,
@@ -3824,6 +3829,140 @@ def evaluate_section_calculations(
     )
     st_p_max = _finite_float(strength_pr.get("p_max_bar"))
     st_p_min = _finite_float(strength_pr.get("p_min_bar"))
+    st_p_req_min = _finite_float(profile_eval.get("p_min_bar"))
+    st_p_req_max = _finite_float(profile_eval.get("p_max_bar"))
+    st_p_100_smys = _finite_float(profile_eval.get("p_100_smys_bar"))
+
+    # Madde 14.2: %95 -> %100 hedef basinc/SMYS basinc-hacim izleme (evaluate_pressurization_ramp)
+    ramp_p100: float | None = None
+    ramp_p100_source: str | None = None
+    if (
+        st_p_100_smys is not None
+        and st_p_100_smys > 0
+        and (st_p_max is None or st_p_max >= 0.95 * st_p_100_smys - 1e-6)
+    ):
+        ramp_p100 = st_p_100_smys
+        ramp_p100_source = "profile_100_smys"
+    elif st_p_req_min is not None and st_p_req_min > 0:
+        ramp_p100 = st_p_req_min
+        ramp_p100_source = "profile_target_pressure"
+    elif st_p_max is not None and st_p_max > 0:
+        ramp_p100 = st_p_max
+        ramp_p100_source = "observed_p_max"
+
+    ramp_filled_ref = (
+        st_v_total
+        if st_v_total is not None and st_v_total > 0
+        else (st_v_fill if st_v_fill is not None and st_v_fill > 0 else st_vt)
+    )
+    ramp_res = None
+    ramp_has_timestamps = False
+    if strength_rows and ramp_p100 is not None and ramp_filled_ref is not None and ramp_filled_ref > 0:
+        readings_buf: list[PressurizationReading] = []
+        first_t_min: float | None = None
+        prev_t_min: float | None = None
+        missing_ts_count = 0
+        distinct_ts_count = 0
+        running_cum = 0.0
+        prev_raw_cum: float | None = None
+        stage_offset = 0.0
+
+        def _parse_hhmm_min(raw_ts: Any) -> float | None:
+            s = str(raw_ts or "").strip()
+            m_ts = re.search(r"(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?", s)
+            if not m_ts:
+                return None
+            hh = int(m_ts.group(1))
+            mm = int(m_ts.group(2))
+            ss = int(m_ts.group(3) or 0)
+            if hh > 23 or mm > 59 or ss > 59:
+                return None
+            return hh * 60.0 + mm + ss / 60.0
+
+        for idx_r, r in enumerate(strength_rows):
+            if not isinstance(r, dict):
+                continue
+            p0_r = _finite_float(r.get("p_initial_bar"))
+            p1_r = _finite_float(r.get("p_final_bar"))
+            p_curr = p1_r if p1_r is not None else p0_r
+            if p_curr is None or p_curr < 0:
+                continue
+            sv_r = _finite_float(r.get("step_water_m3"))
+            cv_r = _finite_float(r.get("total_water_m3"))
+            if sv_r is not None and sv_r >= 0:
+                running_cum = running_cum + sv_r
+            elif cv_r is not None and cv_r >= 0:
+                if prev_raw_cum is not None and cv_r + 1e-4 < prev_raw_cum:
+                    stage_offset += prev_raw_cum
+                prev_raw_cum = cv_r
+                running_cum = stage_offset + cv_r
+            else:
+                continue
+
+            t_parsed = _parse_hhmm_min(r.get("time_str"))
+            if t_parsed is not None:
+                if first_t_min is None:
+                    first_t_min = t_parsed
+                rel_t = t_parsed - first_t_min
+                if rel_t < 0:
+                    rel_t += 1440.0
+                if prev_t_min is not None and rel_t > prev_t_min + 1e-4:
+                    distinct_ts_count += 1
+            else:
+                missing_ts_count += 1
+                rel_t = 0.0 if prev_t_min is None else prev_t_min + 1.0
+
+            if idx_r == 0 and not readings_buf and p0_r is not None and p0_r >= 0 and p1_r is not None:
+                readings_buf.append(
+                    PressurizationReading(
+                        elapsed_min=0.0,
+                        pressure_bar=p0_r,
+                        cumulative_added_volume_m3=0.0,
+                    )
+                )
+                prev_t_min = 0.0
+
+            elapsed_val = rel_t if prev_t_min is None else max(rel_t, prev_t_min + 0.01)
+            readings_buf.append(
+                PressurizationReading(
+                    elapsed_min=elapsed_val,
+                    pressure_bar=p_curr,
+                    cumulative_added_volume_m3=running_cum,
+                )
+            )
+            prev_t_min = elapsed_val
+
+        ramp_has_timestamps = distinct_ts_count >= 1 and missing_ts_count == 0
+        if len(readings_buf) >= 2:
+            try:
+                ramp_res = evaluate_pressurization_ramp(
+                    PressurizationRampInputs(
+                        readings=tuple(readings_buf),
+                        test_pressure_100_smys_bar=ramp_p100,
+                        total_filled_volume_m3=ramp_filled_ref,
+                    )
+                )
+            except ValidationError:
+                ramp_res = None
+
+    st_p_95_smys = round(0.95 * ramp_p100, 2) if ramp_p100 is not None else None
+    st_v_95_100 = round(ramp_res.pumped_since_95_smys_m3, 4) if ramp_res is not None else None
+    st_v_95_100_pct = round(ramp_res.excess_volume_percent, 4) if ramp_res is not None else None
+    st_v_95_100_limit = round(ramp_res.excess_volume_limit_m3, 4) if ramp_res is not None else None
+    st_ramp_formula = (
+        f"%95 SMYS ({st_p_95_smys:.2f} bar) → {ramp_p100:.2f} bar: "
+        f"{st_v_95_100:.3f} / {ramp_filled_ref:.2f} × 100 = %{st_v_95_100_pct:.3f} "
+        f"(sınır ≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f})"
+        if ramp_res is not None
+        and ramp_res.reached_95_smys
+        and st_p_95_smys is not None
+        and ramp_p100 is not None
+        and ramp_filled_ref is not None
+        and st_v_95_100 is not None
+        and st_v_95_100_pct is not None
+        else None
+    )
+
     st_vol_formula = (
         f"({st_v_fill:.2f} + {st_v_added:.3f} − {st_vt:.2f}) / {st_v_total:.3f} × 100 = %{st_excess_pct:.2f}"
         if st_v_fill is not None
@@ -3833,13 +3972,23 @@ def evaluate_section_calculations(
         and st_excess_pct is not None
         else None
     )
-    strength_eval: dict[str, Any] = {
-        "status": (
+    if ramp_res is not None and ramp_res.reached_95_smys:
+        st_status = (
             "passed"
-            if st_excess_pct is not None
-            and abs(st_excess_pct) <= PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT
-            else ("warning" if st_excess_pct is not None else "pending")
-        ),
+            if not ramp_res.volume_limit_exceeded
+            else ("failed" if ramp_res.stop_required else "warning")
+        )
+    elif st_excess_pct is not None:
+        st_status = (
+            "passed"
+            if abs(st_excess_pct) <= PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT
+            else "warning"
+        )
+    else:
+        st_status = "pending"
+
+    strength_eval: dict[str, Any] = {
+        "status": st_status,
         "v_fill_m3": st_v_fill,
         "v_added_m3": st_v_added,
         "v_added_step_sum_m3": st_step_sum,
@@ -3854,9 +4003,29 @@ def evaluate_section_calculations(
         "volume_formula": st_vol_formula,
         "p_min_obs_bar": st_p_min,
         "p_max_obs_bar": st_p_max,
-        "p_req_min_bar": profile_eval.get("min_required_pressure_bar"),
-        "p_req_max_bar": profile_eval.get("max_allowed_pressure_bar"),
-        "p_100_smys_bar": profile_eval.get("pressure_at_100_smys_bar"),
+        "p_req_min_bar": st_p_req_min,
+        "p_req_max_bar": st_p_req_max,
+        "p_100_smys_bar": st_p_100_smys,
+        "p_95_smys_bar": st_p_95_smys,
+        "p_100_source": ramp_p100_source,
+        "reached_95_smys": ramp_res.reached_95_smys if ramp_res is not None else None,
+        "reached_100_smys": ramp_res.reached_100_smys if ramp_res is not None else None,
+        "v_95_to_100_m3": st_v_95_100,
+        "v_95_to_100_pct": st_v_95_100_pct,
+        "v_95_to_100_limit_m3": st_v_95_100_limit,
+        "stop_required": ramp_res.stop_required if ramp_res is not None else None,
+        "monitoring_gaps_count": len(ramp_res.monitoring_gaps) if ramp_res is not None else None,
+        "max_ramp_rate_bar_per_min": (
+            round(ramp_res.max_ramp_rate_bar_per_min, 3)
+            if ramp_res is not None and ramp_has_timestamps
+            else None
+        ),
+        "ramp_rate_violations_count": (
+            len(ramp_res.ramp_rate_violations)
+            if ramp_res is not None and ramp_has_timestamps
+            else None
+        ),
+        "ramp_formula": st_ramp_formula,
         "dp_sum_bar": st_dp_sum if st_dp_sum > 0 else None,
         "v_theor_pv_m3": st_v_theor_pv,
         "pv_ratio": st_pv_ratio,
@@ -4221,8 +4390,85 @@ def evaluate_operational_checks(
         else ""
     )
     if strength_form or press_form:
-        has_pv = int(str_log.get("row_count") or 0) >= 3 or int(pr_log.get("row_count") or 0) >= 3
+        has_pv = (
+            int(str_log.get("row_count") or 0) >= 3
+            or int(pr_log.get("row_count") or 0) >= 3
+            or int(str_calc.get("row_count") or 0) >= 2
+        )
+        v95_m3 = str_calc.get("v_95_to_100_m3")
+        v95_pct = str_calc.get("v_95_to_100_pct")
         if (
+            has_pv
+            and str_calc.get("reached_95_smys") is True
+            and v95_m3 is not None
+            and v95_pct is not None
+            and filled_m3 is not None
+            and float(filled_m3) > 0
+        ):
+            total_filled = float(filled_m3) + float(press_added or 0.0)
+            p_span = f"{pr_pr.get('p_min_bar') or str_pr.get('p_min_bar') or '?'}–{pr_pr.get('p_max_bar') or str_pr.get('p_max_bar') or '?'} bar"
+            ramp_detail = str_calc.get("ramp_formula") or (
+                f"%95 SMYS sonrası basılan = {float(v95_m3):.3f} m³ (%{float(v95_pct):.3f})"
+            )
+            vt_note = ""
+            severe_underfill = False
+            if vt_geom and float(vt_geom) > 0:
+                diff_m3 = total_filled - float(vt_geom)
+                signed_dev_pct = (diff_m3 / float(vt_geom)) * 100.0
+                vt_note = (
+                    f" [Bilgi: V_dolum ({float(filled_m3):.2f} m³) + V_ilave ({float(press_added or 0.0):.3f} m³{stage_note}) "
+                    f"= {total_filled:.3f} m³, Vt = {float(vt_geom):.2f} m³, sayaç/geometrik fark %{signed_dev_pct:+.2f}.]"
+                )
+                severe_underfill = signed_dev_pct < -5.0
+            gaps_cnt = int(str_calc.get("monitoring_gaps_count") or 0)
+            gap_note = f" (Not: {gaps_cnt} adımda >0,2 bar izleme aralığı gözlendi.)" if gaps_cnt > 0 else ""
+
+            if severe_underfill:
+                _set(
+                    "pressurization_volume",
+                    lbl,
+                    ref,
+                    checked=False,
+                    status="failed",
+                    message=(
+                        f"Basınçlandırılan toplam su hacmi geometrik hacmin ciddi şekilde altında (%{signed_dev_pct:+.2f}). "
+                        f"{ramp_detail}.{vt_note}"
+                    ),
+                    expected=f"≥ {float(vt_geom) * 0.95:.2f} m³ (-%5 altı sınır) ve %95→%100 ≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f}",
+                    actual=f"{total_filled:.3f} m³ (%{signed_dev_pct:+.2f})",
+                    sources=[f["form_code"] for f in (strength_form, press_form) if f],
+                )
+            elif float(v95_pct) <= PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT + 1e-9:
+                _set(
+                    "pressurization_volume",
+                    lbl,
+                    ref,
+                    checked=True,
+                    status="passed",
+                    message=f"Madde 14.2 (%95→%100 SMYS) basınç-hacim kontrolü ({p_span}) doğrulandı. {ramp_detail}{gap_note}{vt_note}",
+                    expected=f"≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f} (%95→%100 SMYS)",
+                    actual=f"%{float(v95_pct):.3f} ({float(v95_m3):.3f} m³)",
+                    sources=[f["form_code"] for f in (strength_form, press_form) if f],
+                )
+            else:
+                stop_req = bool(str_calc.get("stop_required"))
+                _set(
+                    "pressurization_volume",
+                    lbl,
+                    ref,
+                    checked=False,
+                    status="failed" if stop_req else "warning",
+                    message=(
+                        f"Madde 14.2 sınırı aşıldı: %95→%100 SMYS aralığında basılan su (%{float(v95_pct):.3f}) "
+                        f"izin verilen %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f} sınırını geçiyor"
+                        f"{'; basınçlandırma durdurulmalı ve İdare talimatı beklenmelidir' if stop_req else ''}. "
+                        f"{ramp_detail}{gap_note}{vt_note}"
+                    ),
+                    expected=f"≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f} (%95→%100 SMYS)",
+                    actual=f"%{float(v95_pct):.3f} ({float(v95_m3):.3f} m³)",
+                    sources=[f["form_code"] for f in (strength_form, press_form) if f],
+                )
+        elif (
             has_pv
             and vt_geom
             and float(vt_geom) > 0
@@ -4230,7 +4476,7 @@ def evaluate_operational_checks(
             and press_added is not None
             and float(filled_m3) > 0
         ):
-            # Verify Madde 14.2: compare pressurized volume against geometric volume (detect both overfill & underfill)
+            # Fallback when step-by-step P-V rows are unavailable: compare total volume against geometric Vt
             total_filled = float(filled_m3) + float(press_added)
             diff_m3 = total_filled - float(vt_geom)
             signed_dev_pct = (diff_m3 / float(vt_geom)) * 100.0

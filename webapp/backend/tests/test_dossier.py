@@ -1270,6 +1270,54 @@ def test_strict_domain_invariants_and_boundary_guards():
     assert pv_no_vol["pressurization_volume"]["status"] == "warning"
     assert pv_no_vol["pressurization_volume"]["checked"] is False
 
+    # 5b) Clause 14.2 (%95 -> %100 SMYS) with step rows & multi-stage reset:
+    # Even when V_dolum + V_ilave - Vt is ~1.9% (> 0.2%), if %95->%100 pumped volume is <= 0.2%,
+    # pressurization_volume must pass.
+    c142_hdr = {
+        "outside_diameter_mm": 1016.0,
+        "wall_thickness_mm": 11.9,
+        "length_m": 624.66,
+        "section_volume_m3": 482.88,
+    }
+    c142_forms = {
+        "filling": {
+            "form_code": "filling",
+            "status": "filled",
+            "extracted_data": {"filling": {"total_filled_m3": 490.0}},
+        },
+        "strength": {
+            "form_code": "strength",
+            "status": "filled",
+            "extracted_data": {
+                "time_log": {"row_count": 4},
+                "pressurization": {"p_min_bar": 46.0, "p_max_bar": 99.0, "total_added_water_m3": 2.214},
+                "rows": [
+                    {"time_str": "09:00", "p_initial_bar": 46.0, "p_final_bar": 80.0, "step_water_m3": 1.300, "total_water_m3": 1.300},
+                    {"time_str": "09:20", "p_initial_bar": 80.0, "p_final_bar": 94.05, "step_water_m3": 0.709, "total_water_m3": 0.709},
+                    {"time_str": "09:30", "p_initial_bar": 94.05, "p_final_bar": 97.0, "step_water_m3": 0.120, "total_water_m3": 0.829},
+                    {"time_str": "09:40", "p_initial_bar": 97.0, "p_final_bar": 99.0, "step_water_m3": 0.085, "total_water_m3": 0.914},
+                ],
+            },
+        },
+    }
+    c142_calcs = evaluate_section_calculations(c142_hdr, c142_forms)
+    _, c142_checks = evaluate_operational_checks(c142_hdr, c142_forms, c142_calcs)
+    assert c142_checks["pressurization_volume"]["status"] == "passed"
+    assert c142_checks["pressurization_volume"]["checked"] is True
+    assert c142_calcs["strength"]["stage_count"] == 2
+    assert c142_calcs["strength"]["v_95_to_100_m3"] == pytest.approx(0.205, abs=1e-3)
+    assert c142_calcs["strength"]["v_95_to_100_pct"] < 0.2
+
+    # Clause 14.2 violation (> 0.2% pumped between 95% and 100% SMYS before reaching target) -> failed
+    c142_forms["strength"]["extracted_data"]["rows"][2]["step_water_m3"] = 1.200
+    c142_forms["strength"]["extracted_data"]["rows"][2]["p_final_bar"] = 96.0
+    c142_forms["strength"]["extracted_data"]["rows"][3]["p_final_bar"] = 97.5
+    c142_fail_calcs = evaluate_section_calculations(c142_hdr, c142_forms)
+    _, c142_fail_checks = evaluate_operational_checks(c142_hdr, c142_forms, c142_fail_calcs)
+    assert c142_fail_calcs["strength"]["stop_required"] is True
+    assert c142_fail_checks["pressurization_volume"]["status"] == "failed"
+    assert c142_fail_checks["pressurization_volume"]["checked"] is False
+
 
 def test_forms_catalog_structured_rows_inline_edit_and_single_form_scan(client, headers, tmp_path):
     commit_pp = client.post(
@@ -3121,6 +3169,9 @@ def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
     assert st_calc["volume_formula"] is not None
     assert "490.00" in st_calc["volume_formula"]
     assert "2.214" in st_calc["volume_formula"]
+    assert st_calc["reached_95_smys"] is True
+    assert st_calc["v_95_to_100_pct"] is not None
+    assert st_calc["v_95_to_100_pct"] <= 0.2
     pr_calc = sec["calculations"]["pressure"]
     assert pr_calc["state_temp_c"] == pytest.approx(28.5665, abs=0.02)
     assert pr_calc["state_temp_source"] is not None
@@ -3138,6 +3189,7 @@ def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
         "fill_records",
         "thermal_balance",
         "air_content_limit",
+        "pressurization_volume",
         "two_hour_hold",
         "pressure_records",
         "depressurize_discharge",
