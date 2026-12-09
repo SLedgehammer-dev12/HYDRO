@@ -2878,3 +2878,250 @@ def test_ercis_and_hizan_ocr_edge_cases_recovery():
     assert spec is not None
     assert spec.code == "calculation_sheet"
     assert extract_page_section_no(p_hizan_profile) == "BÖLÜM 3"
+
+
+def test_section_103_excel_real_values_vt_precedence_and_edge_cases(tmp_path) -> None:
+    """Synthetic Section-103-style workbook covering datetime rows, Form 020 Vt from
+    2.Parametreler ve Veriler, +2TB totals, Form 021 2h 15-min hold, (PA- P)=, and 40" dew-point guard.
+    """
+    import datetime as dt
+
+    import openpyxl
+    from app.services.dossier import analyze_dossier_pages
+
+    from hidrostatik_test.services.report_ocr import extract_text
+
+    wb = openpyxl.Workbook()
+
+    # 1. VERİ (with + 2TB = totals and off-table scratch cell O43)
+    ws_veri = wb.active
+    ws_veri.title = "VERİ"
+    ws_veri.append(["HİDROSTATİK TEST VERİLERİ"])
+    ws_veri.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 1)])
+    ws_veri.append(["Test Bölüm Boyu", ":", "611,16 + 2TB = 624,66", "m"])
+    ws_veri.append(["Test Bölüm Hacmi", ":", "472,55 + 2TB = 482,88", "m3"])
+    ws_veri.append(["Boru Dış Çapı", ":", 1016, "mm"])
+    ws_veri.append(["Boru İç Çapı", ":", 992.2, "mm"])
+    ws_veri.append(["Boru Et Kalınlığı", ":", 11.9, "mm"])
+    ws_veri.append(["İşletme Basıncı", ":", 75, "bar"])
+    ws_veri.append(["Boru Akma Dayanımı (SMYS)", ":", 105.41, "bar"])
+    ws_veri.append(["3.Test Ölçümleri:"])
+    ws_veri.append(
+        [
+            "Başlangıç Noktası",
+            600.88,
+            "250+150",
+            99.0045,
+            0.9392,
+            None,
+            None,
+            "Test Kabini",
+            None,
+            None,
+            None,
+            100.32,
+        ]
+    )
+
+    # 2. DOLUM R (full datetime objects + 10-min intervals)
+    ws_fl = wb.create_sheet("DOLUM R")
+    ws_fl.append(["SU DOLUM RAPORU"])
+    ws_fl.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 20)])
+    ws_fl.append(["Okuma", "Sayaç", "Hacim", "Toplam", "Su Giriş", "Su Basıncı", "NOT"])
+    ws_fl.append(["Saati", "Okuması (m3)", "Değişimi", "Hacim", "Sıcaklığı", "(Bar)", ""])
+    for step in range(4):
+        ws_fl.append(
+            [
+                dt.datetime(2026, 9, 20, 8, step * 10, 0),
+                step * 160,
+                160 if step else 0,
+                step * 160,
+                24.1,
+                50.0 + step,
+                "",
+            ]
+        )
+
+    # 3. HAVA İÇERİK T (Form 020: header has 472,55 + 2TB = 482,88, section 2 has exact Vt=482.8835787)
+    ws_air = wb.create_sheet("HAVA İÇERİK T")
+    ws_air.append(["HAVA İÇERİK TESTİ KABUL RAPORU"])
+    ws_air.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 22)])
+    ws_air.append(["Test Bölüm Hacmi", ":", "472,55 + 2TB = 482,88", "m3"])
+    ws_air.append(["2.Parametreler ve Veriler:"])
+    ws_air.append(["Vp", "Gerekli Teorik Su Miktarı", "(m³) =", 0.03978213461])
+    ws_air.append(["Vpa", "Kullanılan Su Miktarı", "(m³) =", 0.041])
+    ws_air.append(["Vt", "Test Bölümünün Geometrik Hacmi", "(m³) =", 482.8835787])
+    ws_air.append(["A", "Suyun İzotermal Sıkıştırılabilirlik Katsayısı", "(1/Bar) =", 43.916])
+    ws_air.append(["K", "Kaynaklı Borular İçin", "=", 1.02])
+    ws_air.append(["4.Sonuç", ":", 0.03061337461])
+    ws_air.append(["(Vpa/Vp)-1 değeri; 0,06'dan Küçük Olduğu İçin Test Kabul Edilmiştir."])
+
+    # 4. BASINÇ TESTİ (Form 021: datetime with microsecond drift + 2h 15-min hold + 24h hourly)
+    ws_pt = wb.create_sheet("BASINÇ TESTİ ")
+    ws_pt.append(["BASINÇ TESTİ RAPORU"])
+    ws_pt.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 23)])
+    ws_pt.append(
+        [
+            "Zaman",
+            "Basınç",
+            "Çevre Sıcaklığı",
+            "Toprak Sıcaklığı 1",
+            "Boru Sıcaklığı 1",
+            "Avg. Boru Sıcaklığı",
+        ]
+    )
+    base_dt = dt.datetime(2026, 9, 22, 10, 30, 0)
+    for idx in range(9):
+        t_cell = base_dt + dt.timedelta(minutes=15 * idx)
+        if idx == 3:
+            t_cell = t_cell - dt.timedelta(milliseconds=15)  # 11:14:59.985 -> 11:15:00
+        ws_pt.append([t_cell, 99.4, 31.0, 28.2, 28.5, 28.5])
+    for h in range(1, 25):
+        t_cell = base_dt + dt.timedelta(hours=2 + h) + dt.timedelta(milliseconds=10)
+        ws_pt.append([t_cell, 99.45, 30.0, 28.2, 28.57, 28.57])
+    ws_pt.append(["PA=", -0.05, "ΔT=", -0.07])
+
+    # 5. TEST KABUL (Form 022: negative PA + "(PA-   P)=" without Δ glyph)
+    ws_acc = wb.create_sheet("TEST KABUL")
+    ws_acc.append(["BASINÇ TESTİ KABUL RAPORU"])
+    ws_acc.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 23)])
+    ws_acc.append(["2.Parametreler ve Veriler:"])
+    ws_acc.append(["PA", "Ölçülen Basınç Değişimi", "(Bar) =", -0.05])
+    ws_acc.append(["ΔP", "Sıcaklık Değişiminden Kaynaklanan Basınç Değişimi", "(Bar) =", -0.2373])
+    ws_acc.append(["ΔT", "Su Sıcaklığında Oluşan Değişim", "(°C) =", -0.07])
+    ws_acc.append(["B", "Isıl Genleşme Katsayıları Arasındaki Fark", "(1/K) =", 272.62])
+    ws_acc.append(["A", "Suyun İzotermal Sıkıştırılabilirlik Katsayısı", "(1/Bar) =", 43.567])
+    ws_acc.append(["PL", "İzin Verilebilir Basınç Farkı", "(Bar) =", 0.3])
+    ws_acc.append(["(PA-   P)=", 0.1873])
+    ws_acc.append(["4.Sonuç", ":", "0,187 ≤ 0,300"])
+    ws_acc.append(["TEST KABUL EDİLMİŞTİR"])
+
+    # 6. BOŞALTMA (Form 023: single row with two datetime cells)
+    ws_dw = wb.create_sheet("BOŞALTMA")
+    ws_dw.append(["BOŞALTMA KABUL RAPORU"])
+    ws_dw.append(["Test Bölüm No", ":", 103, "Tarih", ":", dt.datetime(2026, 9, 23)])
+    ws_dw.append(["PİG TİPİ", "ATILIŞ", "ALIŞ", "NOT"])
+    ws_dw.append(
+        [
+            "ÇELİK Bİ-Dİ PİG",
+            dt.datetime(2026, 9, 23, 15, 10),
+            dt.datetime(2026, 9, 23, 23, 30),
+            "BOŞALTMA TAMAMLANDI",
+        ]
+    )
+
+    # 7. ÇİĞLENME NOKTASI (blank dew point with 40" project title — must NOT read 40.0 °C!)
+    ws_dp = wb.create_sheet("ÇİĞLENME NOKTASI")
+    ws_dp.append(['40" MANAVGAT-ALANYA-GAZİPAŞA-ANAMUR FAZ2 DOĞAL GAZ BORU HATTI'])
+    ws_dp.append(["ÇİĞLENME NOKTASI RAPORU"])
+    ws_dp.append(["Test Bölüm No", ":", 103])
+
+    xlsx_path = tmp_path / "sec103_synthetic.xlsx"
+    wb.save(xlsx_path)
+
+    pages = extract_text(xlsx_path)
+    dos = analyze_dossier_pages(pages, source_filename=xlsx_path.name)
+    assert len(dos["sections"]) == 1
+    sec = dos["sections"][0]
+    assert sec["header"]["length_m"] == pytest.approx(624.66)
+    assert sec["header"]["section_volume_m3"] == pytest.approx(482.88)
+
+    forms = {f["form_code"]: f for f in sec["present_forms"]}
+    # Form 015: off-table O43 must not leak into min_pressure_bar
+    td_meas = forms["test_data"]["extracted_data"]["test_data"]["test_measurements"]
+    assert td_meas[0]["min_pressure_bar"] is None
+
+    # Form 017: 10-min intervals pass fill_records
+    assert forms["filling"]["extracted_data"]["time_log"]["row_count"] == 4
+    assert sec["check_details"]["fill_records"]["status"] == "passed"
+
+    # Form 020: Vt read from 2.Parametreler ve Veriler (482.8835787), not header (482.88)
+    air_ext = forms["air_acceptance"]["extracted_data"]["air_acceptance"]
+    assert air_ext["vt_m3"] == pytest.approx(482.8835787, abs=1e-6)
+    assert air_ext["reported_passed"] is True
+
+    # Form 021: 33 rows, 2h 15-min hold verified, inline PA= / ΔT= parsed
+    pt_ext = forms["pressure_test"]["extracted_data"]
+    assert pt_ext["time_log"]["row_count"] == 33
+    assert pt_ext["monitoring"]["pa_reported_bar"] == pytest.approx(-0.05)
+    assert pt_ext["monitoring"]["delta_t_reported_c"] == pytest.approx(-0.07)
+    assert sec["check_details"]["two_hour_hold"]["status"] == "passed"
+    assert sec["check_details"]["pressure_records"]["status"] == "passed"
+
+    # Form 022: negative PA + (PA-   P)= parsed
+    pa_ext = forms["pressure_acceptance"]["extracted_data"]["pressure_acceptance"]
+    assert pa_ext["pa_bar"] == pytest.approx(-0.05)
+    assert pa_ext["pa_minus_pt_bar"] == pytest.approx(0.1873)
+
+    # Form 023: single pig run with both launch and receive times
+    dw_runs = forms["dewatering"]["extracted_data"]["pig_runs"]
+    assert len(dw_runs) == 1
+    assert dw_runs[0]["launch_time"] == "15:10"
+    assert dw_runs[0]["receive_time"] == "23:30"
+    assert dw_runs[0]["duration_min"] == pytest.approx(500.0)
+
+    # KUR-002: 40" pipe diameter must NEVER be read as 40.0 °C dew point
+    assert forms["final_drying"]["extracted_data"]["drying"]["measured_dew_point_c"] is None
+    assert forms["final_drying"]["status"] != "failed"
+
+
+_REAL_103_EXCEL = Path("/Users/macbook/Documents/Kodlama/HYDRO/103 BÖLÜM 103 TEST RAPORLARI.xlsx")
+
+
+@pytest.mark.skipif(not _REAL_103_EXCEL.exists(), reason="Local Section 103 Excel fixture absent")
+def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
+    """Full end-to-end API test on the real 103 BÖLÜM 103 TEST RAPORLARI.xlsx workbook."""
+    monkeypatch.setenv("HYDRO_DATA_DIR", str(tmp_path))
+    from app.main import create_app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(create_app())
+    with _REAL_103_EXCEL.open("rb") as handle:
+        resp = client.post(
+            "/api/ocr/analyze",
+            files={
+                "file": (
+                    _REAL_103_EXCEL.name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+        )
+    assert resp.status_code in (200, 201)
+    payload = resp.json()
+    assert payload["metrics"]["low_confidence_fields"] == 0
+    assert payload["report"]["result"]["value"] == "PASS"
+    assert payload["report"]["pressure_test"]["pa"]["value"] == pytest.approx(-0.05)
+
+    sec = payload["dossier"]["sections"][0]
+    assert sec["header"]["length_m"] == pytest.approx(624.66)
+    assert sec["header"]["section_volume_m3"] == pytest.approx(482.88)
+
+    forms = {f["form_code"]: f for f in sec["present_forms"]}
+    assert forms["air_acceptance"]["extracted_data"]["air_acceptance"]["vt_m3"] == pytest.approx(
+        482.8835787, abs=1e-5
+    )
+    assert forms["filling"]["extracted_data"]["time_log"]["row_count"] == 16
+    assert forms["leak_stabilization"]["extracted_data"]["time_log"]["row_count"] == 25
+    assert forms["pressure_test"]["extracted_data"]["time_log"]["row_count"] == 33
+    assert forms["strength"]["extracted_data"]["pressurization"]["temp_c"] == pytest.approx(29.0)
+    assert forms["pressure_acceptance"]["extracted_data"]["pressure_acceptance"][
+        "pa_minus_pt_bar"
+    ] == pytest.approx(0.1873, abs=1e-3)
+    assert len(forms["dewatering"]["extracted_data"]["pig_runs"]) == 1
+    assert forms["final_drying"]["extracted_data"]["drying"]["measured_dew_point_c"] is None
+    assert forms["final_drying"]["status"] != "failed"
+
+    for key in (
+        "ambient_temp",
+        "temp_probes",
+        "fill_air_entry",
+        "fill_records",
+        "thermal_balance",
+        "air_content_limit",
+        "two_hour_hold",
+        "pressure_records",
+        "depressurize_discharge",
+        "forms",
+    ):
+        assert sec["check_details"][key]["status"] == "passed", key

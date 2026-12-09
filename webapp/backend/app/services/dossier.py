@@ -438,6 +438,13 @@ def classify_form_text(text: str, sheet_hint: str = "") -> FormSpec | None:
         if any(needle in combined_title for needle in needles):
             return FORM_SPEC_BY_CODE[form_code]
 
+    # Continuation strength sheets (e.g. "MUKAVEMET TEST 5" whose A10 title formula evaluates to 0)
+    first_line_folded = " ".join(fold_tr((text.splitlines()[:1] or [""])[0]).split())
+    if re.fullmatch(r"mukavemet\s*test(?:\s*\d+)?", first_line_folded) or re.fullmatch(
+        r"mukavemet\s*test(?:\s*\d+)?", folded_sheet
+    ):
+        return FORM_SPEC_BY_CODE["strength"]
+
     # Explicit engineering / chart / BOTAŞ form codes before generic body-text phrase matching
     if "bot-frm-001-027" in folded_all or (
         "maksimum basinc hesabi katsayisi" in folded_all
@@ -1145,6 +1152,13 @@ def _parse_num_after_label(
             if m_delim:
                 rhs = col_tail[m_delim.end() :].strip()
                 if rhs:
+                    if "=" in rhs:
+                        eq_rhs = rhs.rsplit("=", 1)[-1].strip()
+                        val_eq = _first_valid_num_in_segment(
+                            eq_rhs, min_val, max_val, dot_decimal=dot_decimal
+                        )
+                        if val_eq is not None:
+                            return val_eq
                     val = _first_valid_num_in_segment(
                         rhs, min_val, max_val, dot_decimal=dot_decimal
                     )
@@ -1152,6 +1166,13 @@ def _parse_num_after_label(
                         return val
             elif col_tail.strip():
                 cleaned_tail = re.sub(r"\([^)]*\)", " ", col_tail)
+                if "=" in cleaned_tail:
+                    eq_rhs = cleaned_tail.rsplit("=", 1)[-1].strip()
+                    val_eq = _first_valid_num_in_segment(
+                        eq_rhs, min_val, max_val, dot_decimal=dot_decimal
+                    )
+                    if val_eq is not None:
+                        return val_eq
                 val = _first_valid_num_in_segment(
                     cleaned_tail, min_val, max_val, dot_decimal=dot_decimal
                 )
@@ -1318,6 +1339,9 @@ def _match_repaired_ocr_time(
     return None
 
 
+_LEADING_DATE_PREFIX_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+")
+
+
 def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
     """Parse sequential timestamped table rows (`HH:MM` or `HH:MM:SS`) with midnight rollover."""
     lines = [" ".join(ln.split()).strip() for ln in text.splitlines() if ln.strip()]
@@ -1330,6 +1354,40 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
     n = len(lines)
     while i < n:
         line = _TIME_PREFIX_RE.sub("", lines[i]).strip()
+        line = _LEADING_DATE_PREFIX_RE.sub("", line).strip()
+        # Handle untimestamped piped pressurization step rows (`- | 46 | 47 | 0,041 | 0,041 | -`)
+        if line.startswith("- |") and "|" in line:
+            slots: list[float | None] = []
+            nums: list[float] = []
+            row_notes: list[str] = []
+            for cell in line[1:].lstrip(" |").split("|"):
+                tok = cell.strip()
+                if not tok or tok in {"-", "—"}:
+                    slots.append(None)
+                elif not _DATE_RE.search(tok) and re.fullmatch(r"[-+]?\d[\d.,]*", tok):
+                    try:
+                        val = parse_number(tok, dot_decimal=dot_decimal)
+                        slots.append(val)
+                        nums.append(val)
+                    except ValueError:
+                        slots.append(None)
+                        row_notes.append(tok)
+                else:
+                    slots.append(None)
+                    row_notes.append(tok)
+            if nums:
+                entries.append(
+                    {
+                        "time_str": "",
+                        "abs_min": None,
+                        "nums": nums,
+                        "notes": " ".join(row_notes),
+                        "slots": slots,
+                    }
+                )
+                i += 1
+                continue
+
         m_time = _TIME_TOKEN_RE.fullmatch(line) or _TIME_TOKEN_RE.match(line)
         hh = -1
         mm = -1
@@ -1395,10 +1453,13 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
             j = i + 1
             while not is_piped and j < n and j <= i + 24:
                 nxt_raw = lines[j]
-                nxt_time_probe = _TIME_PREFIX_RE.sub("", nxt_raw).strip()
+                nxt_time_probe = _LEADING_DATE_PREFIX_RE.sub(
+                    "", _TIME_PREFIX_RE.sub("", nxt_raw).strip()
+                ).strip()
                 nxt_after = lines[j + 1] if j + 1 < n else ""
                 if (
-                    _TIME_TOKEN_RE.match(nxt_time_probe)
+                    nxt_time_probe.startswith("- |")
+                    or _TIME_TOKEN_RE.match(nxt_time_probe)
                     or _match_repaired_ocr_time(nxt_time_probe, nxt_after, abs_min, entries)
                     is not None
                 ):
@@ -1457,7 +1518,8 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
         len(entries) >= 2
         and entries[-1]["time_str"] in {"00:00", "00:00:00"}
         and not entries[-1]["nums"]
-        and not entries[-1]["notes"]
+        and entries[-1]["abs_min"] is not None
+        and entries[-2]["abs_min"] is not None
         and (entries[-1]["abs_min"] - entries[-2]["abs_min"]) > 120.0
     ):
         entries.pop()
@@ -1474,12 +1536,9 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
             "entries": [],
         }
 
-    steps = [
-        round(entries[k]["abs_min"] - entries[k - 1]["abs_min"], 2) for k in range(1, len(entries))
-    ]
-    duration_h = (
-        (entries[-1]["abs_min"] - entries[0]["abs_min"]) / 60.0 if len(entries) >= 2 else 0.0
-    )
+    timed = [e for e in entries if e["abs_min"] is not None]
+    steps = [round(timed[k]["abs_min"] - timed[k - 1]["abs_min"], 2) for k in range(1, len(timed))]
+    duration_h = (timed[-1]["abs_min"] - timed[0]["abs_min"]) / 60.0 if len(timed) >= 2 else 0.0
     pos_steps = [s for s in steps if s > 0]
     return {
         "row_count": len(entries),
@@ -1487,10 +1546,10 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
         "steps_min": steps,
         "median_step_min": round(statistics.median(pos_steps), 2) if pos_steps else None,
         "max_gap_min": round(max(pos_steps), 2) if pos_steps else 0.0,
-        "first_time": entries[0]["time_str"],
-        "last_time": entries[-1]["time_str"],
-        "first_abs_min": entries[0]["abs_min"],
-        "last_abs_min": entries[-1]["abs_min"],
+        "first_time": timed[0]["time_str"] if timed else None,
+        "last_time": timed[-1]["time_str"] if timed else None,
+        "first_abs_min": timed[0]["abs_min"] if timed else None,
+        "last_abs_min": timed[-1]["abs_min"] if timed else None,
         "entries": entries,
     }
 
@@ -2596,14 +2655,18 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
 
         pa_inline = _parse_num_after_label(
             text,
-            (r"\bPA\s*\(\s*bar\s*\)\s*=?",),
+            (r"\bPA\s*\(\s*bar\s*\)\s*=?", r"\bPA\s*[:=]"),
             min_val=-50,
             max_val=50,
             dot_decimal=dot_decimal,
         )
         dt_inline = _parse_num_after_label(
             text,
-            (r"\b(?:dT|AT)\s*\(", r"\bOrt\.?\s*T\s*\(\s*°?C\s*\)\s*="),
+            (
+                r"\b(?:dT|AT)\s*\(",
+                r"\bOrt\.?\s*T\s*\(\s*°?C\s*\)\s*=",
+                r"(?:boru\s*)?\b(?:dT|AT)\s*[:=]",
+            ),
             min_val=-20,
             max_val=20,
             dot_decimal=dot_decimal,
@@ -2736,13 +2799,13 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             max_val=50.0,
             dot_decimal=dot_decimal,
         )
-        vt = header.get("section_volume_m3") or _parse_num_after_label(
+        vt = _parse_num_after_label(
             param_text,
             (r"geometrik\s*hacmi", r"^vt$", r"\bV[t.]?\s*[:=]"),
             min_val=0.1,
             max_val=100_000,
             dot_decimal=dot_decimal,
-        )
+        ) or header.get("section_volume_m3")
         excess = _parse_num_after_label(
             param_text,
             (r"\(\s*vpa\s*/\s*vp\s*\)\s*-?\s*1\s*[:=]",),
@@ -2825,7 +2888,10 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         )
         diff_val = _parse_num_after_label(
             param_text,
-            (r"\(\s*PA\s*-\s*(?:dp|ap|pt)\s*\)",),
+            (
+                r"\(\s*PA\s*-\s*(?:dp|ap|pt|p)\s*\)\s*[:=]",
+                r"\(\s*PA\s*-\s*(?:dp|ap|pt)\s*\)",
+            ),
             min_val=-50.0,
             max_val=50.0,
             dot_decimal=dot_decimal,
@@ -3650,7 +3716,7 @@ def evaluate_operational_checks(
     fill_gap = float(fill_log.get("max_gap_min") or 0.0)
     fill_vol = (fill_data.get("filling") or {}).get("total_filled_m3")
     if fill_form and fill_rows >= 2:
-        hourly_ok = fill_med is not None and 30.0 <= float(fill_med) <= 75.0 and fill_gap <= 120.0
+        hourly_ok = fill_med is not None and 0.0 < float(fill_med) <= 75.0 and fill_gap <= 120.0
         if hourly_ok:
             vol_txt = f", toplam {fill_vol:.1f} m³" if fill_vol is not None else ""
             _set(
@@ -3913,6 +3979,37 @@ def evaluate_operational_checks(
                 sources=[f["form_code"] for f in (press_form, strength_form) if f],
             )
             break
+
+    if not hold_ok:
+        # BOTAŞ contractors frequently log the 2h 15-min stabilization hold at the top of Form 021
+        # (Basınç Testi Raporu) immediately before the 24h hourly leak test (totaling ~26h).
+        pt_log_cand = pt_data.get("time_log") or {}
+        pt_steps = [float(s) for s in (pt_log_cand.get("steps_min") or [])]
+        best_run: list[float] = []
+        cur_run: list[float] = []
+        for step_min in pt_steps:
+            if 10.0 <= step_min <= 20.0:
+                cur_run.append(step_min)
+                if len(cur_run) > len(best_run):
+                    best_run = list(cur_run)
+            else:
+                cur_run = []
+        if len(best_run) >= 7 and sum(best_run) >= 108.0:
+            hold_dur_h = sum(best_run) / 60.0
+            hold_med = statistics.median(best_run)
+            hold_ok = True
+            _set(
+                "two_hour_hold",
+                lbl,
+                ref,
+                checked=True,
+                status="passed",
+                message=(
+                    f"Basınç Testi Raporu (021) başında {hold_dur_h:.2f} saat boyunca "
+                    f"~{hold_med:.0f} dk aralıklı {len(best_run) + 1} adet bekleme okuması doğrulandı."
+                ),
+                sources=["pressure_test"],
+            )
 
     if not hold_ok:
         pr_src_log = pr_log if pr_log.get("last_abs_min") is not None else str_log

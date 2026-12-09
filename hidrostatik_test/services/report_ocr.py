@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 from datetime import date as _date
 from datetime import datetime as _datetime
 from datetime import time as _time
+from datetime import timedelta as _timedelta
 from pathlib import Path
 from typing import Any, Callable, Final, Iterable, Iterator, Mapping, Sequence
 
@@ -549,15 +550,34 @@ def _validate_xlsx_zip(path: Path) -> None:
 
 
 _EXCEL_TIME_CELL_RE: Final[re.Pattern[str]] = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?$")
+_EXCEL_DATETIME_TIME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+)?(\d{1,2}:\d{2}(?::\d{2})?)$"
+)
+_EXCEL_COMPOUND_SUM_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\d+(?:[.,]\d+)?\s*\+\s*\d*\s*[A-Za-zÇĞİÖŞÜçğıöşü]{1,6}\s*=\s*\d+(?:[.,]\d+)?$"
+)
 _EXCEL_PAIR_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^\d+(?:[.,]\d+)?\s+(?:ve|/|ile)\s+\d+(?:[.,]\d+)?$", re.IGNORECASE
 )
+
+
+def _extract_excel_time_str(val: str) -> str | None:
+    """Return ``HH:MM[:SS]`` from a time or ``YYYY-MM-DD HH:MM[:SS]`` Excel cell."""
+    if not val:
+        return None
+    match = _EXCEL_DATETIME_TIME_RE.fullmatch(val.strip())
+    return match.group(1) if match else None
 
 
 def _excel_normalize_cell(value: Any) -> str:
     if value is None or isinstance(value, bool):
         return ""
     if isinstance(value, _datetime):
+        # Round Excel floating-point microsecond drift (e.g. 11:14:59.985000 -> 11:15:00)
+        if value.microsecond >= 500_000:
+            value = (value + _timedelta(seconds=1)).replace(microsecond=0)
+        else:
+            value = value.replace(microsecond=0)
         # Excel stores post-midnight serial times (>= 24:00) on 1899-12-30 / 1900-01-01..31
         if value.year in (1899, 1900) and value.month == 1 and value.day <= 31:
             return value.strftime("%H:%M:%S")
@@ -610,7 +630,7 @@ def _excel_match_label_key(label: str) -> str | None:
 def _looks_like_excel_value(token: str) -> bool:
     if _EXCEL_TRAILING_OP_RE.search(token):
         return False
-    if _EXCEL_PAIR_NUM_RE.fullmatch(token):
+    if _EXCEL_PAIR_NUM_RE.fullmatch(token) or _EXCEL_COMPOUND_SUM_RE.fullmatch(token):
         return True
     if _looks_like_value(token) or normalize_result(token) is not None:
         return True
@@ -658,8 +678,7 @@ def _excel_row_to_lines(cells: Sequence[str]) -> list[str]:
             continue
 
         has_string_label = any(
-            _excel_match_label_key(lbl) in (_STRING_FIELDS | {"result", "date"})
-            for lbl in pending_labels
+            _excel_match_label_key(lbl) in (_STRING_FIELDS | {"result"}) for lbl in pending_labels
         )
         is_explicit_label = _excel_match_label_key(_excel_clean_label(token)[0]) is not None
         is_value = not is_explicit_label and (
@@ -957,11 +976,58 @@ def _mean_cell_floats(values: Sequence[str]) -> str:
     return f"{sum(nums) / len(nums):.6g}".replace(".", ",")
 
 
+def _detect_pressurization_schema(
+    rows: Sequence[Sequence[str]], start_idx: int
+) -> dict[str, int | None] | None:
+    """Detect column indices for BOTAŞ Strength/Pressurization (`019`) multi-row header."""
+    combined_cols: dict[int, list[str]] = {}
+    for offset in range(2):
+        if start_idx + offset >= len(rows):
+            break
+        for c_idx, val in enumerate(rows[start_idx + offset]):
+            if val:
+                combined_cols.setdefault(c_idx, []).append(_fold(val).lower())
+    joined = " ".join(" ".join(parts) for parts in combined_cols.values())
+    if "ilk basinc" not in joined or "son basinc" not in joined:
+        return None
+
+    schema: dict[str, int | None] = {
+        "time": None,
+        "p_init": None,
+        "p_final": None,
+        "step_vol": None,
+        "total_vol": None,
+        "temp": None,
+        "note": None,
+    }
+    for c_idx, parts in sorted(combined_cols.items()):
+        lbl = " ".join(parts)
+        if lbl == "saat" or "okuma saat" in lbl:
+            schema["time"] = c_idx
+        elif "ilk basinc" in lbl:
+            schema["p_init"] = c_idx
+        elif "son basinc" in lbl:
+            schema["p_final"] = c_idx
+        elif "kullanilan" in lbl and "hacm" in lbl:
+            schema["step_vol"] = c_idx
+        elif "toplam" in lbl and "hacm" in lbl:
+            schema["total_vol"] = c_idx
+        elif "sicakl" in lbl:
+            schema["temp"] = c_idx
+        elif lbl == "not" or "notlar" in lbl:
+            schema["note"] = c_idx
+
+    if schema["p_init"] is None or schema["p_final"] is None:
+        return None
+    return schema
+
+
 def _sheet_rows_to_lines(rows: Sequence[Sequence[str]]) -> list[str]:
     """Convert one Excel sheet's positional rows into structured lines without column shift."""
     lines: list[str] = []
     filling_schema: dict[str, int | None] | None = None
     monitoring_schema: dict[str, Any] | None = None
+    pressurization_schema: dict[str, int | None] | None = None
 
     for idx, row in enumerate(rows):
         if filling_schema is None:
@@ -969,16 +1035,24 @@ def _sheet_rows_to_lines(rows: Sequence[Sequence[str]]) -> list[str]:
             if detected_fill is not None:
                 filling_schema = detected_fill
                 monitoring_schema = None
+                pressurization_schema = None
         if monitoring_schema is None:
             detected_mon = _detect_monitoring_schema(rows, idx)
             if detected_mon is not None:
                 monitoring_schema = detected_mon
                 filling_schema = None
+                pressurization_schema = None
+        if pressurization_schema is None:
+            detected_pr = _detect_pressurization_schema(rows, idx)
+            if detected_pr is not None:
+                pressurization_schema = detected_pr
+                filling_schema = None
+                monitoring_schema = None
 
         if filling_schema is not None:
             t_col = filling_schema["time"]
-            t_val = _cell_at(row, t_col)
-            if _EXCEL_TIME_CELL_RE.fullmatch(t_val):
+            t_str = _extract_excel_time_str(_cell_at(row, t_col))
+            if t_str is not None:
                 slots = [
                     _cell_at(row, filling_schema["meter"]) or "-",
                     _cell_at(row, filling_schema["delta"]) or "-",
@@ -987,7 +1061,7 @@ def _sheet_rows_to_lines(rows: Sequence[Sequence[str]]) -> list[str]:
                     _cell_at(row, filling_schema["pressure"]) or "-",
                 ]
                 note = _cell_at(row, filling_schema["note"])
-                line = f"{t_val} | " + " | ".join(slots)
+                line = f"{t_str} | " + " | ".join(slots)
                 if note:
                     line += f" | {note}"
                 lines.append(line)
@@ -995,8 +1069,8 @@ def _sheet_rows_to_lines(rows: Sequence[Sequence[str]]) -> list[str]:
 
         if monitoring_schema is not None:
             t_col = monitoring_schema["time"]
-            t_val = _cell_at(row, t_col)
-            if _EXCEL_TIME_CELL_RE.fullmatch(t_val):
+            t_str = _extract_excel_time_str(_cell_at(row, t_col))
+            if t_str is not None:
                 p_val = _cell_at(row, monitoring_schema["pressure"])
                 amb_val = _cell_at(row, monitoring_schema["ambient"])
                 soil_vals = [_cell_at(row, c) for c in monitoring_schema["soil_cols"]]
@@ -1016,14 +1090,59 @@ def _sheet_rows_to_lines(rows: Sequence[Sequence[str]]) -> list[str]:
                 slots.append(avg_soil or "-")
                 slots.append(avg_pipe or "-")
                 note = _cell_at(row, monitoring_schema["note"])
-                line = f"{t_val} | " + " | ".join(slots)
+                line = f"{t_str} | " + " | ".join(slots)
                 if note:
                     line += f" | {note}"
                 lines.append(line)
                 continue
 
+        if pressurization_schema is not None:
+            p_init_raw = _cell_at(row, pressurization_schema["p_init"])
+            p_final_raw = _cell_at(row, pressurization_schema["p_final"])
+            # Skip unit header row (e.g. B26=00:00:00 | C26='(Bar)' | D26='(Bar)' | ...)
+            if (p_init_raw and _EXCEL_UNIT_CELL_RE.fullmatch(p_init_raw)) or (
+                p_final_raw and _EXCEL_UNIT_CELL_RE.fullmatch(p_final_raw)
+            ):
+                continue
+            t_str = _extract_excel_time_str(_cell_at(row, pressurization_schema["time"]))
+            p_init = (
+                "-" if not p_init_raw or _EXCEL_SEP_ONLY_RE.fullmatch(p_init_raw) else p_init_raw
+            )
+            p_final = (
+                "-" if not p_final_raw or _EXCEL_SEP_ONLY_RE.fullmatch(p_final_raw) else p_final_raw
+            )
+            has_numeric_step = _parse_excel_cell_float(p_final) is not None or (
+                _parse_excel_cell_float(p_init) is not None
+            )
+            if t_str is not None or has_numeric_step:
+                step_v = _cell_at(row, pressurization_schema["step_vol"]) or "-"
+                tot_v = _cell_at(row, pressurization_schema["total_vol"]) or "-"
+                temp_v = _cell_at(row, pressurization_schema["temp"]) or "-"
+                note = _cell_at(row, pressurization_schema["note"])
+                line = f"{t_str or '-'} | {p_init} | {p_final} | {step_v} | {tot_v} | {temp_v}"
+                if note:
+                    line += f" | {note}"
+                lines.append(line)
+                continue
+
+        # Skip unused 0 m wall-thickness template rows on BOTAŞ 015 (VERİ) forms
+        folded_row = " ".join(_fold(c).lower() for c in row if c)
+        if "boru et kalinligi" in folded_row and "uzunluk" in folded_row:
+            non_empty = [c.strip() for c in row if c and c.strip()]
+            has_zero_len = False
+            for pos, tok in enumerate(non_empty):
+                if "uzunluk" in _fold(tok).lower():
+                    for nxt in non_empty[pos + 1 : pos + 3]:
+                        num = _parse_excel_cell_float(nxt)
+                        if num is not None:
+                            has_zero_len = num == 0.0
+                            break
+                    break
+            if has_zero_len:
+                continue
+
         # Keep single-row Pig launch/receive records on one line so pairs don't split apart
-        time_cells = [c for c in row if c and _EXCEL_TIME_CELL_RE.fullmatch(c)]
+        time_cells = [c for c in row if c and _extract_excel_time_str(c) is not None]
         if len(time_cells) >= 2:
             lines.append(" | ".join(c for c in row if c))
             continue
@@ -3740,7 +3859,7 @@ _PLAUSIBLE_RANGES: Final[dict[str, tuple[float, float]]] = {
     "pressure_test.t_final": (-60.0, 120.0),
     "pressure_test.delta_t": (-60.0, 60.0),
     "pressure_test.p_delta": (-100.0, 100.0),
-    "pressure_test.pa": (0.0, 100.0),
+    "pressure_test.pa": (-100.0, 100.0),
     "pressure_test.pl": (0.0, 100.0),
     "pressure_test.a": (1.0, 200.0),
     "pressure_test.b": (-500.0, 500.0),
@@ -4261,6 +4380,29 @@ def parse_report(
             if key == "start_kp" and start_kp_seen:
                 key = "end_kp"
 
+            if key == "result" and normalize_result(_clean_text(rest)) is None:
+                # On BOTAŞ 020 / 022 forms, "4.Sonuç" holds the numeric comparison
+                # (e.g. "0,0306" or "0,187 ≤ 0,300") while the verbal PASS/FAIL verdict
+                # sits 1-6 lines below ("Test Kabul Edilmiştir").
+                verdict_found: str | None = None
+                checked_ahead = 0
+                for ahead_raw in lines[line_idx : line_idx + 8]:
+                    ahead_stripped = ahead_raw.strip()
+                    if not ahead_stripped:
+                        continue
+                    checked_ahead += 1
+                    ahead_folded = _fold(ahead_stripped).casefold()
+                    if _VERDICT_FAIL_RE.search(ahead_folded):
+                        verdict_found = "FAIL"
+                        break
+                    if _VERDICT_PASS_RE.search(ahead_folded):
+                        verdict_found = "PASS"
+                        break
+                    if checked_ahead >= 6:
+                        break
+                if verdict_found is not None:
+                    rest = verdict_found
+
             order += 1
             extracted = _build_field(
                 key,
@@ -4292,7 +4434,7 @@ def parse_report(
     for key, group in grouped.items():
         values[key] = _resolve_candidates(key, group, warnings)
 
-    if "result" not in values:
+    if "result" not in values or str(values["result"].value or "").upper() not in {"PASS", "FAIL"}:
         verdict = _find_verdict(pages)
         if verdict is not None:
             values["result"] = verdict
@@ -4562,6 +4704,8 @@ def _build_field(
         )
 
     if key == "date":
+        if not any(ch.isdigit() for ch in rest):
+            return None
         try:
             iso = parse_date(rest)
         except ValueError:
@@ -4641,6 +4785,11 @@ def _build_numeric_field(
         else:
             confidence -= 0.1
     elif detected_unit:
+        # On BOTAŞ 015 (VERİ) forms, "Boru Akma Dayanımı (SMYS)" is often reported
+        # as 100% SMYS internal yield pressure in bar (e.g. 105.41 bar), not steel
+        # yield strength in MPa (steel SMYS >= 200 MPa = 2000 bar).
+        if key == "smys_mpa" and detected_unit == UNIT_BAR and value < 500.0:
+            return None
         try:
             value = convert_unit(value, detected_unit, canonical_unit)
             confidence += 0.03
@@ -4652,6 +4801,9 @@ def _build_numeric_field(
             confidence -= 0.25
     else:
         confidence -= 0.1
+
+    if key == "length_m" and value == 0.0:
+        return None
 
     if ambiguous:
         confidence -= 0.2

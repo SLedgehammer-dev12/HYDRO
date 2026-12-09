@@ -489,7 +489,15 @@ def _extract_test_data_tables(text: str, *, dot_decimal: bool | None = None) -> 
                 while look < n_lines and look <= idx + 5:
                     lf = _fold(lines[look])
                     if meas_point_rx.match(lf) or any(
-                        st in lf for st in ("aciklama", "botas", "yuklenici", "muteahhit")
+                        st in lf
+                        for st in (
+                            "aciklama",
+                            "botas",
+                            "yuklenici",
+                            "muteahhit",
+                            "test kabin",
+                            "kabini",
+                        )
                     ):
                         break
                     block_tokens.append(lines[look])
@@ -612,6 +620,10 @@ def _extract_pig_runs(text: str) -> list[dict[str, Any]]:
                     and not re.fullmatch(r"\d{1,2}", p)
                     and not re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?", p)
                     and not re.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", p)
+                    and not re.fullmatch(
+                        r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})\s+\d{1,2}:\d{2}(?::\d{2})?",
+                        p,
+                    )
                 ]
                 pig_type = _clean_text_value(non_dt[0]) if non_dt else "Pig"
                 note = _clean_text_value(non_dt[-1]) if len(non_dt) >= 2 else ""
@@ -663,11 +675,12 @@ def _extract_drying_metrics(text: str) -> dict[str, Any]:
     dew_c: float | None = None
     dp_pat = re.compile(
         r"(?P<prefix>[^\n]*?)"
-        r"(?:dew\s*point|c[iı]g(?:lenme)?\s*noktas[iı]|ciy\s*noktas[iı]|nem\s*noktas[iı]|c[iı]g)"
+        r"(?:dew\s*point|c[iı]g(?:lenme)?\s*noktas[iı]|ciy\s*noktas[iı]|nem\s*noktas[iı])"
         r"(?:\s*degeri)?"
         r"(?:\s*\([^)]*\))?"
-        r"[\s:=)]*"
+        r"[ \t:=)]*"
         r"(?P<num>-?\d+(?:[.,]\d+)?)"
+        r"(?!\s*(?:[\"″'']|\binch\b|\bmm\b|\bbar\b|\bkm\b|\+))"
     )
     measured_candidates: list[float] = []
     fallback_candidates: list[float] = []

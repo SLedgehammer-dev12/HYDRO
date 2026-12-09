@@ -2096,5 +2096,75 @@ class ScannedFormTableLayoutTests(unittest.TestCase):
         self.assertIn("09:00 | 5.657 | 70 | 70 | 13 | 1. Pig Gönderildi", lines)
 
 
+class ExcelRealValueParsingTests(unittest.TestCase):
+    """Regression tests for real-world BOTAŞ Excel workbooks (Section 103 style)."""
+
+    def test_excel_datetime_microsecond_rounding_and_time_extraction(self) -> None:
+        from datetime import datetime as dt
+
+        self.assertEqual(
+            ocr._excel_normalize_cell(dt(2026, 9, 22, 11, 14, 59, 985000)),
+            "2026-09-22 11:15:00",
+        )
+        self.assertEqual(
+            ocr._excel_normalize_cell(dt(2026, 9, 21, 12, 15, 0, 10000)),
+            "2026-09-21 12:15:00",
+        )
+        self.assertEqual(
+            ocr._excel_normalize_cell(dt(2026, 9, 21, 23, 59, 59, 999000)),
+            "2026-09-22",
+        )
+        self.assertEqual(ocr._extract_excel_time_str("2026-09-20 08:00:00"), "08:00:00")
+        self.assertEqual(ocr._extract_excel_time_str("08:54:00"), "08:54:00")
+        self.assertIsNone(ocr._extract_excel_time_str("2026-09-20"))
+
+    def test_compound_2tb_value_and_pressurization_schema(self) -> None:
+        self.assertTrue(ocr._looks_like_excel_value("45,2 + 2TB = 58,7"))
+        self.assertTrue(ocr._looks_like_excel_value("472,55 + 2TB = 482,88"))
+
+        # Align column indices cleanly: col0=Saat, col1=İlk, col2=Son, col3=Kullanılan, col4=Toplam, col5=Sıcaklık, col6=NOT
+        aligned_rows = [
+            ["Saat", "Basınç Artışı (Bar)", "", "Kullanılan", "Toplam", "Su", "NOT"],
+            ["", "İlk Basınç", "Son Basınç", "Su Hacmi", "Su Hacmi", "Sıcaklığı", ""],
+            ["00:00:00", "(Bar)", "(Bar)", "(m³)", "(m³)", "(°C)", ""],
+            ["08:54:00", "-----", "46", "0", "0", "28,9", "BASINÇLANDIRMA BAŞLADI."],
+            ["", "46", "47", "0,041", "0,041", "", ""],
+        ]
+        lines = ocr._sheet_rows_to_lines(aligned_rows)
+        self.assertIn("08:54:00 | - | 46 | 0 | 0 | 28,9 | BASINÇLANDIRMA BAŞLADI.", lines)
+        self.assertIn("- | 46 | 47 | 0,041 | 0,041 | -", lines)
+        self.assertFalse(any("00:00:00" in ln for ln in lines))
+
+    def test_smys_bar_negative_pa_result_lookahead_and_header_date_ignored(self) -> None:
+        text = "\n".join(
+            [
+                "HİDROSTATİK TEST VERİLERİ",
+                "TARİH : SAAT",
+                "TARİH : ZAMAN",
+                "Boru Akma Dayanımı (SMYS) : 105,41 bar",
+                "Boru Et Kalınlığı : 14,3 mm",
+                "Uzunluk : 0 m",
+                "BASINÇ TESTİ KABUL RAPORU",
+                "PA : -0,05 Bar",
+                "ΔP : -0,2373 Bar",
+                "4.Sonuç : 0,187 ≤ 0,300",
+                "5.Açıklamalar",
+                "TEST KABUL EDİLMİŞTİR",
+            ]
+        )
+        page = ocr.PageText(page_number=1, text=text, source=ocr.TEXT_SOURCE_SPREADSHEET)
+        report = ocr.parse_report([page])
+        self.assertIsNone(report.smys_mpa)
+        self.assertIsNone(report.date)
+        self.assertIsNone(report.length_m)
+        self.assertIsNotNone(report.pressure_test.pa)
+        self.assertAlmostEqual(report.pressure_test.pa.value, -0.05, places=4)
+        self.assertIsNotNone(report.result)
+        self.assertEqual(report.result.value, "PASS")
+        self.assertFalse(any("Tarih formati" in w for w in report.warnings))
+        self.assertFalse(any("Rapor sonucu taninmadi" in w for w in report.warnings))
+        self.assertFalse(any("Basinc dususu (Pa)" in w for w in report.warnings))
+
+
 if __name__ == "__main__":
     unittest.main()
