@@ -3,8 +3,8 @@
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
 > **Son güncelleme:** 2026-12-09
-> **Dal:** `main` (`v2.10.2` — Sadeleştirilmiş UI, 1:1 3D Motoru, Excel KP & Form 015/019/020/022 Hesap Şeffaflığı)
-> **Son commit:** `hidrostatik-test-v2.10.2` (`v2.10.2` — UI/3D Yenileme, Excel KP Biçimi ve Form 015/019/020/022 Düzeltmeleri)
+> **Dal:** `main` (`v2.10.3` — macOS CAD / `ezdxf` + `numpy` Paketleme Düzeltmesi)
+> **Son commit:** `hidrostatik-test-v2.10.3` (`v2.10.3` — macOS `HydroWeb.app` DXF/DWG & `numpy` Paketleme Düzeltmesi)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.10.2` / `2.10.2` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.10.3` / `2.10.3` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `109` path / `127` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->

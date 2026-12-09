@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.10.3 - 2026-12-09
+
+### Fixed
+
+- **macOS `HydroWeb.app` CAD (`.dxf` / `.dwg`) & `numpy` Paketleme Hatası (`requirements.txt`, `requirements-dev.txt`, `HydroWeb.spec`, `plan_profile.py`, `desktop_launcher.py`)**:
+  - `numpy` 2.5.x + `PyInstaller 6.12.0` birleşiminde macOS arm64 paketinde oluşan `ImportError: cannot load module more than once per process` hatasını önlemek için `numpy>=1.26.4,<2.5` ve `pyinstaller==6.20.0` sabitlendi.
+  - `HydroWeb.spec` içinde `ezdxf`, `numpy` ve `scipy` paketleri macOS (`darwin`) için de `collect_all(...)` ile tam paketlenmeye alındı.
+  - `plan_profile.py` içinde `ezdxf` dışı `ImportError` nedenlerinin yanlışlıkla `"ezdxf paketi gerekli"` şeklinde maskelenmesi giderildi; `desktop_launcher.py --self-test` içine `numpy` + `ezdxf` doğrulaması eklendi.
+
 ## 2.10.2 - 2026-12-09
 
 ### Added

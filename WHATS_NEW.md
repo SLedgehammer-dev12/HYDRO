@@ -1,7 +1,12 @@
-# Neler Yeni — HYDRO v2.10.2 (What's New)
+# Neler Yeni — HYDRO v2.10.3 (What's New)
 
-**Sürüm:** `v2.10.2` (`hidrostatik-test-v2.10.2`)  
+**Sürüm:** `v2.10.3` (`hidrostatik-test-v2.10.3`)  
 **Tarih:** 2026-12-09
+
+---
+
+### v2.10.3 Öne Çıkanlar
+- **macOS CAD (`.dxf` / `.dwg`) Okuma Düzeltmesi:** `HydroWeb.app` macOS paketinde `numpy` 2.5.x + PyInstaller 6.12 kaynaklı C-uzantısı çift yükleme (`cannot load module more than once per process`) hatasının `ezdxf paketi gerekli` uyarısına yol açması giderildi; `numpy<2.5`, `PyInstaller 6.20.0` ve macOS `collect_all` paketlemesi ile CAD taraması doğrudan çalışır hale getirildi.
 
 ---
 
