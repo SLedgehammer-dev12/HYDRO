@@ -1357,32 +1357,32 @@ def _parse_time_log(text: str, *, dot_decimal: bool = False) -> dict[str, Any]:
         line = _LEADING_DATE_PREFIX_RE.sub("", line).strip()
         # Handle untimestamped piped pressurization step rows (`- | 46 | 47 | 0,041 | 0,041 | -`)
         if line.startswith("- |") and "|" in line:
-            slots: list[float | None] = []
-            nums: list[float] = []
-            row_notes: list[str] = []
+            u_slots: list[float | None] = []
+            u_nums: list[float] = []
+            u_notes: list[str] = []
             for cell in line[1:].lstrip(" |").split("|"):
                 tok = cell.strip()
                 if not tok or tok in {"-", "—"}:
-                    slots.append(None)
+                    u_slots.append(None)
                 elif not _DATE_RE.search(tok) and re.fullmatch(r"[-+]?\d[\d.,]*", tok):
                     try:
                         val = parse_number(tok, dot_decimal=dot_decimal)
-                        slots.append(val)
-                        nums.append(val)
+                        u_slots.append(val)
+                        u_nums.append(val)
                     except ValueError:
-                        slots.append(None)
-                        row_notes.append(tok)
+                        u_slots.append(None)
+                        u_notes.append(tok)
                 else:
-                    slots.append(None)
-                    row_notes.append(tok)
-            if nums:
+                    u_slots.append(None)
+                    u_notes.append(tok)
+            if u_nums:
                 entries.append(
                     {
                         "time_str": "",
                         "abs_min": None,
-                        "nums": nums,
-                        "notes": " ".join(row_notes),
-                        "slots": slots,
+                        "nums": u_nums,
+                        "notes": " ".join(u_notes),
+                        "slots": u_slots,
                     }
                 )
                 i += 1

@@ -1,7 +1,15 @@
-# Neler Yeni — HYDRO v2.10.0 (What's New)
+# Neler Yeni — HYDRO v2.10.1 (What's New)
 
-**Sürüm:** `v2.10.0` (`hidrostatik-test-v2.10.0`)  
+**Sürüm:** `v2.10.1` (`hidrostatik-test-v2.10.1`)  
 **Tarih:** 2026-12-09
+
+---
+
+### v2.10.1 Öne Çıkanlar
+- **Excel Test Raporlarında Gerçek Değer Okuma İyileştirmeleri (`report_ocr.py`, `dossier.py`, `form_details.py`):**
+  - `DOLUM R` (017), `DENGELEME T` (018), `BASINÇ TESTİ` (021) ve `BOŞALTMA` (023) sayfalarındaki tam `datetime` ve mikrosaniye kaymalı zaman serileri eksiksiz okunur; Form 021 başındaki 2 saatlik 15 dk bekleme bloğu Madde 14.3 kapsamında otomatik doğrulanır.
+  - **Hava İçerik Testi (Form 020) `Vt` Önceliği:** `Vt` değeri artık doğrudan **`2.Parametreler ve Veriler:`** bölümünden okunur; `611,16 + 2TB = 624,66` ve `472,55 + 2TB = 482,88` gibi `+ 2TB =` toplam ifadeleri doğru ayrıştırılır.
+  - `MUKAVEMET TEST` (019) sütun kayması, `TEST KABUL` (022) negatif `PA` / `(PA- P)=` / `4.Sonuç` karar okuması, `VERİ` sayfasındaki `bar` cinsinden SMYS uyarısı ve `ÇİĞLENME NOKTASI` (KUR-002) başlığındaki `40"` çapının `40.0 °C` olarak yanlış reddetmesi giderildi.
 
 ---
 

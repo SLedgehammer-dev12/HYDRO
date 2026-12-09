@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.10.1 - 2026-12-09
+
+### Fixed
+
+- **Excel Rapor Kontrolü Gerçek Değer Okuma & Form 020 `Vt` Önceliği (`report_ocr.py`, `dossier.py`, `form_details.py`)**:
+  - **Tam `datetime` ve Mikrosaniye Yuvarlama (`DOLUM R`, `DENGELEME T`, `BASINÇ TESTİ`, `BOŞALTMA`)**: Excel'de tam tarih+saat (`YYYY-MM-DD HH:MM:SS.ffffff`) biçiminde saklanan satırlar artık mikrosaniye kayması yuvarlanarak tüm zaman serisi tablolarına ve tek satırlı pig kayıtlarına eksiksiz aktarılır.
+  - **Hava İçerik Testi (Form 020) `Vt` Kaynağı & `+ 2TB = <toplam>` Ayrıştırma**: Form 020'de `Vt` değeri artık başlık satırı yerine öncelikli olarak **`2.Parametreler ve Veriler:`** bölümünden (`Geometrik Hacmi`) okunur; `611,16 + 2TB = 624,66` ve `472,55 + 2TB = 482,88` gibi bileşik toplam ifadelerinde `=` sonrası gerçek toplam değer alınır.
+  - **Mukavemet Testi (Form 019) Sütun Hizalama & Devam Sayfaları**: `_detect_pressurization_schema` ile `İlk Basınç` (`-----`), `Son Basınç`, `Kullanılan/Toplam Su Hacmi` ve `Su Sıcaklığı` sütunları kaymadan okunur; boş devam sayfalarındaki `00:00:00` başlık satırları temizlenir ve `MUKAVEMET TEST 5` gibi şablon sayfaları doğru sınıflandırılır.
+  - **Form 021/022 & `KUR-002` Hatalı Uyarı/Red Giderimi**: Form 021 başındaki 2 saatlik 15 dakikalık bekleme bloğu Madde 14.3 olarak doğrulanır; `PA = -0,05 bar` negatif basınç değişimi, `(PA-   P)=` biçimli fark etiketi, `4.Sonuç` + `"Test Kabul Edilmiştir"` kararı, `VERİ` sayfasındaki `bar` cinsinden SMYS basıncı, `0 m` kullanılmayan et kalınlığı satırları, tablo dışı `O43` yardımcı hücresi ve `ÇİĞLENME NOKTASI` başlığındaki `40"` boru çapının `40.0 °C` olarak yanlış okunması düzeltildi.
+
 ## 2.10.0 - 2026-12-09
 
 ### Added

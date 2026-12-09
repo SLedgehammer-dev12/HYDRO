@@ -3,8 +3,8 @@
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
 > **Son güncelleme:** 2026-12-09
-> **Dal:** `main` (`v2.10.0` — Çoklu Bölüm NGTL 5007 Hidrolik Kontrol, DP Bölümleme Stüdyosu & Kurumsal PDF/Excel Raporlama)
-> **Son commit:** `hidrostatik-test-v2.10.0` (`v2.10.0` — Hidrolik Kontrol, DP Bölümleme, ASME B36.10 / API 5L PSL2 & Rapor Merkezi)
+> **Dal:** `main` (`v2.10.1` — Excel Rapor Kontrolü Gerçek Değer Okuma & Form 020 `Vt` İyileştirmesi)
+> **Son commit:** `hidrostatik-test-v2.10.1` (`v2.10.1` — Excel Gerçek Değer Okuma, Datetime Zaman Serileri & Form 020 `Vt` Önceliği)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.10.0` / `2.10.0` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.10.1` / `2.10.1` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `109` path / `127` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
