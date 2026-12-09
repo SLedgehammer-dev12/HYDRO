@@ -6,6 +6,7 @@ import SceneCanvas from "./SceneCanvas";
 import { SceneLabels } from "./SceneHtml";
 import SceneFallback from "./SceneFallback";
 import type { InspectedSegmentInfo } from "./PipeNetwork";
+import { Profile2DChart } from "./Profile2DChart";
 import type { TrenchMode } from "./terrain3d";
 import {
   InspectBadge3D,
@@ -141,6 +142,7 @@ export default function PipelineScene({
   const [pigRate, setPigRate] = useState(1);
   const [tourPlaying, setTourPlaying] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [viewLayout, setViewLayout] = useState<"split" | "3d" | "2d">("split");
 
   const canvasElRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -300,133 +302,95 @@ export default function PipelineScene({
 
   return (
     <section
-      aria-label="Boru hattı 3D saha görünümü"
+      aria-label="Boru hattı 2D profil ve 3D saha görünümü"
       className={twMerge(
-        "viewport-3d-wrap-hydro relative isolate overflow-hidden rounded-2xl border border-[var(--border-strong)] shadow-md",
+        "viewport-3d-wrap-hydro overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-md",
         className,
       )}
     >
-      <div className={twMerge("relative w-full", heightClassName)}>
-        <SceneLabels>
-          {webglAvailable ? (
-            <SceneCanvas
-              scene={scene}
-              layout={layout}
-              mode={mode}
-              trenchMode={trenchMode}
-              showTerrain={showTerrain}
-              showProbes={showProbes}
-              activeSectionFilter={activeSectionFilter}
-              translucentPipe={translucentPipe}
-              showLandmarks={showLandmarks}
-              clipPlane={clipPlane}
-              clipPlanes={clipPlanes}
-              colorMode={colorMode}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              onSelectSection={onSelectSection}
-              onHoverInspect={setHoveredInspect}
-              onCanvasReady={(el) => {
-                canvasElRef.current = el;
-              }}
-              showLabels={showLabels}
-              showFlow={showFlow}
-              cutaway={cutaway}
-              cameraRequest={cameraRequest}
-              focusEquipment={focusEquipment}
-              pigPlaying={effectivePigPlaying}
-              pigRate={effectivePigRate}
-              pigDirection={effectivePigDirection}
-              pigSeekDistance={effectiveSeekDistance}
-              pigSeekNonce={effectiveSeekNonce}
-              onPigProgress={onPigTelemetry}
-              pigStart={pigStart}
-              pigPositionRef={pigPosition}
-              tourPlaying={tourPlaying}
-              onTourStop={() => setTourPlaying(false)}
-              reducedMotion={reducedMotion}
-              compact={compact}
-              visible={documentVisible}
-              fallback={fallback}
-            />
-          ) : (
-            fallback
-          )}
-        </SceneLabels>
+      {/* Üst Kontrol & Bilgilendirme Alanı (3D görünümün dışında) */}
+      <div className="space-y-2.5 border-b border-[var(--border)] bg-slate-950/95 p-3 text-slate-100">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 shadow-sm">
+              <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
+              <p className="text-xs font-bold text-white">
+                {scene.master_alignment_preview
+                  ? "Ana Güzergâh Önizleme"
+                  : isOverview
+                    ? "Genel Hat Görünümü"
+                    : "Kesit Detay Görünümü"}
+              </p>
+              {!resolved.isDemo ? (
+                <span
+                  className={
+                    scene.is_survey_profile
+                      ? "rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
+                      : "rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                  }
+                >
+                  {scene.is_survey_profile ? "Gerçek Topoğrafya" : "Yaklaşık Kot"}
+                </span>
+              ) : null}
+              <span className="numeric text-[11px] text-slate-300">
+                {isOverview
+                  ? `${numberFormat0.format(sectionCount)} kesit`
+                  : `${numberFormat0.format(scene.segments.length)} kırılım`}{" "}
+                · {formatDistance(layout.totalLengthM)} · Kot Δ{numberFormat0.format(layout.elevationRangeM)} m · Dikey ×
+                {numberFormat1.format(layout.verticalExaggeration)}
+                {hasLandmarks ? ` · ${scene.landmarks!.length} geçiş` : ""}
+              </span>
+              {!hideDataTable ? (
+                <a
+                  href={`#${tableId}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openTable();
+                  }}
+                  className="ml-auto text-[11px] font-medium text-sky-300 underline-offset-2 hover:underline"
+                >
+                  Veri tablosuna git ↓
+                </a>
+              ) : null}
+            </div>
 
-        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between gap-2 p-2.5 sm:p-3">
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
-            <div className="flex flex-col gap-1.5">
-              {!isOverview && hideDataTable ? (
-                <div className="pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-1.5 text-slate-100 shadow-lg">
-                  <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                  <span
-                    className={
-                      scene.is_survey_profile
-                        ? "rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-                        : "rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                    }
+            {visibleWarnings.length > 0 ? (
+              <p
+                className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200"
+                title={visibleWarnings.join(" · ")}
+              >
+                {visibleWarnings[0]}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Görünüm düzeni"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/90 p-1"
+              >
+                {(
+                  [
+                    { key: "split", label: "2D + 3D" },
+                    { key: "3d", label: "Sadece 3D" },
+                    { key: "2d", label: "Sadece 2D" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={viewLayout === opt.key}
+                    onClick={() => setViewLayout(opt.key)}
+                    className={`h-7 rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                      viewLayout === opt.key
+                        ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60"
+                        : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                    }`}
                   >
-                    {scene.is_survey_profile ? "Gerçek Topoğrafya" : "Yaklaşık Kot"}
-                  </span>
-                  <span className="numeric text-xs text-slate-300">
-                    Kot Δ{numberFormat0.format(layout.elevationRangeM)} m · Dikey ×
-                    {numberFormat1.format(layout.verticalExaggeration)}
-                  </span>
-                </div>
-              ) : (
-                <div className="pointer-events-auto w-full rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-slate-100 shadow-lg sm:max-w-[340px]">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-block h-2 w-2 rounded-full bg-sky-400" />
-                    <p className="text-xs font-bold text-white">
-                      {scene.master_alignment_preview
-                        ? "3D Ana Güzergâh Önizleme"
-                        : isOverview
-                          ? "3D Genel Hat Görünümü"
-                          : "3D Kesit Detay Görünümü"}
-                    </p>
-                    {!resolved.isDemo ? (
-                      <span
-                        className={
-                          scene.is_survey_profile
-                            ? "rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300"
-                            : "rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
-                        }
-                      >
-                        {scene.is_survey_profile ? "Gerçek Topoğrafya" : "Yaklaşık Kot"}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="numeric mt-0.5 text-[11px] text-slate-300">
-                    {isOverview
-                      ? `${numberFormat0.format(sectionCount)} kesit`
-                      : `${numberFormat0.format(scene.segments.length)} kırılım`}{" "}
-                    · {formatDistance(layout.totalLengthM)} · Kot Δ{numberFormat0.format(layout.elevationRangeM)} m · Dikey ×
-                    {numberFormat1.format(layout.verticalExaggeration)}
-                    {hasLandmarks ? ` · ${scene.landmarks!.length} geçiş` : ""}
-                  </p>
-                  {visibleWarnings.length > 0 ? (
-                    <p
-                      className="mt-1.5 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10.5px] leading-snug text-amber-200"
-                      title={visibleWarnings.join(" · ")}
-                    >
-                      {visibleWarnings[0]}
-                    </p>
-                  ) : null}
-                  {!hideDataTable ? (
-                    <a
-                      href={`#${tableId}`}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        openTable();
-                      }}
-                      className="mt-1 inline-block text-[11px] font-medium text-sky-300 underline-offset-2 hover:underline"
-                    >
-                      3D&apos;yi atla → veri tablosu
-                    </a>
-                  ) : null}
-                </div>
-              )}
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
 
               <SectionFilterBar
                 sections={layout.sectionEntries}
@@ -434,7 +398,9 @@ export default function PipelineScene({
                 onSelectFilter={setActiveSectionFilter}
               />
             </div>
+          </div>
 
+          {viewLayout !== "2d" ? (
             <PresetToolbar
               mode={mode}
               preset={preset}
@@ -481,36 +447,117 @@ export default function PipelineScene({
               onReset={resetScene}
               reducedMotion={reducedMotion}
             />
-          </div>
+          ) : null}
+        </div>
+      </div>
 
-          <div className="flex flex-col gap-2">
-            {scaleMode === "true_1_1" ? (
-              <TelemetryHud11
-                layout={layout}
-                startKpM={scene.start_kp_m ?? 0}
-                walkerDistanceM={walkerDistanceM}
-                onWalkerChange={setWalkerDistanceM}
-              />
-            ) : null}
+      {/* Ana Görünüm: 2D Profil + 3D Saha (içinde bilgilendirme kartı yok) */}
+      <div
+        className={twMerge(
+          "grid grid-cols-1 divide-y divide-[var(--border)] lg:divide-x lg:divide-y-0",
+          viewLayout === "split" ? "lg:grid-cols-2" : "lg:grid-cols-1",
+        )}
+      >
+        {viewLayout !== "3d" ? (
+          <Profile2DChart
+            scene={scene}
+            layout={layout}
+            colorMode={colorMode}
+            scaleMode={scaleMode}
+            walkerDistanceM={walkerDistanceM}
+            activeSectionFilter={activeSectionFilter}
+            selectedId={selectedId}
+            showLandmarks={showLandmarks}
+            onSelectSegment={(segmentId, sessionId) => {
+              setSelectedId(segmentId);
+              if (sessionId && onSelectSection) {
+                onSelectSection(sessionId);
+              }
+            }}
+            onHoverInspect={setHoveredInspect}
+            className={viewLayout === "2d" ? heightClassName : "min-h-[340px] lg:min-h-0"}
+          />
+        ) : null}
 
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <SceneLegend
-                mode={colorMode}
-                onModeChange={setColorMode}
-                ranges={layout.ranges}
-                sectionEntries={layout.sectionEntries}
-              />
-              <InspectBadge3D info={hoveredInspect} />
-              {!isOverview ? (
-                <SelectionCard
-                  segment={selectedSegment}
-                  equipment={selectedEquipment}
-                  onClose={() => setSelectedId(null)}
-                  onOpenSession={onOpenSession}
+        {viewLayout !== "2d" ? (
+          <div className={twMerge("relative w-full overflow-hidden", heightClassName)}>
+            <SceneLabels>
+              {webglAvailable ? (
+                <SceneCanvas
+                  scene={scene}
+                  layout={layout}
+                  mode={mode}
+                  trenchMode={trenchMode}
+                  showTerrain={showTerrain}
+                  showProbes={showProbes}
+                  activeSectionFilter={activeSectionFilter}
+                  translucentPipe={translucentPipe}
+                  showLandmarks={showLandmarks}
+                  clipPlane={clipPlane}
+                  clipPlanes={clipPlanes}
+                  colorMode={colorMode}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  onSelectSection={onSelectSection}
+                  onHoverInspect={setHoveredInspect}
+                  onCanvasReady={(el) => {
+                    canvasElRef.current = el;
+                  }}
+                  showLabels={showLabels}
+                  showFlow={showFlow}
+                  cutaway={cutaway}
+                  cameraRequest={cameraRequest}
+                  focusEquipment={focusEquipment}
+                  pigPlaying={effectivePigPlaying}
+                  pigRate={effectivePigRate}
+                  pigDirection={effectivePigDirection}
+                  pigSeekDistance={effectiveSeekDistance}
+                  pigSeekNonce={effectiveSeekNonce}
+                  onPigProgress={onPigTelemetry}
+                  pigStart={pigStart}
+                  pigPositionRef={pigPosition}
+                  tourPlaying={tourPlaying}
+                  onTourStop={() => setTourPlaying(false)}
+                  reducedMotion={reducedMotion}
+                  compact={compact}
+                  visible={documentVisible}
+                  fallback={fallback}
                 />
-              ) : null}
-            </div>
+              ) : (
+                fallback
+              )}
+            </SceneLabels>
           </div>
+        ) : null}
+      </div>
+
+      {/* Alt Kontrol, Lejant ve Seçim Kartları (3D görünümün dışında) */}
+      <div className="flex flex-col gap-2 border-t border-[var(--border)] bg-slate-950/95 p-3 text-slate-100">
+        {scaleMode === "true_1_1" ? (
+          <TelemetryHud11
+            layout={layout}
+            startKpM={scene.start_kp_m ?? 0}
+            walkerDistanceM={walkerDistanceM}
+            onWalkerChange={setWalkerDistanceM}
+          />
+        ) : null}
+
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <SceneLegend
+            mode={colorMode}
+            onModeChange={setColorMode}
+            ranges={layout.ranges}
+            sectionEntries={layout.sectionEntries}
+          />
+          <InspectBadge3D info={hoveredInspect} />
+          {!isOverview ? (
+            <SelectionCard
+              segment={selectedSegment}
+              equipment={selectedEquipment}
+              onClose={() => setSelectedId(null)}
+              onOpenSession={onOpenSession}
+            />
+          ) : null}
         </div>
       </div>
 
