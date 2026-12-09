@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.10.4 - 2026-12-10
+
+### Fixed
+
+- **Şartname Madde 14.2 (`%95 → %100` SMYS/Hedef Basınç) Basınç-Hacim Kontrolü (`dossier.py`, `form_details.py`)**:
+  - `dossier.py` içindeki `strength_eval` ve `pressurization_volume` kontrolü, dolum sayacı ile geometrik `Vt` farkını `%0,2` ile sınırlamak yerine `pressurization_monitor.evaluate_pressurization_ramp(...)` üzerinden `%95 → %100` aralığında basılan net su hacminin toplam dolum hacmine oranını (`≤ %0,20`) kontrol edecek şekilde güncellendi.
+  - Çok kademeli basınçlandırmalarda kümülatif hacim sıfırlanmaları normalize edildi; ara satırında zaman damgası olmayan formlarda sahte rampa hızı ihlali üretilmesi engellendi.
+  - `profile_eval` (`p_min_bar`, `p_max_bar`, `p_100_smys_bar`) ile `strength_eval` / `form_details.py` (`st_window`) arasındaki anahtar uyuşmazlığı giderildi.
+
 ## 2.10.3 - 2026-12-09
 
 ### Fixed

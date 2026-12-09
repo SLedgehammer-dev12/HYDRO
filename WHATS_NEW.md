@@ -1,7 +1,12 @@
-# Neler Yeni — HYDRO v2.10.3 (What's New)
+# Neler Yeni — HYDRO v2.10.4 (What's New)
 
-**Sürüm:** `v2.10.3` (`hidrostatik-test-v2.10.3`)  
-**Tarih:** 2026-12-09
+**Sürüm:** `v2.10.4` (`hidrostatik-test-v2.10.4`)  
+**Tarih:** 2026-12-10
+
+---
+
+### v2.10.4 Öne Çıkanlar
+- **Şartname Madde 14.2 (`%95 → %100` Basınç-Hacim) Düzeltmesi:** Form 019 basınçlandırma kontrolünde artık dolum sayacı–geometrik `Vt` farkı yerine yalnızca `%95 → %100` SMYS/hedef basınç aralığında basılan net su hacmi `%0,20` sınırıyla kıyaslanıyor; çok kademeli basınçlandırmalar ve profil basınç anahtarları (`p_100_smys_bar`) doğru eşleştiriliyor.
 
 ---
 

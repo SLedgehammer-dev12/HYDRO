@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-09
-> **Dal:** `main` (`v2.10.3` — macOS CAD / `ezdxf` + `numpy` Paketleme Düzeltmesi)
-> **Son commit:** `hidrostatik-test-v2.10.3` (`v2.10.3` — macOS `HydroWeb.app` DXF/DWG & `numpy` Paketleme Düzeltmesi)
+> **Son güncelleme:** 2026-12-10
+> **Dal:** `main` (`v2.10.4` — Şartname Madde 14.2 `%95→%100` Basınç-Hacim & Profil Anahtar Düzeltmesi)
+> **Son commit:** `hidrostatik-test-v2.10.4` (`v2.10.4` — Madde 14.2 `%95→%100` P-V Kontrolü ve `profile_eval` Eşleştirme Düzeltmesi)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.10.3` / `2.10.3` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.10.4` / `2.10.4` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `109` path / `127` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
