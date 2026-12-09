@@ -3857,7 +3857,12 @@ def evaluate_section_calculations(
     )
     ramp_res = None
     ramp_has_timestamps = False
-    if strength_rows and ramp_p100 is not None and ramp_filled_ref is not None and ramp_filled_ref > 0:
+    if (
+        strength_rows
+        and ramp_p100 is not None
+        and ramp_filled_ref is not None
+        and ramp_filled_ref > 0
+    ):
         readings_buf: list[PressurizationReading] = []
         first_t_min: float | None = None
         prev_t_min: float | None = None
@@ -3912,7 +3917,13 @@ def evaluate_section_calculations(
                 missing_ts_count += 1
                 rel_t = 0.0 if prev_t_min is None else prev_t_min + 1.0
 
-            if idx_r == 0 and not readings_buf and p0_r is not None and p0_r >= 0 and p1_r is not None:
+            if (
+                idx_r == 0
+                and not readings_buf
+                and p0_r is not None
+                and p0_r >= 0
+                and p1_r is not None
+            ):
                 readings_buf.append(
                     PressurizationReading(
                         elapsed_min=0.0,
@@ -4421,9 +4432,13 @@ def evaluate_operational_checks(
                 )
                 severe_underfill = signed_dev_pct < -5.0
             gaps_cnt = int(str_calc.get("monitoring_gaps_count") or 0)
-            gap_note = f" (Not: {gaps_cnt} adımda >0,2 bar izleme aralığı gözlendi.)" if gaps_cnt > 0 else ""
+            gap_note = (
+                f" (Not: {gaps_cnt} adımda >0,2 bar izleme aralığı gözlendi.)"
+                if gaps_cnt > 0
+                else ""
+            )
 
-            if severe_underfill:
+            if severe_underfill and vt_geom is not None:
                 _set(
                     "pressurization_volume",
                     lbl,
