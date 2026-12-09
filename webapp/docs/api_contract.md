@@ -2241,7 +2241,7 @@ export interface ApiError {
 ## 16. Otomatik Üretilen OpenAPI Uç Envanteri
 
 <!-- generated:openapi-inventory:start -->
-> OpenAPI `info.version=2.9.7` · **100** path / **117** operasyon (`sync_api_inventory` ile üretildi).
+> OpenAPI `info.version=2.10.0` · **109** path / **127** operasyon (`sync_api_inventory` ile üretildi).
 
 | Metot | Yol | Özet / Operation ID |
 | --- | --- | --- |
@@ -2312,7 +2312,17 @@ export interface ApiError {
 | `GET` | `/api/projects/{project_id}/dataset` | Get Project Dataset |
 | `POST` | `/api/projects/{project_id}/export` | Export Project Dataset |
 | `POST` | `/api/projects/{project_id}/generate-sections` | Generate Project Sections |
+| `GET` | `/api/projects/{project_id}/hydraulic-audit` | Get Project Hydraulic Audit |
+| `POST` | `/api/projects/{project_id}/hydraulic-audit/evaluate` | Evaluate Project Hydraulic Audit |
+| `POST` | `/api/projects/{project_id}/hydraulic-audit/export/overview-pdf` | Export Hydraulic Overview Pdf |
+| `POST` | `/api/projects/{project_id}/hydraulic-audit/export/pdf` | Export Hydraulic Detailed Pdf |
+| `POST` | `/api/projects/{project_id}/hydraulic-audit/export/xlsx` | Export Hydraulic Excel |
+| `GET` | `/api/projects/{project_id}/master-alignment` | Get Master Alignment |
+| `PUT` | `/api/projects/{project_id}/master-alignment` | Update Master Alignment |
 | `GET` | `/api/projects/{project_id}/scene` | Get Project Scene |
+| `POST` | `/api/projects/{project_id}/sectioning/commit` | Commit Project Sectioning |
+| `POST` | `/api/projects/{project_id}/sectioning/evaluate` | Evaluate Project Sectioning |
+| `POST` | `/api/projects/{project_id}/sectioning/optimize` | Optimize Project Sectioning |
 | `POST` | `/api/projects/{project_id}/sections/batch` | Create Sections Batch |
 | `POST` | `/api/projects/{project_id}/sync-forms` | Sync Project Forms |
 | `POST` | `/api/reports/export` | Export Report |

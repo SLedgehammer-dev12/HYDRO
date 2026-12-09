@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-import fitz
 import openpyxl
 import pytest
 
@@ -80,6 +79,7 @@ def test_e2e_real_kagizman_hydrotest_profile_to_reports(client, headers):
     assert eval_resp.json()["plan"]["section_count"] == audit["plan"]["section_count"]
 
     # 5. Export Detailed PDF (A4+A3) and verify with PyMuPDF
+    fitz = pytest.importorskip("fitz")
     pdf_resp = client.post(
         f"/api/projects/{pid}/hydraulic-audit/export/pdf",
         json={"contractor_name": "E2E Yüklenici", "client_name": "BOTAŞ", "revision": "Rev.1"},
