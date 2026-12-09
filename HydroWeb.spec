@@ -178,14 +178,20 @@ for _pkg in _SUBMODULE_PACKAGES:
 for _data_pkg in ('pdfminer', 'pypdfium2', 'pypdfium2_raw', 'certifi', 'ezdxf'):
     datas.extend(_safe_collect_data_files(_data_pkg))
 
-for _full_pkg in ('pypdfium2', 'pypdfium2_raw') + (('ocrmac',) if sys.platform == 'darwin' else ()):
+for _full_pkg in (
+    'pypdfium2',
+    'pypdfium2_raw',
+    'ezdxf',
+    'numpy',
+    'scipy',
+) + (('ocrmac',) if sys.platform == 'darwin' else ()):
     _d, _b, _h = _safe_collect_all(_full_pkg)
     datas.extend(_d)
     binaries.extend(_b)
     hiddenimports.extend(_h)
 
 if sys.platform == 'win32':
-    for _win_pkg in ('numpy', 'scipy', 'winrt'):
+    for _win_pkg in ('winrt',):
         _d, _b, _h = _safe_collect_all(_win_pkg)
         datas.extend(_d)
         binaries.extend(_b)

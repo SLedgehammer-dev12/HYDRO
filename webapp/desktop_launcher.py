@@ -356,6 +356,13 @@ def _run_self_test(args: argparse.Namespace) -> int:
         if coef_status != 200 or not isinstance(coef_data.get("a_micro_per_bar"), (int, float)):
             raise AssertionError(f"/api/coefficients/a (coolprop) basarisiz: {coef_data}")
 
+        # CAD (ezdxf + numpy) paketli ortamda C-uzantisiyla sorunsuz yuklenebilmeli
+        import ezdxf
+        import numpy as np
+
+        _ = float(np.asarray([1.0, 2.0]).mean())
+        _ = ezdxf.new("R2010")
+
         cmp_status, cmp_data = _http_json(
             f"{base_url}/api/coefficients/compare",
             method="POST",

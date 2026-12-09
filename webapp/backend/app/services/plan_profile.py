@@ -2358,10 +2358,24 @@ def _extract_dxf_plan_profile(
     """DXF (veya dwg2dxf ile çevrilmiş DWG) paftasından KP, zemin kotu ve taslak kesitleri çıkarır."""
     try:
         import ezdxf  # noqa: F401
-    except ImportError as exc:
+    except ModuleNotFoundError as exc:
+        if exc.name == "ezdxf":
+            raise AppError(
+                "cad_dependency_missing",
+                "CAD (.dxf/.dwg) dosyalarını okumak için 'ezdxf' paketi gerekli.",
+                status_code=503,
+            ) from exc
+        logger.exception("ezdxf alt bagimliligi yuklenemedi (%s)", exc.name)
         raise AppError(
-            "cad_dependency_missing",
-            "CAD (.dxf/.dwg) dosyalarını okumak için 'ezdxf' paketi gerekli.",
+            "cad_dependency_import_error",
+            f"CAD okuyucu alt bağımlılığı yüklenemedi ({exc.name}: {exc}).",
+            status_code=503,
+        ) from exc
+    except ImportError as exc:
+        logger.exception("ezdxf iceri aktarilirken hata olustu: %s", exc)
+        raise AppError(
+            "cad_dependency_import_error",
+            f"CAD okuyucu (ezdxf/numpy) yüklenemedi: {exc}",
             status_code=503,
         ) from exc
 
