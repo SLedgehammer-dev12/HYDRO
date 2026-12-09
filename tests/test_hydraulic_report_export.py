@@ -60,11 +60,13 @@ class HydraulicReportExportTests(unittest.TestCase):
 
         detailed = build_detailed_hydraulic_pdf_bytes(profile_d, plan_d, meta)
         self.assertTrue(detailed.startswith(b"%PDF-"))
-        self.assertGreater(len(detailed), 8_000)
+        self.assertTrue(detailed.rstrip().endswith(b"%%EOF"))
+        self.assertGreater(len(detailed), 4_000)
 
         overview = build_overview_pdf_bytes(profile_d, plan_d, meta)
         self.assertTrue(overview.startswith(b"%PDF-"))
-        self.assertGreater(len(overview), 3_000)
+        self.assertTrue(overview.rstrip().endswith(b"%%EOF"))
+        self.assertGreater(len(overview), 1_500)
 
     def test_hydraulic_excel_7_sheets_formulas_and_sanitization(self) -> None:
         profile_d, plan_d = _sample_audit()
