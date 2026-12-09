@@ -1,7 +1,18 @@
-# Neler Yeni — HYDRO v2.10.1 (What's New)
+# Neler Yeni — HYDRO v2.10.2 (What's New)
 
-**Sürüm:** `v2.10.1` (`hidrostatik-test-v2.10.1`)  
+**Sürüm:** `v2.10.2` (`hidrostatik-test-v2.10.2`)  
 **Tarih:** 2026-12-09
+
+---
+
+### v2.10.2 Öne Çıkanlar
+- **Sadeleştirilmiş Arayüz, Gizlenebilir Sol Menü & Boyutlandırılabilir Form Tabloları:** Sol menü 3 çizgili butonla açılıp kapanabilir; tüm BOTAŞ form tabloları ekran çözünürlüğüne göre yeniden boyutlandırılabilir.
+- **1:1 3D Arazi & Test Bölümü Motoru:** Plan-Profil ve Hidrostatik Test Profili paftalarından doğrudan 3D kesit ve arazi görselleştirmesi oluşturma motoru yenilendi.
+- **Form 015 / 019 / 020 / 022 Doğruluk & Şeffaflık İyileştirmeleri:**
+  - Excel özel KP biçimlerindeki `2. Başlık Yeri / KP` ve `Form 015` `Form Tarihi` okumaları düzeltildi.
+  - `Form 019` (Mukavemet Test Raporu) çok kademeli basınçlandırma su toplamını doğru hesaplar ve tespit edilen hacim sapması/basınç/hava kontrollerinin adım adım formül dökümünü ekranda gösterir.
+  - `Form 020` (Hava İçerik Testi) detay hesaplayıcıda seçilen su özelliği backend'i ve yeni `A` değeri `Program Hesabı` ve karşılaştırma bulgularına anında yansır.
+  - `Form 022` (Basınç Testi Kabul Raporu) için 021 24s ortalama sıcaklığı artık `Su sıcaklığı` alanına otomatik aktarılır ve `A`/`B` hesabında kullanılan `T`, `P` ve kaynak bilgisi açıkça gösterilir.
 
 ---
 

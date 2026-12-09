@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.10.2 - 2026-12-09
+
+### Added
+
+- **Sadeleştirilmiş Arayüz, Gizlenebilir Sol Menü, Yeniden Boyutlandırılabilir Form Tabloları ve 1:1 3D Arazi Motoru**:
+  - Sol menü 3 çizgili hamburger ikonu ile gizlenip açılabilir hale getirildi; üst çubuktaki tekrar eden test bölümü kısayolu kaldırıldı ve tipografi/buton kontrastları güçlendirildi.
+  - Tüm BOTAŞ form tablolarına ekran çözünürlüğüne göre yükseklik/yoğunluk ayarlanabilen `ResizableFormTableShell` eklendi.
+  - `Hydrostatik Test Section` 3D motoru (kesit renklendirme, arazi örgüsü, boru hattı, başlık/kuyu ve kamera önizlemeleri) hem Plan-Profil hem Hidrostatik Test Profili akışlarına birebir taşındı.
+- **Mukavemet Test Raporu (Form 019) Adım Adım Hesap & Hata Analizi Paneli (`dossier.py`, `form_details.py`, `MonitoringFormEditor.tsx`)**:
+  - `calculations["strength"]` ile çok kademeli basınçlandırma su toplamı, `V_dolum + V_ilave = V_toplam` vs Geometrik `Vt` sapma formülü, maksimum basınç penceresi ve gömülü `Vp / VpA` kontrolü 019 formunun üstünde canlı olarak gösterilir; P-V tablosuna `Not / Açıklama` sütunu eklendi.
+
+### Fixed
+
+- **Excel Özel KP Sayı Biçimi (`2. Başlık Yeri / KP`) (`report_ocr.py`, `form_details.py`)**: `##0\+000`, `0\+000`, `####\+###` gibi özel Excel sayı biçimlerindeki ham metre değerleri (`250750.6989`) artık `250+751` KP biçiminde doğru okunur.
+- **Form 015 (`Hidrostatik Test Verileri`) `Form Tarihi` Yenileme (`SectionFormPage.tsx`, `dossier.py`)**: Form üzerinde düzenleme yapılmışken veya yerel taslak varken `Doküman Tara` çalıştırıldığında `form_date` ve taranan alanların ekrana anında yansıması sağlandı.
+- **Form 020 (`Hava İçerik Testi`) Su Özelliği Backend Senkronizasyonu (`dossier.py`, `AirPage.tsx`, `queries.ts`, `AcceptanceFormEditor.tsx`)**: Detay hesaplayıcıda backend (`table_v1`, `coolprop`, `gail`, `institutional`) veya manuel `A` değiştirildiğinde oturuma anında kaydedilir ve Form 020 `Program Hesabı` + `air_a_match` karşılaştırması yeni `A` değeriyle canlı güncellenir.
+- **Form 022 (`Basınç Testi Kabul Raporu`) Sıcaklık Aktarımı ve Şeffaflığı (`dossier.py`, `PressurePage.tsx`, `AcceptanceFormEditor.tsx`)**: Form 021'in son 24 saatlik penceresinden türetilen ortalama su sıcaklığı artık `session.inputs.pressure.temperature_c` alanına yazılır; `PressurePage` sessiz `20 °C / 80 bar` varsayımından arındırılarak kullanılan `T`, `P` ve kaynak bilgilerini açıkça gösterir.
+
 ## 2.10.1 - 2026-12-09
 
 ### Fixed
