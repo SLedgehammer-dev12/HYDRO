@@ -37,6 +37,11 @@ function viewFor(
   pigOffset: THREE.Vector3,
 ): View {
   switch (preset) {
+    case "trench":
+      return {
+        position: layout.views.trench.position.clone(),
+        target: layout.views.trench.target.clone(),
+      };
     case "profile":
       return {
         position: layout.views.profile.position.clone(),

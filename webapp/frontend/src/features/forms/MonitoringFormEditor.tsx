@@ -7,6 +7,7 @@ import { InlineNotice } from "../../components/ui/State";
 import {
   CellInput,
   PasteRowsTray,
+  ResizableFormTableShell,
   numVal,
   strVal,
   toList,
@@ -29,6 +30,8 @@ export function MonitoringFormEditor({
   addRow,
   updateRow,
   removeRow,
+  calculations,
+  mergedHeader,
 }: {
   formCode: "filling" | "leak_stabilization" | "pressure_test" | "strength" | "pressurization";
   draft: DraftData;
@@ -42,6 +45,8 @@ export function MonitoringFormEditor({
     nestedParent?: string,
   ) => void;
   removeRow: (listKey: string, index: number, nestedParent?: string) => void;
+  calculations?: Record<string, Record<string, unknown>>;
+  mergedHeader?: Record<string, unknown>;
 }) {
   const monId = useId();
   const rows = toList(draft.rows);
@@ -121,11 +126,11 @@ export function MonitoringFormEditor({
           onApplyRows={applyPastedRows}
         />
 
-        <div
-          role="region"
-          aria-label="Su Dolum Saatlik İzleme Tablosu"
+        <ResizableFormTableShell
+          ariaLabel="Su Dolum Saatlik İzleme Tablosu"
+          storageKey="filling"
+          rowCount={rows.length}
           onPaste={onPasteFilling}
-          className="table-wrap table-sticky max-h-[360px] overflow-auto scroll-thin"
         >
           <table className="data">
             <thead>
@@ -238,7 +243,7 @@ export function MonitoringFormEditor({
               )}
             </tbody>
           </table>
-        </div>
+        </ResizableFormTableShell>
       </div>
     );
   }
@@ -309,12 +314,12 @@ export function MonitoringFormEditor({
           onApplyRows={applyPastedRows}
         />
 
-        <div
+        <ResizableFormTableShell
           tabIndex={0}
-          role="region"
-          aria-label="Saatlik Basınç ve Sıcaklık İzleme Tablosu"
+          ariaLabel="Saatlik Basınç ve Sıcaklık İzleme Tablosu"
+          storageKey="monitoring"
+          rowCount={rows.length}
           onPaste={onPasteMonitoring}
-          className="table-wrap table-sticky max-h-[360px] overflow-auto scroll-thin"
         >
           <table className="data">
             <caption className="sr-only">Saatlik Basınç ve Sıcaklık İzleme Tablosu</caption>
@@ -443,7 +448,7 @@ export function MonitoringFormEditor({
               )}
             </tbody>
           </table>
-        </div>
+        </ResizableFormTableShell>
       </div>
     );
   }
@@ -452,8 +457,233 @@ export function MonitoringFormEditor({
   /* 019 & EK-014 — MUKAVEMET / BASINÇLANDIRMA TEST RAPORU             */
   /* ---------------------------------------------------------------- */
   const pr = toRecord(draft.pressurization);
+  const stCalc = (calculations?.strength ?? {}) as Record<string, unknown>;
+  const numOpt = (obj: Record<string, unknown>, key: string): number | null => {
+    const v = obj[key];
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  };
+  const vFill = numOpt(stCalc, "v_fill_m3");
+  const vAdded = numOpt(stCalc, "v_added_m3");
+  const vAddedStepSum = numOpt(stCalc, "v_added_step_sum_m3");
+  const vAddedMaxCum = numOpt(stCalc, "v_added_max_cum_m3");
+  const stageCount = numOpt(stCalc, "stage_count");
+  const vTotal = numOpt(stCalc, "v_total_m3");
+  const vtGeom =
+    numOpt(stCalc, "vt_m3") ??
+    (mergedHeader && typeof mergedHeader.section_volume_m3 === "number"
+      ? mergedHeader.section_volume_m3
+      : null);
+  const excessM3 = numOpt(stCalc, "excess_m3");
+  const excessDevPct = numOpt(stCalc, "excess_dev_pct");
+  const limitPct = numOpt(stCalc, "limit_pct") ?? 0.2;
+  const volFormula = typeof stCalc.volume_formula === "string" ? stCalc.volume_formula : null;
+  const pMaxObs = numOpt(stCalc, "p_max_obs_bar");
+  const pReqMin = numOpt(stCalc, "p_req_min_bar");
+  const pReqMax = numOpt(stCalc, "p_req_max_bar");
+  const p100Smys = numOpt(stCalc, "p_100_smys_bar");
+  const dpSum = numOpt(stCalc, "dp_sum_bar");
+  const vTheorPv = numOpt(stCalc, "v_theor_pv_m3");
+  const pvRatio = numOpt(stCalc, "pv_ratio");
+  const stVp = numOpt(stCalc, "vp_m3") ?? parseCellNum(numVal(pr, "vp_m3"));
+  const stVpa = numOpt(stCalc, "vpa_m3") ?? parseCellNum(numVal(pr, "vpa_m3"));
+  const stAirExcessPct =
+    numOpt(stCalc, "air_excess_pct") ??
+    (stVp && stVpa !== null && stVp > 0 ? ((stVpa / stVp) - 1) * 100 : null);
+  const volOk = excessDevPct !== null ? Math.abs(excessDevPct) <= limitPct : null;
+  const pWinOk =
+    pMaxObs !== null && pReqMin !== null && pReqMax !== null
+      ? pMaxObs >= pReqMin && pMaxObs <= pReqMax
+      : null;
+  const airOk = stAirExcessPct !== null ? stAirExcessPct < 6.0 : null;
+  const hasCalcBreakdown =
+    excessDevPct !== null || pMaxObs !== null || stAirExcessPct !== null || vAdded !== null;
+
   return (
     <div className="space-y-3">
+      {hasCalcBreakdown ? (
+        <div
+          className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3 space-y-2.5"
+          aria-label="Mukavemet Testi Hesaplama ve Doğrulama Özeti"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--primary)]">
+              Program Hesabı &amp; Hata Analizi (Şartname 14 — Mukavemet / Basınçlandırma)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {volOk !== null ? (
+                <Badge tone={volOk ? "pass" : "warning"}>
+                  Hacim Sapması: %{num(excessDevPct ?? 0, 2)} ({volOk ? "≤" : ">"} %{num(limitPct, 2)})
+                </Badge>
+              ) : null}
+              {pWinOk !== null ? (
+                <Badge tone={pWinOk ? "pass" : "warning"}>
+                  P_maks: {num(pMaxObs ?? 0, 2)} bar ({pWinOk ? "Pencere İçi" : "Sınır Dışı"})
+                </Badge>
+              ) : null}
+              {airOk !== null ? (
+                <Badge tone={airOk ? "pass" : "fail"}>
+                  Gömülü VpA/Vp: %{num(stAirExcessPct ?? 0, 2)} ({airOk ? "< %6" : "≥ %6"})
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 lg:grid-cols-3">
+            {/* 1) Hacim Sapması Hesap Detayı */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-[var(--text)]">
+                  1. Basınçlandırma Hacim Sapması
+                </span>
+                {volOk !== null ? (
+                  <Badge tone={volOk ? "pass" : "warning"}>
+                    {volOk ? "Uygun" : "Sapma Aşıldı"}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Eksik Veri</Badge>
+                )}
+              </div>
+              {vTotal !== null && vtGeom !== null ? (
+                <div className="space-y-0.5 font-mono text-[10.5px] leading-relaxed text-[var(--text-soft)]">
+                  <div>
+                    V_dolum (017):{" "}
+                    <strong className="text-[var(--text)]">
+                      {vFill !== null ? `${num(vFill, 3)} m³` : "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    V_ilave (019):{" "}
+                    <strong className="text-[var(--text)]">
+                      {vAdded !== null ? `${num(vAdded, 3)} m³` : "—"}
+                    </strong>
+                    {stageCount && stageCount > 1 ? (
+                      <span className="ml-1 text-[10px] text-[var(--primary)]">
+                        ({stageCount} kademe adım toplamı
+                        {vAddedMaxCum !== null ? `; maks. kümülatif ${num(vAddedMaxCum, 3)} m³` : ""})
+                      </span>
+                    ) : vAddedStepSum !== null ? (
+                      <span className="ml-1 text-[10px] text-[var(--text-faint)]">
+                        (adım toplamı {num(vAddedStepSum, 3)} m³)
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    V_toplam = V_dolum + V_ilave ={" "}
+                    <strong className="text-[var(--text)]">{num(vTotal, 3)} m³</strong>
+                  </div>
+                  <div>
+                    Geometrik Vt ={" "}
+                    <strong className="text-[var(--text)]">{num(vtGeom, 3)} m³</strong>
+                  </div>
+                  <div>
+                    Fark = V_toplam − Vt ={" "}
+                    <strong className={volOk === false ? "text-[var(--warning)]" : "text-[var(--text)]"}>
+                      {excessM3 !== null ? `${excessM3 >= 0 ? "+" : ""}${num(excessM3, 3)} m³` : "—"}
+                    </strong>
+                  </div>
+                  <div className="border-t border-[var(--border)] pt-1 text-[10.5px]">
+                    Sapma = |Fark| / V_toplam × 100 ={" "}
+                    <strong className={volOk === false ? "text-[var(--warning)]" : "text-[var(--success)]"}>
+                      %{num(excessDevPct ?? 0, 2)}
+                    </strong>{" "}
+                    <span className="text-[var(--text-faint)]">(Sınır ≤ %{num(limitPct, 2)})</span>
+                  </div>
+                  {volFormula ? (
+                    <div className="text-[9.5px] text-[var(--text-faint)]">{volFormula}</div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-faint)]">
+                  Hacim sapması için 017 Su Dolum (V_dolum), 019 İlave Su (V_ilave) ve Geometrik Vt gereklidir.
+                </p>
+              )}
+            </div>
+
+            {/* 2) Basınç Penceresi & P-V Doğrusallığı */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-[var(--text)]">
+                  2. Maksimum Basınç &amp; P-V Eğrisi
+                </span>
+                {pWinOk !== null ? (
+                  <Badge tone={pWinOk ? "pass" : "warning"}>
+                    {pWinOk ? "Uygun" : "Kontrol"}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Bilgi</Badge>
+                )}
+              </div>
+              <div className="space-y-0.5 font-mono text-[10.5px] leading-relaxed text-[var(--text-soft)]">
+                <div>
+                  Gözlenen P_maks:{" "}
+                  <strong className="text-[var(--text)]">
+                    {pMaxObs !== null ? `${num(pMaxObs, 2)} bar` : "—"}
+                  </strong>
+                </div>
+                {pReqMin !== null && pReqMax !== null ? (
+                  <div>
+                    Gerekli Pencere:{" "}
+                    <strong className="text-[var(--text)]">
+                      {num(pReqMin, 2)} – {num(pReqMax, 2)} bar
+                    </strong>
+                  </div>
+                ) : null}
+                {p100Smys !== null ? (
+                  <div>
+                    %100 SMYS Sınırı:{" "}
+                    <strong className="text-[var(--text)]">{num(p100Smys, 2)} bar</strong>
+                  </div>
+                ) : null}
+                {dpSum !== null ? (
+                  <div className="border-t border-[var(--border)] pt-1">
+                    ΣΔP = {num(dpSum, 2)} bar
+                    {vTheorPv !== null ? ` · Teorik V = ${num(vTheorPv, 3)} m³` : ""}
+                    {pvRatio !== null ? ` · Oran = ${num(pvRatio, 3)}×` : ""}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            {/* 3) Gömülü Vp / VpA Kontrolü */}
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-[var(--text)]">
+                  3. Gömülü Hava Testi (Vp / VpA)
+                </span>
+                {airOk !== null ? (
+                  <Badge tone={airOk ? "pass" : "fail"}>
+                    {airOk ? "Kabul" : "Red"}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Opsiyonel</Badge>
+                )}
+              </div>
+              {stVp !== null && stVpa !== null && stAirExcessPct !== null ? (
+                <div className="space-y-0.5 font-mono text-[10.5px] leading-relaxed text-[var(--text-soft)]">
+                  <div>
+                    Teorik Vp: <strong className="text-[var(--text)]">{num(stVp, 5)} m³</strong>
+                  </div>
+                  <div>
+                    Ölçülen VpA: <strong className="text-[var(--text)]">{num(stVpa, 5)} m³</strong>
+                  </div>
+                  <div className="border-t border-[var(--border)] pt-1">
+                    (VpA / Vp) − 1 = ({num(stVpa, 5)} / {num(stVp, 5)}) − 1 ={" "}
+                    <strong className={airOk ? "text-[var(--success)]" : "text-[var(--danger)]"}>
+                      %{num(stAirExcessPct, 2)}
+                    </strong>{" "}
+                    <span className="text-[var(--text-faint)]">(Sınır &lt; %6,00)</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--text-faint)]">
+                  Formda Vp / VpA değerleri varsa (VpA/Vp) − 1 &lt; %6 kuralı burada hesaplanır.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="grid gap-2 sm:grid-cols-3">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-2">
           <label
@@ -541,11 +771,11 @@ export function MonitoringFormEditor({
         onApplyRows={applyPastedRows}
       />
 
-      <div
-        role="region"
-        aria-label="Basınç Artışı P-V Adımları Tablosu"
+      <ResizableFormTableShell
+        ariaLabel="Basınç Artışı P-V Adımları Tablosu"
+        storageKey="pressurization"
+        rowCount={rows.length}
         onPaste={onPastePressurization}
-        className="table-wrap table-sticky max-h-[320px] overflow-auto scroll-thin"
       >
         <table className="data">
           <thead>
@@ -556,13 +786,14 @@ export function MonitoringFormEditor({
               <th className="num">Kullanılan Su (m³)</th>
               <th className="num">Toplam Su (m³)</th>
               <th className="num">Su Sıcaklığı (°C)</th>
+              <th>Not / Açıklama</th>
               <th className="num">Sil</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-4 text-center text-[11px] text-[var(--text-faint)]">
+                <td colSpan={8} className="py-4 text-center text-[11px] text-[var(--text-faint)]">
                   P-V basınç adımı kaydı yok.
                 </td>
               </tr>
@@ -629,6 +860,15 @@ export function MonitoringFormEditor({
                       className="w-16"
                     />
                   </td>
+                  <td>
+                    <CellInput
+                      value={strVal(row, "note")}
+                      onChange={(v) => updateRow("rows", idx, { note: v })}
+                      ariaLabel={`Not ${idx + 1}`}
+                      align="left"
+                      className="min-w-[140px] w-full"
+                    />
+                  </td>
                   <td className="num">
                     <button
                       type="button"
@@ -644,7 +884,7 @@ export function MonitoringFormEditor({
             )}
           </tbody>
         </table>
-      </div>
+      </ResizableFormTableShell>
     </div>
   );
 }

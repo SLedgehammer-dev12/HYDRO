@@ -15,6 +15,7 @@ import { AcceptanceFormEditor } from "./AcceptanceFormEditor";
 import {
   CellInput,
   PasteRowsTray,
+  ResizableFormTableShell,
   numVal,
   strVal,
   toList,
@@ -136,6 +137,8 @@ export function FormBodyEditor({
         addRow={addRow}
         updateRow={updateRow}
         removeRow={removeRow}
+        calculations={calculations}
+        mergedHeader={mergedHeader}
       />
     );
   }
@@ -172,10 +175,10 @@ export function FormBodyEditor({
               Segment Ekle
             </Button>
           </div>
-          <div
-            role="region"
-            aria-label="Test Bölümü Segment Hacimleri"
-            className="table-wrap table-sticky scroll-thin"
+          <ResizableFormTableShell
+            ariaLabel="Test Bölümü Segment Hacimleri"
+            storageKey="volume_segments"
+            rowCount={segs.length}
           >
             <table className="data">
               <thead>
@@ -259,7 +262,7 @@ export function FormBodyEditor({
                 )}
               </tbody>
             </table>
-          </div>
+          </ResizableFormTableShell>
         </div>
 
         <div className="border-t border-[var(--border)] pt-3">
@@ -343,11 +346,11 @@ export function FormBodyEditor({
             }
           />
 
-          <div
-            role="region"
-            aria-label="Test Ölçüm Noktaları Tablosu"
+          <ResizableFormTableShell
+            ariaLabel="Test Ölçüm Noktaları Tablosu"
+            storageKey="test_measurements"
+            rowCount={meas.length}
             onPaste={onPasteMeasurements}
-            className="table-wrap table-sticky max-h-[320px] overflow-auto scroll-thin"
           >
             <table className="data">
               <thead>
@@ -482,7 +485,7 @@ export function FormBodyEditor({
                 )}
               </tbody>
             </table>
-          </div>
+          </ResizableFormTableShell>
         </div>
       </div>
     );
@@ -632,11 +635,11 @@ export function FormBodyEditor({
             }
           />
 
-          <div
-            role="region"
-            aria-label="Pig İzleme Tablosu"
+          <ResizableFormTableShell
+            ariaLabel="Pig İzleme Tablosu"
+            storageKey="pig_runs"
+            rowCount={runs.length}
             onPaste={onPastePigRuns}
-            className="table-wrap table-sticky max-h-[300px] overflow-auto scroll-thin"
           >
             <table className="data">
               <thead>
@@ -721,7 +724,7 @@ export function FormBodyEditor({
                 )}
               </tbody>
             </table>
-          </div>
+          </ResizableFormTableShell>
         </div>
 
         {formCode === "dewatering" ? (

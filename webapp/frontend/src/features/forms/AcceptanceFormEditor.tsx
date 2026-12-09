@@ -72,6 +72,12 @@ export function AcceptanceFormEditor({
     const vpSource = typeof airCalc.vp_source === "string" ? airCalc.vp_source : null;
     const stateT = typeof airCalc.state_temp_c === "number" ? airCalc.state_temp_c : null;
     const stateP = typeof airCalc.state_pressure_bar === "number" ? airCalc.state_pressure_bar : null;
+    const stateTSrc = typeof airCalc.state_temp_source === "string" ? airCalc.state_temp_source : null;
+    const statePSrc = typeof airCalc.state_pressure_source === "string" ? airCalc.state_pressure_source : null;
+    const backendLabel =
+      typeof airCalc.water_backend_label === "string" && airCalc.water_backend_label.trim()
+        ? airCalc.water_backend_label
+        : "IAPWS-95 EOS";
     const calcRatio = typeof airCalc.ratio === "number" ? airCalc.ratio - 1 : null;
 
     return (
@@ -202,9 +208,12 @@ export function AcceptanceFormEditor({
               <tr>
                 <td>
                   <strong>A</strong> · Suyun izotermal sıkıştırılabilirlik katsayısı (×10⁻⁶)
-                  {aSource === "program" && stateT !== null && stateP !== null ? (
+                  {aSource === "program" ? (
                     <span className="mt-0.5 block font-mono text-[10px] text-[var(--text-faint)]">
-                      Program hesabı (IAPWS-95 EOS): T = {num(stateT, 1)} °C, P = {num(stateP, 1)} bar
+                      Program hesabı ({backendLabel}):
+                      {stateT !== null && stateP !== null
+                        ? ` T = ${num(stateT, 2)} °C${stateTSrc ? ` [${stateTSrc}]` : ""}, P = ${num(stateP, 2)} bar${statePSrc ? ` [${statePSrc}]` : ""}`
+                        : " oturum girdisinden"}
                     </span>
                   ) : aSource === "form_fallback" ? (
                     <span className="mt-0.5 block font-mono text-[10px] text-[var(--warning)]">
@@ -319,6 +328,18 @@ export function AcceptanceFormEditor({
   const ptSource = typeof prCalc.pt_source === "string" ? prCalc.pt_source : null;
   const stateT = typeof prCalc.state_temp_c === "number" ? prCalc.state_temp_c : null;
   const stateP = typeof prCalc.state_pressure_bar === "number" ? prCalc.state_pressure_bar : null;
+  const stateTSrc = typeof prCalc.state_temp_source === "string" ? prCalc.state_temp_source : null;
+  const statePSrc = typeof prCalc.state_pressure_source === "string" ? prCalc.state_pressure_source : null;
+  const prBackendLabel =
+    typeof prCalc.water_backend_label === "string" && prCalc.water_backend_label.trim()
+      ? prCalc.water_backend_label
+      : "IAPWS-95 EOS";
+  const prBSourceLabel =
+    typeof prCalc.b_source_label === "string" && prCalc.b_source_label.trim()
+      ? prCalc.b_source_label
+      : prBackendLabel;
+  const steelAlpha =
+    typeof prCalc.steel_alpha_micro_per_c === "number" ? prCalc.steel_alpha_micro_per_c : 11.7;
   const pa021 = typeof prCalc.pa_from_021_bar === "number" ? prCalc.pa_from_021_bar : null;
   const dt021 = typeof prCalc.delta_t_from_021_c === "number" ? prCalc.delta_t_from_021_c : null;
 
@@ -429,7 +450,9 @@ export function AcceptanceFormEditor({
                 <strong>B</strong> · Su ve çeliğin hacimsel ısıl genleşme farkı (βw − 3α, ×10⁻⁶)
                 {coeffSource === "program" && stateT !== null && stateP !== null ? (
                   <span className="mt-0.5 block font-mono text-[10px] text-[var(--text-faint)]">
-                    Program hesabı (T = {num(stateT, 1)} °C, P = {num(stateP, 1)} bar · 3α = 35,1)
+                    Program hesabı ({prBSourceLabel}): T = {num(stateT, 2)} °C
+                    {stateTSrc ? ` [${stateTSrc}]` : ""}, P = {num(stateP, 2)} bar
+                    {statePSrc ? ` [${statePSrc}]` : ""} · 3α = {num(3 * steelAlpha, 1)}
                   </span>
                 ) : coeffSource === "form_fallback" ? (
                   <span className="mt-0.5 block font-mono text-[10px] text-[var(--warning)]">
@@ -467,6 +490,11 @@ export function AcceptanceFormEditor({
             <tr>
               <td>
                 <strong>A</strong> · Suyun izotermal sıkıştırılabilirlik katsayısı (×10⁻⁶)
+                {coeffSource === "program" && stateT !== null && stateP !== null ? (
+                  <span className="mt-0.5 block font-mono text-[10px] text-[var(--text-faint)]">
+                    Program hesabı ({prBackendLabel}): T = {num(stateT, 2)} °C, P = {num(stateP, 2)} bar
+                  </span>
+                ) : null}
               </td>
               <td className="num">
                 <CellInput

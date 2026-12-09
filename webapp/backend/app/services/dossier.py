@@ -1227,18 +1227,20 @@ def _is_valid_form_date(candidate: str) -> bool:
 
 
 def _extract_form_date(text: str) -> str:
-    lines = text.splitlines()[:45]
-    # Priority 1: explicit "Tarih" line (or adjacent lines on rotated scans)
-    for idx, line in enumerate(lines):
-        if _is_revision_line(line):
-            continue
-        if "tarih" in fold_tr(line):
-            for probe in lines[max(0, idx - 2) : min(len(lines), idx + 2)]:
-                if _is_revision_line(probe):
-                    continue
-                if (m := _DATE_RE.search(probe)) and _is_valid_form_date(m.group(1)):
-                    return m.group(1).strip()
-    # Priority 2: any non-template date on the page
+    all_lines = text.splitlines()
+    lines = all_lines[:45]
+    # Priority 1: explicit "Tarih" line in header window (or full text if multi-sheet fallback)
+    for window in (lines, all_lines[45:]):
+        for idx, line in enumerate(window):
+            if _is_revision_line(line):
+                continue
+            if "tarih" in fold_tr(line):
+                for probe in window[max(0, idx - 2) : min(len(window), idx + 2)]:
+                    if _is_revision_line(probe):
+                        continue
+                    if (m := _DATE_RE.search(probe)) and _is_valid_form_date(m.group(1)):
+                        return m.group(1).strip()
+    # Priority 2: any non-template date on the page header
     for line in lines:
         if _is_revision_line(line):
             continue
@@ -2747,15 +2749,20 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
                 pressures.extend(p_cands if p_cands else [nums[1]])
                 step_vols.append(nums[2] if len(nums) >= 3 else 0.0)
         payload["time_log"] = {k: v for k, v in log.items() if k != "entries"}
+        step_sum_v = round(sum(step_vols), 5) if step_vols else None
+        max_cum_v = round(max(cum_vols), 5) if cum_vols else None
+        total_added_v = (
+            step_sum_v
+            if step_sum_v is not None and (max_cum_v is None or step_sum_v > max_cum_v + 1e-4)
+            else (max_cum_v if max_cum_v is not None else step_sum_v)
+        )
         payload["pressurization"] = {
             "vp_m3": vp,
             "vpa_m3": vpa,
             "excess_ratio": ratio_excess,
             "p_min_bar": min(pressures) if pressures else None,
             "p_max_bar": max(pressures) if pressures else None,
-            "total_added_water_m3": max(cum_vols)
-            if cum_vols
-            else (round(sum(step_vols), 4) if step_vols else None),
+            "total_added_water_m3": total_added_v,
             "temp_c": round(statistics.median(pr_temps), 2) if pr_temps else None,
         }
 
@@ -3000,12 +3007,92 @@ def _first_positive(*values: Any) -> float | None:
     return None
 
 
-def _resolve_air_water_state(
+def _first_labeled_finite(*candidates: tuple[Any, str]) -> tuple[float | None, str | None]:
+    for val, label in candidates:
+        f = _finite_float(val)
+        if f is not None:
+            return f, label
+    return None, None
+
+
+def _first_labeled_positive(*candidates: tuple[Any, str]) -> tuple[float | None, str | None]:
+    for val, label in candidates:
+        f = _finite_float(val)
+        if f is not None and f > 0:
+            return f, label
+    return None, None
+
+
+def _compute_water_a_with_backend(
+    temp_c: float,
+    pressure_bar: float,
+    backend: str | None = None,
+) -> tuple[float | None, str | None, str | None]:
+    """Compute water compressibility A using the selected backend (including BOTAŞ/GAIL tables)."""
+    from . import coefficients as coeff_service
+
+    try:
+        res = coeff_service.coefficient_a(temp_c, pressure_bar, backend)
+    except Exception:
+        try:
+            fallback = calculate_water_compressibility_a(temp_c, pressure_bar)
+            return fallback, "coolprop", "IAPWS-95 EOS"
+        except ValidationError:
+            return None, None, None
+    a_val = _finite_float(res.get("a_micro_per_bar"))
+    raw_b_info = res.get("backend")
+    b_info: dict[str, Any] = raw_b_info if isinstance(raw_b_info, dict) else {}
+    b_key = str(b_info.get("key") or backend or "default")
+    b_label = str(b_info.get("label") or b_key)
+    return a_val, b_key, b_label
+
+
+def _compute_water_b_with_backend(
+    temp_c: float,
+    pressure_bar: float,
+    *,
+    backend: str | None = None,
+    source: str = "auto",
+    steel_alpha_micro_per_c: float = DEFAULT_STEEL_ALPHA_MICRO_PER_C,
+    steel_model: str = DEFAULT_STEEL_MODEL,
+) -> tuple[float | None, float | None, str | None]:
+    """Compute thermal coefficient B and water beta using selected B source and water backend."""
+    from . import coefficients as coeff_service
+
+    try:
+        res = coeff_service.coefficient_b(
+            source=source,
+            temperature_c=temp_c,
+            pressure_bar=pressure_bar,
+            steel_alpha_micro_per_c=steel_alpha_micro_per_c,
+            steel_model=steel_model,
+            backend=backend,
+        )
+    except Exception:
+        try:
+            beta_w = calculate_water_thermal_expansion_beta(temp_c, pressure_bar)
+            b_val = calculate_b_coefficient(
+                beta_w, steel_alpha_micro_per_c, steel_model, temp_c=temp_c
+            )
+            return b_val, beta_w, "IAPWS-95 EOS"
+        except ValidationError:
+            return None, None, None
+    b_val_out = _finite_float(res.get("b_micro_per_c"))
+    beta_val = _finite_float(res.get("water_beta_micro_per_c"))
+    src_label = str(res.get("source_label") or res.get("source") or source)
+    return b_val_out, beta_val, src_label
+
+
+def _resolve_air_water_state_detailed(
     merged_header: dict[str, Any],
     forms_by_code: dict[str, dict[str, Any]],
     air_data: dict[str, Any],
-) -> tuple[float | None, float | None]:
+    session_inputs: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None, str | None, str | None]:
     press_ext = ((forms_by_code.get("pressurization") or {}).get("extracted_data") or {}).get(
+        "pressurization"
+    ) or {}
+    str_ext = ((forms_by_code.get("strength") or {}).get("extracted_data") or {}).get(
         "pressurization"
     ) or {}
     fill_ext = ((forms_by_code.get("filling") or {}).get("extracted_data") or {}).get(
@@ -3014,37 +3101,61 @@ def _resolve_air_water_state(
     pt_mon = ((forms_by_code.get("pressure_test") or {}).get("extracted_data") or {}).get(
         "monitoring"
     ) or {}
+    sess_air = (session_inputs or {}).get("air") if isinstance(session_inputs, dict) else {}
+    sess_air = sess_air if isinstance(sess_air, dict) else {}
 
-    temp_c = _first_finite(
-        air_data.get("temperature_c"),
-        press_ext.get("temp_c"),
-        fill_ext.get("max_temp_c"),
-        pt_mon.get("pipe_start_c"),
+    temp_c, temp_src = _first_labeled_finite(
+        (sess_air.get("temperature_c"), "Hava İçerik Hesap Girdisi"),
+        (air_data.get("temperature_c"), "020 Hava İçerik Formu"),
+        (press_ext.get("temp_c"), "Basınçlandırma Formu"),
+        (str_ext.get("temp_c"), "019 Mukavemet Formu"),
+        (fill_ext.get("max_temp_c"), "017 Su Dolum Formu"),
+        (pt_mon.get("pipe_start_c"), "021 Basınç Testi"),
     )
-    pressure_bar = _first_positive(
-        air_data.get("pressure_bar"),
-        merged_header.get("test_pressure_bar"),
-        merged_header.get("monitored_pressure_bar"),
-        press_ext.get("p_max_bar"),
-        press_ext.get("max_pressure_bar"),
-        fill_ext.get("max_pressure_bar"),
-        merged_header.get("design_pressure_bar"),
+    pressure_bar, press_src = _first_labeled_positive(
+        (sess_air.get("pressure_bar"), "Hava İçerik Hesap Girdisi"),
+        (air_data.get("pressure_bar"), "020 Hava İçerik Formu"),
+        (merged_header.get("test_pressure_bar"), "Test Basıncı"),
+        (merged_header.get("monitored_pressure_bar"), "İzlenen Test Basıncı"),
+        (press_ext.get("p_max_bar"), "Basınçlandırma Maks. P"),
+        (str_ext.get("p_max_bar"), "019 Mukavemet Maks. P"),
+        (press_ext.get("max_pressure_bar"), "Basınçlandırma Maks. P"),
+        (fill_ext.get("max_pressure_bar"), "017 Su Dolum Basıncı"),
+        (merged_header.get("design_pressure_bar"), "Dizayn Basıncı"),
+    )
+    return temp_c, pressure_bar, temp_src, press_src
+
+
+def _resolve_air_water_state(
+    merged_header: dict[str, Any],
+    forms_by_code: dict[str, dict[str, Any]],
+    air_data: dict[str, Any],
+    session_inputs: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None]:
+    temp_c, pressure_bar, _, _ = _resolve_air_water_state_detailed(
+        merged_header, forms_by_code, air_data, session_inputs=session_inputs
     )
     return temp_c, pressure_bar
 
 
-def _resolve_pressure_water_state(
+def _resolve_pressure_water_state_detailed(
     merged_header: dict[str, Any],
     forms_by_code: dict[str, dict[str, Any]],
     pr_acc: dict[str, Any],
     pr_mon: dict[str, Any],
-) -> tuple[float | None, float | None]:
+    session_inputs: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None, str | None, str | None]:
     press_ext = ((forms_by_code.get("pressurization") or {}).get("extracted_data") or {}).get(
+        "pressurization"
+    ) or {}
+    str_ext = ((forms_by_code.get("strength") or {}).get("extracted_data") or {}).get(
         "pressurization"
     ) or {}
     fill_ext = ((forms_by_code.get("filling") or {}).get("extracted_data") or {}).get(
         "filling"
     ) or {}
+    sess_pr = (session_inputs or {}).get("pressure") if isinstance(session_inputs, dict) else {}
+    sess_pr = sess_pr if isinstance(sess_pr, dict) else {}
 
     pt_ext = (forms_by_code.get("pressure_test") or {}).get("extracted_data") or {}
     pt_win24 = resolve_monitoring_24h_window(pt_ext.get("rows"), fallback_mon=pr_mon)
@@ -3052,25 +3163,52 @@ def _resolve_pressure_water_state(
     t_start = _finite_float(pt_win24.get("pipe_start_c"))
     t_end = _finite_float(pt_win24.get("pipe_end_c"))
     t_mean = (t_start + t_end) / 2.0 if t_start is not None and t_end is not None else None
-    temp_c = _first_finite(
-        pr_acc.get("temperature_c"),
-        t_mean,
-        t_start,
-        press_ext.get("temp_c"),
-        fill_ext.get("max_temp_c"),
+    t_mean_label = (
+        f"021 Basınç Testi 24s Ortalama ({t_start:.2f}→{t_end:.2f} °C)"
+        if t_mean is not None and t_start is not None and t_end is not None
+        else "021 Basınç Testi 24s Ortalama"
+    )
+    temp_c, temp_src = _first_labeled_finite(
+        (sess_pr.get("temperature_c"), "Basınç Testi Hesap Girdisi"),
+        (pr_acc.get("temperature_c"), "022 Basınç Kabul Formu"),
+        (t_mean, t_mean_label),
+        (t_start, "021 Basınç Testi Başlangıç Sıcaklığı"),
+        (press_ext.get("temp_c"), "Basınçlandırma Formu"),
+        (str_ext.get("temp_c"), "019 Mukavemet Formu"),
+        (fill_ext.get("max_temp_c"), "017 Su Dolum Formu"),
     )
 
     p_start = _first_positive(pt_win24.get("p_start_bar"))
     p_end = _first_positive(pt_win24.get("p_end_bar"))
     p_mean = (p_start + p_end) / 2.0 if p_start is not None and p_end is not None else None
-    pressure_bar = _first_positive(
-        pr_acc.get("pressure_bar"),
-        p_mean,
-        p_start,
-        merged_header.get("test_pressure_bar"),
-        merged_header.get("monitored_pressure_bar"),
-        press_ext.get("p_max_bar"),
-        merged_header.get("design_pressure_bar"),
+    p_mean_label = (
+        f"021 Basınç Testi 24s Ortalama ({p_start:.2f}→{p_end:.2f} bar)"
+        if p_mean is not None and p_start is not None and p_end is not None
+        else "021 Basınç Testi 24s Ortalama"
+    )
+    pressure_bar, press_src = _first_labeled_positive(
+        (sess_pr.get("pressure_bar"), "Basınç Testi Hesap Girdisi"),
+        (pr_acc.get("pressure_bar"), "022 Basınç Kabul Formu"),
+        (p_mean, p_mean_label),
+        (p_start, "021 Basınç Testi Başlangıç Basıncı"),
+        (merged_header.get("test_pressure_bar"), "Test Basıncı"),
+        (merged_header.get("monitored_pressure_bar"), "İzlenen Test Basıncı"),
+        (press_ext.get("p_max_bar"), "Basınçlandırma Maks. P"),
+        (str_ext.get("p_max_bar"), "019 Mukavemet Maks. P"),
+        (merged_header.get("design_pressure_bar"), "Dizayn Basıncı"),
+    )
+    return temp_c, pressure_bar, temp_src, press_src
+
+
+def _resolve_pressure_water_state(
+    merged_header: dict[str, Any],
+    forms_by_code: dict[str, dict[str, Any]],
+    pr_acc: dict[str, Any],
+    pr_mon: dict[str, Any],
+    session_inputs: dict[str, Any] | None = None,
+) -> tuple[float | None, float | None]:
+    temp_c, pressure_bar, _, _ = _resolve_pressure_water_state_detailed(
+        merged_header, forms_by_code, pr_acc, pr_mon, session_inputs=session_inputs
     )
     return temp_c, pressure_bar
 
@@ -3080,6 +3218,7 @@ def evaluate_section_calculations(
     forms_by_code: dict[str, dict[str, Any]],
     *,
     segments: Sequence[dict[str, Any]] | None = None,
+    session_inputs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run domain hydrotest evaluations on extracted form parameters and return Pass/Fail results."""
     od = merged_header.get("outside_diameter_mm")
@@ -3159,6 +3298,22 @@ def evaluate_section_calculations(
     ):
         air_acc_form_block["vpa_m3"] = air_data["vpa_m3"]
 
+    sess_inputs = session_inputs if isinstance(session_inputs, dict) else {}
+    sess_water_backend_raw = sess_inputs.get("water_backend")
+    sess_water_backend = (
+        str(sess_water_backend_raw).strip()
+        if isinstance(sess_water_backend_raw, str) and sess_water_backend_raw.strip()
+        else None
+    )
+    raw_modes = sess_inputs.get("modes")
+    raw_helper = sess_inputs.get("helper")
+    raw_air = sess_inputs.get("air")
+    raw_pressure = sess_inputs.get("pressure")
+    sess_modes: dict[str, Any] = raw_modes if isinstance(raw_modes, dict) else {}
+    sess_helper: dict[str, Any] = raw_helper if isinstance(raw_helper, dict) else {}
+    sess_air: dict[str, Any] = raw_air if isinstance(raw_air, dict) else {}
+    sess_pressure: dict[str, Any] = raw_pressure if isinstance(raw_pressure, dict) else {}
+
     air_eval: dict[str, Any] = {
         "status": "pending",
         "passed": None,
@@ -3167,13 +3322,22 @@ def evaluate_section_calculations(
     vpa = air_data.get("vpa_m3")
     vp_rep = air_data.get("vp_m3")
     a_air_form = _finite_float(air_data.get("a_micro_per_bar"))
-    air_t, air_p = _resolve_air_water_state(merged_header, forms_by_code, air_data)
+    air_t, air_p, air_t_src, air_p_src = _resolve_air_water_state_detailed(
+        merged_header, forms_by_code, air_data, session_inputs=sess_inputs
+    )
     calc_a_air: float | None = None
-    if air_t is not None and air_p is not None:
-        try:
-            calc_a_air = calculate_water_compressibility_a(air_t, air_p)
-        except ValidationError:
-            calc_a_air = None
+    air_backend_key: str | None = None
+    air_backend_label: str | None = None
+    if sess_modes.get("air_a_mode") == "manual" and _first_positive(
+        sess_air.get("a_micro_per_bar")
+    ):
+        calc_a_air = float(sess_air["a_micro_per_bar"])
+        air_backend_key = "manual"
+        air_backend_label = "Manuel A Girişi"
+    elif air_t is not None and air_p is not None:
+        calc_a_air, air_backend_key, air_backend_label = _compute_water_a_with_backend(
+            air_t, air_p, sess_water_backend
+        )
     effective_a_air = calc_a_air if calc_a_air is not None else a_air_form
     a_air_source = (
         "program"
@@ -3208,8 +3372,12 @@ def evaluate_section_calculations(
                 "a_reported_micro_per_bar": a_air_form,
                 "a_source": a_air_source,
                 "vp_source": "program",
+                "water_backend": air_backend_key,
+                "water_backend_label": air_backend_label or "IAPWS-95 EOS",
                 "state_temp_c": air_t,
                 "state_pressure_bar": air_p,
+                "state_temp_source": air_t_src,
+                "state_pressure_source": air_p_src,
                 "k_factor": float(k_val),
                 "summary": (
                     f"{'BAŞARILI' if res.passed else 'BAŞARISIZ'}: Vpa={res.actual_added_water_m3:.5f} m³ / "
@@ -3289,24 +3457,58 @@ def evaluate_section_calculations(
     )
     a_pres_form = _finite_float(pr_acc.get("a_micro_per_bar"))
     b_pres_form = _finite_float(pr_acc.get("b_micro_per_c"))
-    pr_t, pr_p = _resolve_pressure_water_state(merged_header, forms_by_code, pr_acc, pr_mon)
+    pr_t, pr_p, pr_t_src, pr_p_src = _resolve_pressure_water_state_detailed(
+        merged_header, forms_by_code, pr_acc, pr_mon, session_inputs=sess_inputs
+    )
+    eff_steel_alpha = (
+        _first_positive(sess_helper.get("steel_alpha_micro_per_c"))
+        if session_inputs is not None
+        else None
+    ) or DEFAULT_STEEL_ALPHA_MICRO_PER_C
+    eff_steel_model = (
+        str(sess_modes.get("steel_model") or "").strip() if session_inputs is not None else ""
+    ) or DEFAULT_STEEL_MODEL
+    eff_b_source = (
+        str(sess_modes.get("pressure_b_source") or "").strip() if session_inputs is not None else ""
+    ) or "auto"
+
     calc_a_pres: float | None = None
     calc_beta_w: float | None = None
     calc_b_pres: float | None = None
-    if pr_t is not None and pr_p is not None:
-        try:
-            calc_a_pres = calculate_water_compressibility_a(pr_t, pr_p)
-            calc_beta_w = calculate_water_thermal_expansion_beta(pr_t, pr_p)
-            calc_b_pres = calculate_b_coefficient(
-                calc_beta_w,
-                DEFAULT_STEEL_ALPHA_MICRO_PER_C,
-                DEFAULT_STEEL_MODEL,
-                temp_c=pr_t,
-            )
-        except ValidationError:
-            calc_a_pres = None
-            calc_beta_w = None
-            calc_b_pres = None
+    pr_backend_key: str | None = None
+    pr_backend_label: str | None = None
+    pr_b_source_label: str | None = None
+
+    if sess_modes.get("pressure_a_mode") == "manual" and _first_positive(
+        sess_pressure.get("a_micro_per_bar")
+    ):
+        calc_a_pres = float(sess_pressure["a_micro_per_bar"])
+        pr_backend_key = "manual"
+        pr_backend_label = "Manuel A Girişi"
+    elif pr_t is not None and pr_p is not None:
+        pr_a_backend = sess_water_backend
+        if sess_modes.get("pressure_a_mode") == "table":
+            ref_str = str(sess_modes.get("pressure_a_reference") or "").upper()
+            pr_a_backend = "gail" if "GAIL" in ref_str else "institutional"
+        calc_a_pres, pr_backend_key, pr_backend_label = _compute_water_a_with_backend(
+            pr_t, pr_p, pr_a_backend
+        )
+
+    if (
+        sess_modes.get("pressure_b_mode") == "manual"
+        and _finite_float(sess_pressure.get("b_micro_per_c")) is not None
+    ):
+        calc_b_pres = float(sess_pressure["b_micro_per_c"])
+        pr_b_source_label = "Manuel B Girişi"
+    elif pr_t is not None and pr_p is not None:
+        calc_b_pres, calc_beta_w, pr_b_source_label = _compute_water_b_with_backend(
+            pr_t,
+            pr_p,
+            backend=sess_water_backend,
+            source=eff_b_source,
+            steel_alpha_micro_per_c=eff_steel_alpha,
+            steel_model=eff_steel_model,
+        )
 
     effective_a_pres = calc_a_pres if calc_a_pres is not None else a_pres_form
     effective_b_pres = calc_b_pres if calc_b_pres is not None else b_pres_form
@@ -3368,8 +3570,15 @@ def evaluate_section_calculations(
                 else None,
                 "coeff_source": coeff_source,
                 "pt_source": "program",
+                "water_backend": pr_backend_key,
+                "water_backend_label": pr_backend_label or "IAPWS-95 EOS",
+                "b_source_label": pr_b_source_label or pr_backend_label or "IAPWS-95 EOS",
+                "steel_alpha_micro_per_c": eff_steel_alpha,
+                "steel_model": eff_steel_model,
                 "state_temp_c": pr_t,
                 "state_pressure_bar": pr_p,
+                "state_temp_source": pr_t_src,
+                "state_pressure_source": pr_p_src,
                 "pa_from_021_bar": pa_from_021,
                 "delta_t_from_021_c": dt_from_021,
                 "pl_bar": pl_bar,
@@ -3399,8 +3608,15 @@ def evaluate_section_calculations(
             if (calc_a_pres is not None and calc_b_pres is not None)
             else None,
             "pt_source": "form_fallback",
+            "water_backend": pr_backend_key,
+            "water_backend_label": pr_backend_label or "IAPWS-95 EOS",
+            "b_source_label": pr_b_source_label or pr_backend_label or "IAPWS-95 EOS",
+            "steel_alpha_micro_per_c": eff_steel_alpha,
+            "steel_model": eff_steel_model,
             "state_temp_c": pr_t,
             "state_pressure_bar": pr_p,
+            "state_temp_source": pr_t_src,
+            "state_pressure_source": pr_p_src,
             "pa_from_021_bar": pa_from_021,
             "delta_t_from_021_c": dt_from_021,
             "pl_bar": pl_bar,
@@ -3530,11 +3746,133 @@ def evaluate_section_calculations(
         except ValidationError as exc:
             pig_eval = {"status": "warning", "passed": None, "summary": str(exc)}
 
+    # 5) Strength / Pressurization transparent step-by-step calculation breakdown
+    strength_form_entry = forms_by_code.get("strength") or forms_by_code.get("pressurization") or {}
+    strength_ext = strength_form_entry.get("extracted_data") or {}
+    strength_pr = strength_ext.get("pressurization") or {}
+    raw_strength_rows = strength_ext.get("rows")
+    strength_rows: list[Any] = raw_strength_rows if isinstance(raw_strength_rows, list) else []
+    fill_ext_st = ((forms_by_code.get("filling") or {}).get("extracted_data") or {}).get(
+        "filling"
+    ) or {}
+    st_step_vs = [
+        v
+        for r in strength_rows
+        if isinstance(r, dict) and (v := _finite_float(r.get("step_water_m3"))) is not None
+    ]
+    st_cum_vs = [
+        v
+        for r in strength_rows
+        if isinstance(r, dict) and (v := _finite_float(r.get("total_water_m3"))) is not None
+    ]
+    st_stage_count = 1
+    prev_cum: float | None = None
+    for cv in st_cum_vs:
+        if prev_cum is not None and cv + 1e-4 < prev_cum:
+            st_stage_count += 1
+        prev_cum = cv
+    st_step_sum = round(sum(st_step_vs), 4) if st_step_vs else None
+    st_max_cum = round(max(st_cum_vs), 4) if st_cum_vs else None
+    st_v_added = (
+        st_step_sum
+        if st_step_sum is not None and (st_max_cum is None or st_step_sum > st_max_cum + 1e-4)
+        else _finite_float(strength_pr.get("total_added_water_m3")) or st_max_cum
+    )
+    st_v_fill = _finite_float(fill_ext_st.get("total_filled_m3"))
+    st_vt = _finite_float(merged_header.get("section_volume_m3")) or calc_vt_m3
+    st_v_total = (
+        round(st_v_fill + st_v_added, 4)
+        if st_v_fill is not None and st_v_added is not None
+        else None
+    )
+    st_excess_m3 = (
+        round(st_v_total - st_vt, 4) if st_v_total is not None and st_vt is not None else None
+    )
+    st_excess_pct = (
+        round(((st_v_total - st_vt) / st_v_total) * 100.0, 3)
+        if st_v_total is not None and st_vt is not None and st_v_total > 0
+        else None
+    )
+    st_signed_pct = (
+        round(((st_v_total - st_vt) / st_vt) * 100.0, 3)
+        if st_v_total is not None and st_vt is not None and st_vt > 0
+        else None
+    )
+    st_vp = _finite_float(strength_pr.get("vp_m3"))
+    st_vpa = _finite_float(strength_pr.get("vpa_m3"))
+    st_air_excess_pct = (
+        round(((st_vpa / st_vp) - 1.0) * 100.0, 3)
+        if st_vp is not None and st_vp > 0 and st_vpa is not None
+        else None
+    )
+    st_dp_vals: list[float] = []
+    for r in strength_rows:
+        if not isinstance(r, dict):
+            continue
+        p0 = _finite_float(r.get("p_initial_bar"))
+        p1 = _finite_float(r.get("p_final_bar"))
+        if p0 is not None and p1 is not None:
+            st_dp_vals.append(max(0.0, p1 - p0))
+    st_dp_sum = round(sum(st_dp_vals), 2)
+    st_v_theor_pv = (
+        round(st_dp_sum * st_vp, 4) if st_dp_sum > 0 and st_vp is not None and st_vp > 0 else None
+    )
+    st_pv_ratio = (
+        round(st_v_added / st_v_theor_pv, 4)
+        if st_v_added is not None and st_v_theor_pv is not None and st_v_theor_pv > 0
+        else None
+    )
+    st_p_max = _finite_float(strength_pr.get("p_max_bar"))
+    st_p_min = _finite_float(strength_pr.get("p_min_bar"))
+    st_vol_formula = (
+        f"({st_v_fill:.2f} + {st_v_added:.3f} − {st_vt:.2f}) / {st_v_total:.3f} × 100 = %{st_excess_pct:.2f}"
+        if st_v_fill is not None
+        and st_v_added is not None
+        and st_vt is not None
+        and st_v_total is not None
+        and st_excess_pct is not None
+        else None
+    )
+    strength_eval: dict[str, Any] = {
+        "status": (
+            "passed"
+            if st_excess_pct is not None
+            and abs(st_excess_pct) <= PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT
+            else ("warning" if st_excess_pct is not None else "pending")
+        ),
+        "v_fill_m3": st_v_fill,
+        "v_added_m3": st_v_added,
+        "v_added_step_sum_m3": st_step_sum,
+        "v_added_max_cum_m3": st_max_cum,
+        "stage_count": st_stage_count,
+        "v_total_m3": st_v_total,
+        "vt_m3": st_vt,
+        "excess_m3": st_excess_m3,
+        "excess_dev_pct": st_excess_pct,
+        "signed_dev_pct": st_signed_pct,
+        "limit_pct": float(PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT),
+        "volume_formula": st_vol_formula,
+        "p_min_obs_bar": st_p_min,
+        "p_max_obs_bar": st_p_max,
+        "p_req_min_bar": profile_eval.get("min_required_pressure_bar"),
+        "p_req_max_bar": profile_eval.get("max_allowed_pressure_bar"),
+        "p_100_smys_bar": profile_eval.get("pressure_at_100_smys_bar"),
+        "dp_sum_bar": st_dp_sum if st_dp_sum > 0 else None,
+        "v_theor_pv_m3": st_v_theor_pv,
+        "pv_ratio": st_pv_ratio,
+        "vp_m3": st_vp,
+        "vpa_m3": st_vpa,
+        "air_excess_pct": st_air_excess_pct,
+        "step_count": len(st_step_vs),
+        "row_count": len(strength_rows),
+    }
+
     return {
         "air": air_eval,
         "pressure": pressure_eval,
         "profile": profile_eval,
         "pig": pig_eval,
+        "strength": strength_eval,
     }
 
 
@@ -3570,6 +3908,8 @@ def evaluate_operational_checks(
         status: str,
         message: str,
         sources: list[str],
+        expected: str = "",
+        actual: str = "",
     ) -> None:
         details[key] = {
             "key": key,
@@ -3578,6 +3918,8 @@ def evaluate_operational_checks(
             "checked": checked,
             "status": status,
             "message": message,
+            "expected": expected,
+            "actual": actual,
             "source_forms": sources,
         }
 
@@ -3861,12 +4203,22 @@ def evaluate_operational_checks(
     pr_log = press_data.get("time_log") or {}
     str_pr = strength_data.get("pressurization") or {}
     pr_pr = press_data.get("pressurization") or {}
+    str_calc = calculations.get("strength") or {}
     vt_geom = merged_header.get("section_volume_m3")
     filled_m3 = (fill_data.get("filling") or {}).get("total_filled_m3")
     press_added = (
-        pr_pr.get("total_added_water_m3")
-        if pr_pr.get("total_added_water_m3") is not None
-        else str_pr.get("total_added_water_m3")
+        str_calc.get("v_added_m3")
+        if str_calc.get("v_added_m3") is not None
+        else (
+            pr_pr.get("total_added_water_m3")
+            if pr_pr.get("total_added_water_m3") is not None
+            else str_pr.get("total_added_water_m3")
+        )
+    )
+    stage_note = (
+        f" ({int(str_calc.get('stage_count') or 1)} kademe adım toplamı)"
+        if int(str_calc.get("stage_count") or 1) > 1
+        else ""
     )
     if strength_form or press_form:
         has_pv = int(str_log.get("row_count") or 0) >= 3 or int(pr_log.get("row_count") or 0) >= 3
@@ -3880,16 +4232,18 @@ def evaluate_operational_checks(
         ):
             # Verify Madde 14.2: compare pressurized volume against geometric volume (detect both overfill & underfill)
             total_filled = float(filled_m3) + float(press_added)
-            signed_dev_pct = ((total_filled - float(vt_geom)) / float(vt_geom)) * 100.0
-            excess_dev_pct = (
-                ((total_filled - float(vt_geom)) / total_filled) * 100.0
-                if total_filled > 0
-                else 0.0
-            )
+            diff_m3 = total_filled - float(vt_geom)
+            signed_dev_pct = (diff_m3 / float(vt_geom)) * 100.0
+            excess_dev_pct = (diff_m3 / total_filled) * 100.0 if total_filled > 0 else 0.0
             underfill_limit_m3 = float(vt_geom) * (
                 1.0 - PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT / 100.0
             )
             p_span = f"{pr_pr.get('p_min_bar') or str_pr.get('p_min_bar') or '?'}–{pr_pr.get('p_max_bar') or str_pr.get('p_max_bar') or '?'} bar"
+            formula_detail = (
+                f"Hesap: V_dolum ({float(filled_m3):.2f} m³) + V_ilave ({float(press_added):.3f} m³{stage_note}) "
+                f"= {total_filled:.3f} m³; Geometrik Vt = {float(vt_geom):.2f} m³ → "
+                f"Fark = {diff_m3:+.3f} m³ → ({total_filled:.3f} − {float(vt_geom):.2f}) / {total_filled:.3f} × 100 = %{excess_dev_pct:.2f}."
+            )
             if total_filled < underfill_limit_m3 - 1e-9:
                 _set(
                     "pressurization_volume",
@@ -3898,9 +4252,11 @@ def evaluate_operational_checks(
                     checked=False,
                     status="failed" if signed_dev_pct < -5.0 else "warning",
                     message=(
-                        f"Basınçlandırılan toplam su hacmi ({total_filled:.2f} m³), geometrik hacmin "
-                        f"({float(vt_geom):.2f} m³) altında (sapma %{signed_dev_pct:+.2f}); sayaç/dolum kaydını kontrol edin."
+                        f"Basınçlandırılan toplam su hacmi geometrik hacmin altında (sapma %{signed_dev_pct:+.2f}). "
+                        f"{formula_detail}"
                     ),
+                    expected=f"≥ {underfill_limit_m3:.2f} m³ (±%{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f})",
+                    actual=f"{total_filled:.3f} m³ (%{signed_dev_pct:+.2f})",
                     sources=[f["form_code"] for f in (strength_form, press_form) if f],
                 )
             elif excess_dev_pct <= PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT + 1e-9:
@@ -3910,10 +4266,9 @@ def evaluate_operational_checks(
                     ref,
                     checked=True,
                     status="passed",
-                    message=(
-                        f"Basınç-hacim adım kayıtları ({p_span}, test suyu ilavesi {float(press_added):.3f} m³; "
-                        f"geometrik hacim {float(vt_geom):.2f} m³) doğrulandı."
-                    ),
+                    message=f"Basınç-hacim adım kayıtları ({p_span}) doğrulandı. {formula_detail}",
+                    expected=f"Sapma ≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f}",
+                    actual=f"%{excess_dev_pct:.2f} ({diff_m3:+.3f} m³)",
                     sources=[f["form_code"] for f in (strength_form, press_form) if f],
                 )
             else:
@@ -3924,9 +4279,11 @@ def evaluate_operational_checks(
                     checked=False,
                     status="warning",
                     message=(
-                        f"Basınç-hacim kaydı okundu (fazla su sapması %{excess_dev_pct:.2f}, limit %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.1f}); "
-                        "saha sayacı başlangıç/bitiş değerlerini doğrulayın."
+                        f"Fazla su sapması (%{excess_dev_pct:.2f}) izin verilen %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f} "
+                        f"sınırını aşıyor; saha dolum sayacı başlangıç/bitiş değerlerini doğrulayın. {formula_detail}"
                     ),
+                    expected=f"≤ %{PRESSURIZATION_VOLUME_DEVIATION_LIMIT_PERCENT:.2f}",
+                    actual=f"%{excess_dev_pct:.2f} ({diff_m3:+.3f} m³)",
                     sources=[f["form_code"] for f in (strength_form, press_form) if f],
                 )
         elif has_pv:
@@ -5506,6 +5863,7 @@ def _cumulative_recompute_section(
         merged_header,
         filled_by_code,
         segments=inputs.get("segments"),
+        session_inputs=inputs,
     )
     _apply_calc_statuses_to_forms(filled_by_code, calcs)
 
@@ -5655,14 +6013,16 @@ def _cumulative_recompute_section(
     )
     _set_if_needed(air_inp, "actual_added_water_m3", vpa_val, overwrite_values)
     air_p_val = _first_finite(
+        air_calc.get("state_pressure_bar"),
         merged_header.get("test_pressure_bar"),
         merged_header.get("monitored_pressure_bar"),
         sp.get("design_pressure_bar"),
     )
     _set_if_needed(air_inp, "pressure_bar", air_p_val, overwrite_values)
     air_t_val = _first_finite(
-        fill_ext.get("max_temp_c"),
+        air_calc.get("state_temp_c"),
         press_ext.get("temp_c"),
+        fill_ext.get("max_temp_c"),
         pt_mon.get("pipe_start_c"),
     )
     _set_if_needed(air_inp, "temperature_c", air_t_val, overwrite_values)
@@ -5706,22 +6066,44 @@ def _cumulative_recompute_section(
     pa_v = pres_calc.get("pa_bar") if pres_calc.get("pa_bar") is not None else pr_raw.get("pa_bar")
     _set_if_needed(pr_inp, "actual_pressure_change_bar", pa_v, overwrite_values)
     pr_p_val = _first_finite(
+        pres_calc.get("state_pressure_bar"),
         pt_mon.get("p_24h_start_bar"),
         pt_mon.get("p_start_bar"),
         merged_header.get("test_pressure_bar"),
         merged_header.get("monitored_pressure_bar"),
     )
-    _set_if_needed(pr_inp, "pressure_bar", pr_p_val, overwrite_values)
+    _set_if_needed(
+        pr_inp,
+        "pressure_bar",
+        round(pr_p_val, 3) if pr_p_val is not None else None,
+        overwrite_values,
+    )
+    pr_t_init = _first_finite(pt_mon.get("pipe_24h_start_c"), pt_mon.get("pipe_start_c"))
+    pr_t_final = _first_finite(pt_mon.get("pipe_24h_end_c"), pt_mon.get("pipe_end_c"))
+    pr_t_mean = (
+        (pr_t_init + pr_t_final) / 2.0 if pr_t_init is not None and pr_t_final is not None else None
+    )
+    pr_t_val = _first_finite(
+        pres_calc.get("state_temp_c"),
+        pr_t_mean,
+        pr_t_init,
+    )
+    _set_if_needed(
+        pr_inp,
+        "temperature_c",
+        round(pr_t_val, 3) if pr_t_val is not None else None,
+        overwrite_values,
+    )
     _set_if_needed(
         pr_inp,
         "t_initial_c",
-        _first_finite(pt_mon.get("pipe_24h_start_c"), pt_mon.get("pipe_start_c")),
+        pr_t_init,
         overwrite_values,
     )
     _set_if_needed(
         pr_inp,
         "t_final_c",
-        _first_finite(pt_mon.get("pipe_24h_end_c"), pt_mon.get("pipe_end_c")),
+        pr_t_final,
         overwrite_values,
     )
     inputs["pressure"] = pr_inp
@@ -6456,6 +6838,7 @@ def _build_session_calc_context(
         merged_header,
         filled_by_code,
         segments=inputs.get("segments"),
+        session_inputs=inputs,
     )
     return merged_header, calcs
 
@@ -6521,16 +6904,61 @@ def get_session_forms_payload(db: OrmSession, session: HydroSession) -> dict[str
         rows = ensure_section_form_slots(db, session, commit=True)
 
     merged_header, calcs = _build_session_calc_context(session, rows)
-    summary = compute_forms_summary(rows, calculations=calcs)
     inputs = session.inputs or {}
-    checks = inputs.get("checks") or {}
-    check_details = inputs.get("check_details") or {}
+    filled_by_code = {
+        row.form_code: {
+            "form_code": row.form_code,
+            "botas_code": row.botas_code,
+            "form_title": row.form_title,
+            "required": row.required,
+            "status": row.status,
+            "extracted_data": row.extracted_data or {},
+            "pages": row.pages or [],
+            "form_date": row.form_date,
+        }
+        for row in rows
+        if row.status != "empty"
+    }
+    checks_bool, live_check_details = evaluate_operational_checks(
+        merged_header, filled_by_code, calcs
+    )
+    _apply_calc_statuses_to_forms(filled_by_code, calcs)
+    live_findings = _apply_findings_and_statuses(
+        merged_header, filled_by_code, calcs, live_check_details
+    )
+    summary = compute_forms_summary(rows, calculations=calcs)
+    checks = dict(inputs.get("checks") or {})
+    checks.update(checks_bool)
+    check_details = dict(inputs.get("check_details") or {})
+    check_details.update(live_check_details)
 
+    alignment_codes = {
+        "alignment_kp_mismatch",
+        "alignment_out_of_range",
+        "alignment_elev_mismatch",
+    }
     row_by_code = {row.form_code: row for row in rows}
-    items = [
-        _serialize_form_row(spec, row_by_code.get(spec.code), session.id)
-        for spec in BOTAS_FORM_CATALOG
-    ]
+    items = []
+    for spec in BOTAS_FORM_CATALOG:
+        serialized = _serialize_form_row(spec, row_by_code.get(spec.code), session.id)
+        if spec.code in filled_by_code:
+            preserved_align = [
+                f
+                for f in (serialized.get("findings") or [])
+                if isinstance(f, dict) and str(f.get("code") or "") in alignment_codes
+            ]
+            merged_f = list(live_findings.get(spec.code) or []) + preserved_align
+            serialized["findings"] = merged_f
+            live_status = filled_by_code[spec.code].get("status") or serialized["status"]
+            if any(f.get("status") == "failed" for f in preserved_align):
+                live_status = "failed"
+            elif any(f.get("status") == "warning" for f in preserved_align) and live_status not in {
+                "failed",
+                "warning",
+            }:
+                live_status = "warning"
+            serialized["status"] = live_status
+        items.append(serialized)
 
     checkpoints = []
     for key, label, ref in FIELD_CHECKS:

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as THREE from "three";
 import {
   countDistinctProfileStations,
   parseSurveyPointsText,
@@ -13,7 +14,8 @@ import {
   sectionsFromInputs,
   simplifyProfilePointsRdp,
 } from "./mock";
-import { buildSceneLayout, colorForSegment } from "../components/three/sceneModel";
+import { buildScanPreviewSceneData } from "./scene";
+import { buildSceneLayout, colorForSegment, smysColorForPct } from "../components/three/sceneModel";
 import { normalizeInputs, toApiInputs } from "./normalize";
 
 describe("3D real profile_points and equipment inputs", () => {
@@ -371,5 +373,60 @@ describe("3D real profile_points and equipment inputs", () => {
       curved.ranges,
     );
     expect(thinColor.getHexString()).not.toBe(thickColor.getHexString());
+  });
+
+  it("samples master_alignment profile_points smoothly along peaks/valleys, supports sections & %SMYS colors, 1:1 scale, and pre-commit preview", () => {
+    const masterPreview = buildScanPreviewSceneData(
+      {
+        file_name: "alignment.dwg",
+        page_count: 1,
+        extraction_method: "cad",
+        strategy: "cad_profile",
+        station_count: 3,
+        elevation_point_count: 3,
+        min_kp: "0+000",
+        max_kp: "4+000",
+        total_length_m: 4000,
+        pipe_meta: {
+          outside_diameter_mm: 1016,
+          wall_thickness_mm: 12.7,
+          design_pressure_bar: 90,
+          material_grade: "X65",
+          smys_mpa: 448,
+        },
+        profile_points: [
+          { kp: "0+000", station_m: 0, elevation_m: 1000, plan_x_m: 0, plan_z_m: 0 },
+          { kp: "2+000", station_m: 2000, elevation_m: 1250, plan_x_m: 1900, plan_z_m: 400 },
+          { kp: "4+000", station_m: 4000, elevation_m: 1000, plan_x_m: 3800, plan_z_m: 0 },
+        ],
+        draft_sections: [],
+        continuity_ok: true,
+        continuity_issues: [],
+        warnings: [],
+      },
+      [],
+      null,
+    );
+
+    const layout = buildSceneLayout(masterPreview, { mode: "overview", axisMode: "curved" });
+    const pStart = layout.sample(0, new THREE.Vector3());
+    const pMid = layout.sample(2000, new THREE.Vector3());
+    expect(pMid.y).toBeGreaterThan(pStart.y + 1.0);
+    expect(layout.extrema.some((e) => e.kind === "peak")).toBe(true);
+    expect(layout.views.trench).toBeDefined();
+
+    const trueLayout = buildSceneLayout(masterPreview, {
+      mode: "overview",
+      scaleMode: "true_1_1",
+      walkerDistanceM: 2000,
+    });
+    expect(trueLayout.verticalExaggeration).toBeCloseTo(1.0, 5);
+
+    const lowSmys = smysColorForPct(45).getHexString();
+    const highSmys = smysColorForPct(98).getHexString();
+    expect(lowSmys).not.toBe(highSmys);
+
+    const sec0 = colorForSegment(masterPreview.segments[0], "sections", layout.ranges, 0);
+    expect(sec0.getHexString()).toBe("64748b");
   });
 });

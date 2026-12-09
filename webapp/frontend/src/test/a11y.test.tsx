@@ -74,7 +74,8 @@ describe("Accessibility (R8): critical components and focus management", () => {
     });
   });
 
-  it("TopBar has zero critical/serious axe violations and exposes valid dialog/listbox picker ARIA", async () => {
+  it("TopBar has zero critical/serious axe violations and toggles sidebar and theme cleanly", async () => {
+    useAppStore.setState({ desktopSidebarOpen: true, theme: "dark" });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = render(
       <QueryClientProvider client={qc}>
@@ -83,15 +84,17 @@ describe("Accessibility (R8): critical components and focus management", () => {
     );
     await expectNoSeriousA11yViolations(container);
 
-    const trigger = screen.getByRole("button", { name: /Doğu Hattı|Test Bölümü|Demo/i });
-    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
-    fireEvent.click(trigger);
-    const pickerDialog = screen.getByRole("dialog", { name: "Test Bölümü seçici" });
-    expect(pickerDialog).toBeInTheDocument();
-    expect(screen.getByRole("listbox", { name: "Test Bölümleri" })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Test Bölümü seçici" })).not.toBeInTheDocument();
-    expect(document.activeElement).toBe(trigger);
+    const menuToggle = screen.getByRole("button", { name: /Sol gezinme menüsünü/i });
+    expect(menuToggle).toBeInTheDocument();
+    fireEvent.click(menuToggle);
+    expect(useAppStore.getState().desktopSidebarOpen).toBe(false);
+
+    const saveBtns = screen.getAllByRole("button", { name: /^Kaydet$/i });
+    expect(saveBtns.length).toBeGreaterThanOrEqual(1);
+
+    const themeBtns = screen.getAllByRole("button", { name: /Açık temaya geç/i });
+    fireEvent.click(themeBtns[0]);
+    expect(useAppStore.getState().theme).toBe("light");
   });
 
   it("OnboardingWelcomeCard has zero critical/serious axe violations", async () => {

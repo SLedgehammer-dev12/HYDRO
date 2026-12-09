@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  Eye,
   FileScan,
   FileSpreadsheet,
   FileText,
@@ -15,6 +16,8 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { buildScanPreviewSceneData } from "../../../lib/scene";
+const PipelineScene = lazy(() => import("../../../components/three/PipelineScene"));
 import {
   PipeMaterialParamBar,
   type PipeMaterialParams,
@@ -64,6 +67,7 @@ export default function PlanProfilePanel() {
   const setProject = useAppStore((s) => s.setProject);
   const setTab = useAppStore((s) => s.setTab);
   const setSceneScope = useAppStore((s) => s.setSceneScope);
+  const setPendingScrollTarget = useAppStore((s) => s.setPendingScrollTarget);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const createProject = useCreateProject();
@@ -110,6 +114,7 @@ export default function PlanProfilePanel() {
   const [lastHydraulicAudit, setLastHydraulicAudit] = useState<HydraulicAuditResponse | null>(null);
   const [committedProjectId, setCommittedProjectId] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<"pdf" | "xlsx" | null>(null);
+  const [showScan3D, setShowScan3D] = useState(true);
   const [pipeParams, setPipeParams] = useState<PipeMaterialParams>({
     outside_diameter_mm: null,
     wall_thickness_mm: null,
@@ -128,6 +133,13 @@ export default function PlanProfilePanel() {
   );
   const existingSessionsQuery = useSessions(selectedProject?.id ?? null);
   const existingSessions = existingSessionsQuery.data ?? [];
+  const previewSceneData = useMemo(
+    () =>
+      scanResult
+        ? buildScanPreviewSceneData(scanResult, draftRows, masterAlignment, pipeParams)
+        : null,
+    [scanResult, draftRows, masterAlignment, pipeParams],
+  );
 
   function addFilesToQueue(files: FileList | File[] | null) {
     if (isScanning || !files || files.length === 0) return;
@@ -1057,6 +1069,45 @@ export default function PlanProfilePanel() {
             title="Boru & Malzeme Parametreleri (OCR'da Okunamayan Alanları Buradan Girin)"
           />
 
+          {previewSceneData ? (
+            <SectionCard
+              title="3D Güzergâh & Kesit Önizleme (Anlık)"
+              description={
+                commitMode === "master_alignment_only"
+                  ? "Ana plan-profil güzergâhı veritabanına kaydedilmeden önce anında 3D olarak önizleniyor."
+                  : "Çıkarılan test bölümleri hendek kesiti ve %SMYS / bölüm renkleriyle anında 3D olarak önizleniyor."
+              }
+              icon={Layers}
+              action={
+                <Button
+                  size="sm"
+                  variant={showScan3D ? "primary" : "default"}
+                  icon={<Eye size={13} />}
+                  onClick={() => setShowScan3D((prev) => !prev)}
+                >
+                  {showScan3D ? "3D Önizlemeyi Gizle" : "3D Önizlemeyi Aç"}
+                </Button>
+              }
+            >
+              {showScan3D ? (
+                <Suspense
+                  fallback={
+                    <div className="flex h-[440px] items-center justify-center text-xs text-[var(--text-muted)]">
+                      3D önizleme sahnesi yükleniyor...
+                    </div>
+                  }
+                >
+                  <PipelineScene
+                    data={previewSceneData}
+                    mode="overview"
+                    heightClassName="h-[460px]"
+                    hideDataTable
+                  />
+                </Suspense>
+              ) : null}
+            </SectionCard>
+          ) : null}
+
           {createdCount !== null ? (
             <InlineNotice
               tone="success"
@@ -1122,6 +1173,7 @@ export default function PlanProfilePanel() {
                   icon={<Layers size={13} />}
                   onClick={() => {
                     setSceneScope("project");
+                    setPendingScrollTarget("sahne-3d");
                     setTab("field");
                   }}
                 >

@@ -12,6 +12,7 @@ import {
   useCoefficientA,
   useMeta,
   useSaveTestResult,
+  useSyncSessionInputs,
 } from "../hooks/queries";
 import { useAppStore } from "../store/useAppStore";
 import { useEvaluateShortcut } from "../hooks/useEvaluateShortcut";
@@ -32,6 +33,7 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
   const coefficientA = useCoefficientA();
   const { data: meta } = useMeta();
   const saveResult = useSaveTestResult();
+  const syncInputs = useSyncSessionInputs();
   useEvaluateShortcut(evaluate);
 
   const air = results.air;
@@ -112,12 +114,14 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
           testType: "air",
           payload: request as unknown as Record<string, unknown>,
         });
+        syncInputs.mutate();
       },
       onError: (error) => pushToast("error", "Hava testi değerlendirilemedi", error.message),
     });
   }
 
-  function prepareA() {
+  function prepareA(overrideBackend?: string) {
+    const targetBackend = overrideBackend ?? activeWaterBackend;
     const effectivePressure =
       inputs.air.pressure_bar ??
       inputs.field.monitored_pressure_bar ??
@@ -125,26 +129,34 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
         ? Number((inputs.section_profile.design_pressure_bar * 1.25).toFixed(2))
         : null);
     if (inputs.air.temperature_c === null || effectivePressure === null) {
-      pushToast("error", "A hazırlanamadı", "Su sıcaklığı ve basıncı gerekli.");
+      if (!overrideBackend) {
+        pushToast("error", "A hazırlanamadı", "Su sıcaklığı ve basıncı gerekli.");
+      } else {
+        syncInputs.mutate();
+      }
       return;
     }
     if (inputs.air.pressure_bar === null) {
       patchInputs({ air: { pressure_bar: effectivePressure } });
     }
     if (mode === "manual") {
-      pushToast("info", "Manuel A", "Manuel modda A değeri doğrudan kullanılır.");
+      if (!overrideBackend) {
+        pushToast("info", "Manuel A", "Manuel modda A değeri doğrudan kullanılır.");
+      }
+      syncInputs.mutate();
       return;
     }
     coefficientA.mutate(
       {
         temperature_c: inputs.air.temperature_c,
         pressure_bar: effectivePressure,
-        backend: activeWaterBackend,
+        backend: targetBackend,
         target: "air",
       },
       {
         onSuccess: ({ data }) => {
           patchInputs({ air: { a_micro_per_bar: data.a_micro_per_bar } });
+          syncInputs.mutate();
           pushToast(
             "success",
             data.state === "reference" ? "A tablodan alındı" : "A hesaplandı",
@@ -273,7 +285,10 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
                     type="button"
                     className="seg-btn"
                     aria-pressed={option === "auto" ? mode !== "manual" : mode === "manual"}
-                    onClick={() => patchInputs({ modes: { air_a_mode: option } })}
+                    onClick={() => {
+                      patchInputs({ modes: { air_a_mode: option } });
+                      syncInputs.mutate();
+                    }}
                   >
                     {option === "auto" ? "Otomatik" : "Manuel"}
                   </button>
@@ -286,7 +301,10 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <SelectField
                   label="Su özelliği backend'i"
                   value={activeWaterBackend}
-                  onChange={(value) => patchInputs({ water_backend: value })}
+                  onChange={(value) => {
+                    patchInputs({ water_backend: value });
+                    prepareA(value);
+                  }}
                   options={(meta?.water_backends ?? []).map((backend) => ({
                     value: backend.key,
                     label: `${backend.label}${backend.distribution_ready ? "" : " (dağıtım dışı)"}`,
@@ -318,7 +336,7 @@ export function AirPage({ embedded = false }: { embedded?: boolean } = {}) {
                 icon={<Sigma size={12} />}
                 loading={coefficientA.isPending}
                 disabled={mode === "manual"}
-                onClick={prepareA}
+                onClick={() => prepareA()}
               >
                 T &amp; P'den A'yı Doldur
               </Button>

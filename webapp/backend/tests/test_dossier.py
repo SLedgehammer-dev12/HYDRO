@@ -3096,8 +3096,15 @@ def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
     sec = payload["dossier"]["sections"][0]
     assert sec["header"]["length_m"] == pytest.approx(624.66)
     assert sec["header"]["section_volume_m3"] == pytest.approx(482.88)
+    assert sec["header"]["start_kp"] == "250+150"
+    assert sec["header"]["end_kp"] == "250+751"
+    assert sec["header"]["head_1_location"] == "250+150"
+    assert sec["header"]["head_2_location"] == "250+751"
 
     forms = {f["form_code"]: f for f in sec["present_forms"]}
+    assert forms["test_data"]["form_date"] == "2026-09-01"
+    assert forms["test_data"]["extracted_data"]["header"]["head_1_location"] == "250+150"
+    assert forms["test_data"]["extracted_data"]["header"]["head_2_location"] == "250+751"
     assert forms["air_acceptance"]["extracted_data"]["air_acceptance"]["vt_m3"] == pytest.approx(
         482.8835787, abs=1e-5
     )
@@ -3105,6 +3112,18 @@ def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
     assert forms["leak_stabilization"]["extracted_data"]["time_log"]["row_count"] == 25
     assert forms["pressure_test"]["extracted_data"]["time_log"]["row_count"] == 33
     assert forms["strength"]["extracted_data"]["pressurization"]["temp_c"] == pytest.approx(29.0)
+    assert forms["strength"]["extracted_data"]["pressurization"][
+        "total_added_water_m3"
+    ] == pytest.approx(2.214, abs=1e-3)
+    st_calc = sec["calculations"]["strength"]
+    assert st_calc["v_added_m3"] == pytest.approx(2.214, abs=1e-3)
+    assert st_calc["stage_count"] >= 2
+    assert st_calc["volume_formula"] is not None
+    assert "490.00" in st_calc["volume_formula"]
+    assert "2.214" in st_calc["volume_formula"]
+    pr_calc = sec["calculations"]["pressure"]
+    assert pr_calc["state_temp_c"] == pytest.approx(28.5665, abs=0.02)
+    assert pr_calc["state_temp_source"] is not None
     assert forms["pressure_acceptance"]["extracted_data"]["pressure_acceptance"][
         "pa_minus_pt_bar"
     ] == pytest.approx(0.1873, abs=1e-3)
@@ -3125,3 +3144,161 @@ def test_real_section_103_excel_e2e_via_api(tmp_path, monkeypatch) -> None:
         "forms",
     ):
         assert sec["check_details"][key]["status"] == "passed", key
+
+
+def test_excel_kp_custom_number_format_and_head_location_normalization(tmp_path) -> None:
+    """Numeric KP cells with Excel custom formats (##0\\+000, 0\"+\"000, ####\\+###) read as KP."""
+    import openpyxl
+    from app.services.form_details import extract_common_header_extras
+
+    from hidrostatik_test.services import report_ocr
+
+    assert report_ocr._format_excel_kp_number(250750.69891411724, r"##0\+000") == "250+751"
+    assert report_ocr._format_excel_kp_number(250750.69891411724, r"####\+###") == "250+751"
+    assert report_ocr._format_excel_kp_number(250322.3887, r"0\+000") == "250+322"
+    assert report_ocr._format_excel_kp_number(250750.7, '0"+"000.00') == "250+750.70"
+    assert report_ocr._format_excel_kp_number(1.25e-5, "0.00E+00") is None
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "VERİ"
+    ws.append(["HİDROSTATİK TEST VERİLERİ"])
+    ws.append(["Test Bölüm No", ":", 103])
+    ws.append(["Test Bölüm Boyu", ":", 624.66, "m", "1.Başlık No", ":", "TB03"])
+    ws.append(["Test Bölüm Hacmi", ":", 482.88, "m3", "1.Başlık Yeri", ":", "250+150"])
+    ws.append(["Boru Dış Çapı", ":", 1016.0, "mm", "2.Başlık No", ":", "TB06"])
+    ws.append(["Boru İç Çapı", ":", 992.2, "mm", "2.Başlık Yeri", ":", 250750.69891411724])
+    ws.cell(row=6, column=7).number_format = r"##0\+000"
+    xlsx_path = tmp_path / "kp_head2.xlsx"
+    wb.save(xlsx_path)
+
+    res = report_ocr.analyze_report(xlsx_path)
+    text = "\n".join(p.text for p in res.pages)
+    assert "250+751" in text
+    extras = extract_common_header_extras(text)
+    assert extras["header_extras"]["head_1_location"] == "250+150"
+    assert extras["header_extras"]["head_2_location"] == "250+751"
+
+    # Non-KP weld tags must remain untouched, while raw meter floats normalize to KP
+    weld_extras = extract_common_header_extras("1.Başlık Yeri : 34W53T\n2.Başlık Yeri : 38W10T\n")
+    assert weld_extras["header_extras"]["head_1_location"] == "34W53T"
+    assert weld_extras["header_extras"]["head_2_location"] == "38W10T"
+
+    raw_m_extras = extract_common_header_extras(
+        "1.Başlık Yeri : 250+150 km\n2.Başlık Yeri : 250750,6989 km\n"
+    )
+    assert raw_m_extras["header_extras"]["head_1_location"] == "250+150"
+    assert raw_m_extras["header_extras"]["head_2_location"] == "250+751"
+
+
+def test_water_backend_change_updates_air_program_calc_and_pressure_temp_populated(
+    client, headers
+) -> None:
+    """Changing session water_backend or manual A immediately updates Form 020 Program Hesabı & findings,
+    and Form 021 24h mean temperature is propagated into session.inputs.pressure.temperature_c."""
+    if not _REAL_103_EXCEL.exists():
+        pytest.skip(f"Real workbook not present at {_REAL_103_EXCEL}")
+
+    with _REAL_103_EXCEL.open("rb") as handle:
+        an_resp = client.post(
+            "/api/ocr/analyze",
+            files={
+                "file": (
+                    _REAL_103_EXCEL.name,
+                    handle,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            headers=headers,
+        )
+    assert an_resp.status_code in (200, 201), an_resp.text
+    analysis_id = an_resp.json()["id"]
+
+    commit_resp = client.post(
+        f"/api/ocr/analyses/{analysis_id}/commit-dossier",
+        json={
+            "create_new_project": True,
+            "new_project_name": "Backend Sync 103 Test",
+            "new_project_code": "BS103",
+            "overwrite_filled": True,
+        },
+        headers=headers,
+    )
+    assert commit_resp.status_code == 200, commit_resp.text
+    created_secs = commit_resp.json()["created_sections"]
+    assert created_secs
+    session_id = created_secs[0]["session_id"]
+
+    # 1) Verify session.inputs.pressure.temperature_c is populated from 021 24h mean (BUG 4)
+    import copy
+
+    sess_resp = client.get(f"/api/sessions/{session_id}", headers=headers)
+    assert sess_resp.status_code == 200
+    sess_body = sess_resp.json()
+    pr_inp = sess_body["inputs"]["pressure"]
+    assert pr_inp["temperature_c"] == pytest.approx(28.567, abs=0.02)
+    assert pr_inp["pressure_bar"] == pytest.approx(99.425, abs=0.05)
+
+    # 2) Switch water_backend -> "gail" vs "table_v1" at 29°C and "institutional" at 20°C (BUG 3)
+    gail_inputs = copy.deepcopy(sess_body["inputs"])
+    gail_inputs["water_backend"] = "gail"
+    put_gail = client.put(
+        f"/api/sessions/{session_id}",
+        json={"inputs": gail_inputs},
+        headers=headers,
+    )
+    assert put_gail.status_code == 200, put_gail.text
+    forms_gail = client.get(f"/api/sessions/{session_id}/forms", headers=headers).json()
+    a_gail = forms_gail["calculations"]["air"]["a_micro_per_bar"]
+    assert forms_gail["calculations"]["air"]["water_backend"] == "gail"
+
+    tbl_inputs = copy.deepcopy(put_gail.json()["inputs"])
+    tbl_inputs["water_backend"] = "table_v1"
+    put_tbl = client.put(
+        f"/api/sessions/{session_id}",
+        json={"inputs": tbl_inputs},
+        headers=headers,
+    )
+    assert put_tbl.status_code == 200, put_tbl.text
+    forms_tbl = client.get(f"/api/sessions/{session_id}/forms", headers=headers).json()
+    a_tbl = forms_tbl["calculations"]["air"]["a_micro_per_bar"]
+    assert forms_tbl["calculations"]["air"]["water_backend"] == "table_v1"
+    assert a_gail != a_tbl
+
+    # Institutional reference table covers 1-25°C -> verify at 20°C
+    inst_inputs = copy.deepcopy(put_tbl.json()["inputs"])
+    inst_inputs["water_backend"] = "institutional"
+    inst_inputs["air"]["temperature_c"] = 20.0
+    put_inst = client.put(
+        f"/api/sessions/{session_id}",
+        json={"inputs": inst_inputs},
+        headers=headers,
+    )
+    assert put_inst.status_code == 200, put_inst.text
+    forms_inst = client.get(f"/api/sessions/{session_id}/forms", headers=headers).json()
+    assert forms_inst["calculations"]["air"]["water_backend"] == "institutional"
+    assert forms_inst["calculations"]["air"]["a_micro_per_bar"] != a_tbl
+
+    # Switch air_a_mode -> "manual" with custom A = 47.25 and verify Program Hesabı & air_a_match follow it
+    man_inputs = copy.deepcopy(put_inst.json()["inputs"])
+    man_inputs["modes"]["air_a_mode"] = "manual"
+    man_inputs["air"]["a_micro_per_bar"] = 47.25
+    put_man = client.put(
+        f"/api/sessions/{session_id}",
+        json={"inputs": man_inputs},
+        headers=headers,
+    )
+    assert put_man.status_code == 200, put_man.text
+    forms_man = client.get(f"/api/sessions/{session_id}/forms", headers=headers).json()
+    assert forms_man["calculations"]["air"]["a_micro_per_bar"] == pytest.approx(47.25, abs=1e-4)
+    air_form = next(f for f in forms_man["forms"] if f["form_code"] == "air_acceptance")
+    a_finding = next(f for f in air_form["findings"] if f["code"] == "air_a_match")
+    assert "47.250" in a_finding["expected"]
+
+    # 3) Verify strength form findings contain explicit formula breakdown (BUG 2)
+    st_form = next(f for f in forms_man["forms"] if f["form_code"] == "strength")
+    st_pv = next(f for f in st_form["findings"] if f["code"] == "st_pv")
+    assert "490.00" in st_pv["message"]
+    assert "2.214" in st_pv["message"]
+    assert "482.88" in st_pv["message"]

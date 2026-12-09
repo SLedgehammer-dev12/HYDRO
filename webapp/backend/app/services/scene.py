@@ -743,6 +743,33 @@ def _thin_points(
     return [points[idx] for idx in sorted(keep)][:max_points]
 
 
+_GRADE_SMYS_MPA: dict[str, float] = {
+    "A25": 172.0,
+    "A": 207.0,
+    "B": 241.0,
+    "X42": 290.0,
+    "X46": 317.0,
+    "X52": 359.0,
+    "X56": 386.0,
+    "X60": 414.0,
+    "X65": 448.0,
+    "X70": 483.0,
+    "X80": 552.0,
+}
+
+
+def _grade_to_smys(grade: str | None) -> float | None:
+    if not grade:
+        return None
+    norm = grade.strip().upper().replace("API 5L ", "").replace("PSL2", "").strip()
+    if norm in _GRADE_SMYS_MPA:
+        return _GRADE_SMYS_MPA[norm]
+    for key, val in _GRADE_SMYS_MPA.items():
+        if key in norm:
+            return val
+    return None
+
+
 def _build_master_alignment_scene(
     project: Any,
     master: dict[str, Any],
@@ -796,6 +823,12 @@ def _build_master_alignment_scene(
     default_wt = as_positive_float(pipe_meta.get("wall_thickness_mm"))
     default_pressure = as_positive_float(pipe_meta.get("design_pressure_bar"))
     default_grade = str(pipe_meta.get("material_grade") or "")
+    default_smys = as_positive_float(pipe_meta.get("smys_mpa")) or _grade_to_smys(default_grade)
+    limit_100_default = (
+        round((20.0 * default_smys * default_wt) / default_od, 2)
+        if default_smys and default_wt and default_od > 0
+        else None
+    )
 
     required_xs: set[float] = {0.0, total_length_m}
     raw_wt_in = master.get("wt_segments")
@@ -827,17 +860,27 @@ def _build_master_alignment_scene(
     if parsed_wt:
         parsed_wt.sort(key=lambda it: it[0])
         for idx, (rs, re_, wt_val) in enumerate(parsed_wt, start=1):
+            seg_limit = (
+                round((20.0 * default_smys * wt_val) / default_od, 2)
+                if default_smys and default_od > 0
+                else None
+            )
             segments.append(
                 {
                     "id": f"master-seg-{idx}",
+                    "session_id": None,
                     "section_id": "master-alignment",
                     "section_no": "Ana Güzergâh",
+                    "label": f"Ana Güzergâh · KP {format_kp(origin_kp_m + rs)}–{format_kp(origin_kp_m + re_)}",
+                    "status": "pending",
                     "start_m": rs,
                     "end_m": re_,
                     "start_elevation_m": round(elevation_at(rs), 2),
                     "end_elevation_m": round(elevation_at(re_), 2),
                     "outside_diameter_mm": default_od,
                     "wall_thickness_mm": wt_val,
+                    "smys_mpa": default_smys,
+                    "pressure_at_100_smys_bar": seg_limit,
                     "grade": default_grade,
                     "od_mm": default_od,
                     "wt_mm": wt_val,
@@ -849,14 +892,19 @@ def _build_master_alignment_scene(
         segments.append(
             {
                 "id": "master-seg-1",
+                "session_id": None,
                 "section_id": "master-alignment",
                 "section_no": "Ana Güzergâh",
+                "label": f"Ana Güzergâh · KP {format_kp(origin_kp_m)}–{format_kp(origin_kp_m + total_length_m)}",
+                "status": "pending",
                 "start_m": 0.0,
                 "end_m": total_length_m,
                 "start_elevation_m": round(elevation_at(0.0), 2),
                 "end_elevation_m": round(elevation_at(total_length_m), 2),
                 "outside_diameter_mm": default_od,
                 "wall_thickness_mm": default_wt,
+                "smys_mpa": default_smys,
+                "pressure_at_100_smys_bar": limit_100_default,
                 "grade": default_grade,
                 "od_mm": default_od,
                 "wt_mm": default_wt,
@@ -881,7 +929,7 @@ def _build_master_alignment_scene(
     landmarks: list[dict[str, Any]] = []
     raw_lms_in = master.get("landmarks")
     raw_lms = raw_lms_in if isinstance(raw_lms_in, list) else []
-    for lm in raw_lms:
+    for lm_idx, lm in enumerate(raw_lms, start=1):
         if not isinstance(lm, dict):
             continue
         lm_kp = as_float(lm.get("kp_m"))
@@ -896,11 +944,14 @@ def _build_master_alignment_scene(
         lm_el = as_float(lm.get("elevation_m"))
         landmarks.append(
             {
+                "id": str(lm.get("id") or f"master-lm-{lm_idx}"),
                 "kind": str(lm.get("kind") or "point"),
                 "label": str(lm.get("label") or ""),
                 "distance_m": clamped_d,
                 "elevation_m": round(lm_el if lm_el is not None else elevation_at(clamped_d), 2),
                 "kp": str(lm.get("kp") or format_kp(origin_kp_m + clamped_d)),
+                "protection_type": str(lm.get("protection_type") or ""),
+                "span_m": as_float(lm.get("span_m")),
                 "section_no": "Ana Güzergâh",
             }
         )
@@ -1870,8 +1921,10 @@ def _overlay_sections_on_master_alignment(
         shifted_segments.append(
             {
                 "id": f"master-pending-{idx_gap}",
+                "session_id": None,
                 "section_id": "master-pending",
                 "section_no": "Test Bekliyor",
+                "label": f"Test Bekliyor · KP {format_kp(gs)}–{format_kp(ge)}",
                 "status": "pending",
                 "start_m": rs,
                 "end_m": re_,

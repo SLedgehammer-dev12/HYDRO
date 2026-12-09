@@ -7,6 +7,7 @@ import {
   Calculator,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   FilePlus2,
   FileScan,
@@ -15,6 +16,7 @@ import {
   Save,
   ShieldAlert,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import { BOTAS_FORM_BY_CODE, BOTAS_FORM_NAV_ITEMS } from "../lib/constants";
@@ -112,6 +114,8 @@ export function SectionFormPage() {
   const [draftData, setDraftData] = useState<Record<string, unknown>>({});
   const [dirty, setDirty] = useState(false);
   const [showDetailCalc, setShowDetailCalc] = useState(false);
+  const [showHeaderMeta, setShowHeaderMeta] = useState(false);
+  const [showFindingsDrawer, setShowFindingsDrawer] = useState(false);
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
   const [pendingNavCode, setPendingNavCode] = useState<BotasFormCode | null>(null);
   const [conflictInfo, setConflictInfo] = useState<{
@@ -216,7 +220,15 @@ export function SectionFormPage() {
       setShowDetailCalc(false);
       setPendingNavCode(null);
     }
-  }, [sessionId, spec.code, isDemoOrOffline, payload, formRecord?.revision, formRecord?.updated_at]);
+  }, [
+    sessionId,
+    spec.code,
+    isDemoOrOffline,
+    payload,
+    formRecord?.revision,
+    formRecord?.updated_at,
+    formRecord?.form_date,
+  ]);
 
   /* Kaydedilmemiş form düzenlemelerini 1 sn debounce ile yerel taslak olarak sakla (R7) */
   useEffect(() => {
@@ -304,6 +316,8 @@ export function SectionFormPage() {
         "test_pressure_bar",
         "smys_mpa",
         "pump_location",
+        "head_1_location",
+        "head_2_location",
       ]) {
         if ((next[k] === undefined || next[k] === null || next[k] === "") && mergedHeader[k] !== undefined && mergedHeader[k] !== null) {
           next[k] = mergedHeader[k];
@@ -399,13 +413,30 @@ export function SectionFormPage() {
         return;
       }
     }
-    scanForm.mutate({
-      sessionId: sessionId!,
-      formCode: spec.code,
-      files,
-      overwrite: true,
-      mode,
-    });
+    scanForm.mutate(
+      {
+        sessionId: sessionId!,
+        formCode: spec.code,
+        files,
+        overwrite: true,
+        mode,
+      },
+      {
+        onSuccess: (res) => {
+          if (sessionId) clearFormDraft(sessionId, spec.code);
+          const scanned = res.form;
+          const nextData = scanned?.extracted_data
+            ? structuredClone(scanned.extracted_data)
+            : {};
+          dirtyRef.current = false;
+          setDirty(false);
+          setRestoredDraftAt(null);
+          setConflictInfo(null);
+          setDraftDate(scanned?.form_date || "");
+          setDraftData(nextData);
+        },
+      },
+    );
   }
 
   return (
@@ -438,10 +469,10 @@ export function SectionFormPage() {
                 ) : null}
                 {dirty ? <Badge tone="warning">Kaydedilmedi</Badge> : null}
               </div>
-              <h1 className="truncate text-base font-bold tracking-tight text-[var(--text)]">
+              <h1 className="truncate text-lg font-extrabold tracking-tight text-[var(--text)] sm:text-xl">
                 {spec.title}
               </h1>
-              <p className="text-[11px] text-[var(--text-muted)]">
+              <p className="text-xs text-[var(--text-muted)]">
                 {projectName || "Proje seçilmedi"} · {payload?.section_no || sessionName}
               </p>
             </div>
@@ -523,12 +554,22 @@ export function SectionFormPage() {
 
             <Button
               size="sm"
-              variant="primary"
-              icon={<Save size={13} />}
-              loading={updateForm.isPending}
-              onClick={() => handleSave()}
+              variant={showFindingsDrawer ? "primary" : failFindings.length > 0 ? "danger" : "default"}
+              icon={<ShieldAlert size={14} />}
+              aria-expanded={showFindingsDrawer}
+              aria-controls={findingsAnchorId}
+              onClick={() => setShowFindingsDrawer((prev) => !prev)}
             >
-              Kaydet &amp; Kontrol Et
+              <span>Hesap &amp; Bulgular</span>
+              {findings.length > 0 ? (
+                <span className="ml-1 rounded-md bg-black/15 px-1.5 py-0.5 font-mono text-[11px] font-bold">
+                  {failFindings.length > 0
+                    ? `${failFindings.length} Hata`
+                    : warningFindings.length > 0
+                      ? `${warningFindings.length} Uyarı`
+                      : `${findings.length}`}
+                </span>
+              ) : null}
             </Button>
           </div>
         </div>
@@ -687,12 +728,15 @@ export function SectionFormPage() {
               <button
                 type="button"
                 onClick={() => {
-                  const target = document.getElementById(findingsAnchorId);
-                  if (target && typeof target.scrollIntoView === "function") {
-                    target.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }
+                  setShowFindingsDrawer(true);
+                  window.setTimeout(() => {
+                    const target = document.getElementById(findingsAnchorId);
+                    if (target && typeof target.scrollIntoView === "function") {
+                      target.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                  }, 50);
                 }}
-                className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--danger)] hover:underline"
+                className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-0.5 text-xs font-semibold text-[var(--danger)] hover:underline"
               >
                 {failFindings.length} hata bulgusu
               </button>
@@ -701,12 +745,15 @@ export function SectionFormPage() {
               <button
                 type="button"
                 onClick={() => {
-                  const target = document.getElementById(findingsAnchorId);
-                  if (target && typeof target.scrollIntoView === "function") {
-                    target.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }
+                  setShowFindingsDrawer(true);
+                  window.setTimeout(() => {
+                    const target = document.getElementById(findingsAnchorId);
+                    if (target && typeof target.scrollIntoView === "function") {
+                      target.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                  }, 50);
                 }}
-                className="rounded-md border border-[var(--warning-border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--warning)] hover:underline"
+                className="rounded-md border border-[var(--warning-border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--warning)] hover:underline"
               >
                 {warningFindings.length} uyarı
               </button>
@@ -775,41 +822,41 @@ export function SectionFormPage() {
           </div>
         </div>
       ) : (
-      /* Ana İki Sütunlu BOTAŞ Formu + Şartname Kontrolleri */
-      <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.5fr)_minmax(340px,1fr)]">
+      /* Ana BOTAŞ Formu (+ Açılır Şartname Kontrolleri Paneli) */
+      <div className={showFindingsDrawer ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]" : "block"}>
         {/* Sol Sütun: Resmî BOT-FRM Form Sayfası */}
         <div className="min-w-0 overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-sm">
           {/* 3 Sütunlu Resmî BOTAŞ Başlık Bloğu */}
-          <div className="grid border-b border-[var(--border-strong)] bg-[var(--surface-2)] md:grid-cols-[180px_minmax(0,1fr)_220px]">
-            <div className="flex flex-col justify-center border-b border-[var(--border)] px-3.5 py-2.5 sm:border-b-0 sm:border-r">
+          <div className="grid border-b border-[var(--border-strong)] bg-[var(--surface-2)] md:grid-cols-[170px_minmax(0,1fr)_220px]">
+            <div className="flex flex-col justify-center border-b border-[var(--border)] px-3.5 py-2 sm:border-b-0 sm:border-r">
               <span className="text-xs font-extrabold tracking-wide text-[var(--text)]">BOTAŞ</span>
-              <span className="text-[11px] text-[var(--text-muted)]">
+              <span className="text-xs text-[var(--text-muted)]">
                 Boru Hatları ile Petrol Taşıma A.Ş.
               </span>
             </div>
-            <div className="flex flex-col justify-center px-3.5 py-2.5 text-center">
-              <span className="font-mono text-[11px] font-bold tracking-wider text-[var(--primary)]">
+            <div className="flex flex-col justify-center px-3.5 py-2 text-center">
+              <span className="font-mono text-xs font-bold tracking-wider text-[var(--primary)]">
                 {spec.botasCode}
               </span>
-              <span className="text-sm font-extrabold uppercase tracking-tight text-[var(--text)]">
+              <span className="text-[15px] font-extrabold uppercase tracking-tight text-[var(--text)]">
                 {spec.title}
               </span>
-              <span className="mt-0.5 truncate text-[11px] text-[var(--text-soft)]">
+              <span className="mt-0.5 truncate text-xs text-[var(--text-soft)]">
                 Proje: {asStr(hdr, "project_name") || projectName || "—"}
               </span>
             </div>
-            <div className="flex flex-col justify-center gap-1 border-t border-[var(--border)] px-3.5 py-2.5 sm:border-l sm:border-t-0">
-              <label className="text-[11px] text-[var(--text-muted)]">
+            <div className="flex flex-col justify-center gap-1 border-t border-[var(--border)] px-3.5 py-2 sm:border-l sm:border-t-0">
+              <label className="text-xs text-[var(--text-muted)]">
                 Yüklenici Firma:
                 <input
                   type="text"
                   value={asStr(hdr, "contractor_name")}
                   placeholder="Yüklenici adı"
                   onChange={(e) => setHeaderField("contractor_name", e.target.value)}
-                  className="mt-0.5 h-6 w-full rounded border border-[var(--border)] bg-[var(--canvas)] px-2 text-[11px] text-[var(--text)]"
+                  className="mt-0.5 h-7 w-full rounded border border-[var(--border)] bg-[var(--canvas)] px-2 text-xs text-[var(--text)]"
                 />
               </label>
-              <label className="text-[11px] text-[var(--text-muted)]" htmlFor={formDateInputId}>
+              <label className="text-xs text-[var(--text-muted)]" htmlFor={formDateInputId}>
                 Form Tarihi:
                 <input
                   id={formDateInputId}
@@ -820,28 +867,51 @@ export function SectionFormPage() {
                     setDraftDate(e.target.value);
                     setDirty(true);
                   }}
-                  className="mt-0.5 h-6 w-full rounded border border-[var(--border)] bg-[var(--canvas)] px-2 font-mono text-[11px] text-[var(--text)]"
+                  className="mt-0.5 h-7 w-full rounded border border-[var(--border)] bg-[var(--canvas)] px-2 font-mono text-xs text-[var(--text)]"
                 />
               </label>
             </div>
           </div>
 
-          {/* Ortak BOTAŞ Üst Bilgi Bloğu (Test Bölüm No, Çap, Boy, Hacim, Başlıklar) */}
-          <div className="border-b border-[var(--border)] bg-[var(--canvas)] px-3.5 py-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Ortak Form Bilgileri &amp; Test Kesit Kimliği
-              </span>
+          {/* Daraltılabilir Kesit Üst Bilgileri Şeridi (tablo ilk ekranda yukarıda kalsın) */}
+          <div className="border-b border-[var(--border)] bg-[var(--canvas)] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowHeaderMeta((prev) => !prev)}
+                aria-expanded={showHeaderMeta}
+                className="flex flex-wrap items-center gap-2 text-left text-xs font-semibold text-[var(--text)] hover:text-[var(--primary)]"
+              >
+                {showHeaderMeta ? (
+                  <ChevronDown size={14} aria-hidden />
+                ) : (
+                  <ChevronRight size={14} aria-hidden />
+                )}
+                <span className="uppercase tracking-wide text-[var(--text-muted)]">
+                  Kesit Üst Bilgileri
+                </span>
+                <span className="font-mono text-xs text-[var(--text-soft)]">
+                  Bölüm {asStr(hdr, "section_no") || asStr(mergedHeader, "section_no") || "—"}
+                  {" · "}Ø{asStr(hdr, "outside_diameter_mm") || asStr(mergedHeader, "outside_diameter_mm") || "—"}
+                  ×{asStr(hdr, "wall_thickness_mm") || asStr(mergedHeader, "wall_thickness_mm") || "—"} mm
+                  {" · "}L={asStr(hdr, "length_m") || asStr(mergedHeader, "length_m") || "—"} m
+                  {" · "}V={asStr(hdr, "section_volume_m3") || asStr(mergedHeader, "section_volume_m3") || "—"} m³
+                </span>
+                <span className="rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--primary)]">
+                  {showHeaderMeta ? "Daralt" : "Düzenle"}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={applySectionHeaderToForm}
-                className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--primary)] hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
               >
-                <Sparkles size={11} aria-hidden /> Eksik alanları test kesitinden tamamla
+                <Sparkles size={12} aria-hidden /> Eksik alanları test kesitinden tamamla
               </button>
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {showHeaderMeta ? (
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 ["section_no", "Test Bölüm No", false],
                 ["length_m", "Test Bölüm Boyu (m)", true],
@@ -871,6 +941,7 @@ export function SectionFormPage() {
                 );
               })}
             </div>
+            ) : null}
           </div>
 
           {/* Forma Özgü Tablolar & Parametreler */}
@@ -964,18 +1035,31 @@ export function SectionFormPage() {
           </div>
         </div>
 
-        {/* Sağ Sütun: Otomatik Şartname Kontrolleri ve Bulgular */}
+        {/* Sağ Sütun: Açılır Şartname Kontrolleri ve Bulgular Paneli */}
+        {showFindingsDrawer ? (
         <div id={findingsAnchorId} className="space-y-4">
           <SectionCard
             title="Şartname Kontrolleri & Bulgular"
             description="4-NGTL 0-GN-P-002-5007 R4 kurallarına göre form bazlı otomatik doğrulama sonuçları."
             icon={ShieldAlert}
-            action={<Badge tone={stMeta.tone}>{stMeta.label}</Badge>}
+            action={
+              <div className="flex items-center gap-1.5">
+                <Badge tone={stMeta.tone}>{stMeta.label}</Badge>
+                <button
+                  type="button"
+                  aria-label="Bulgular panelini kapat"
+                  onClick={() => setShowFindingsDrawer(false)}
+                  className="rounded-lg border border-[var(--border)] p-1 text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+            }
           >
             {formRecord?.status === "empty" ? (
               <InlineNotice tone="info" title="Form henüz taranmadı veya doldurulmadı" icon={Info}>
-                Sol taraftaki tablolara elle veri girip “Kaydet &amp; Kontrol Et” düğmesine basabilir ya da
-                yukarıdan “Bu Forma Doküman Tara” ile taranmış PDF / görsel / Excel yükleyebilirsiniz.
+                Sol taraftaki tablolara elle veri girip üst çubuktaki “Kaydet” (⌘S) düğmesine basabilir
+                ya da yukarıdan “Doküman Tara” ile taranmış PDF / görsel / Excel yükleyebilirsiniz.
               </InlineNotice>
             ) : findings.length === 0 ? (
               <InlineNotice tone="info" title="Ek bulgu kaydı yok">
@@ -1108,6 +1192,7 @@ export function SectionFormPage() {
             ) : null}
           </SectionCard>
         </div>
+        ) : null}
       </div>
       )}
 

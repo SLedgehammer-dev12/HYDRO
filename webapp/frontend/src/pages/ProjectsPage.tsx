@@ -1,9 +1,10 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Database,
   FileCheck2,
@@ -13,6 +14,7 @@ import {
   GitCompareArrows,
   Layers,
   LayoutGrid,
+  MoreHorizontal,
   Pencil,
   Pin,
   Plus,
@@ -554,11 +556,47 @@ export function ProjectsPage() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [showDefaults, setShowDefaults] = useState(false);
   const [showProjectScene, setShowProjectScene] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const projectMenuRef = useRef<HTMLDivElement | null>(null);
   const [detailSessionId, setDetailSessionId] = useState<string | null>(null);
   const projectSceneQuery = useProjectScene(
     selected?.id ?? null,
     showProjectScene && Boolean(selected),
   );
+  const masterAlignmentPts = (
+    (selected?.defaults as Record<string, unknown> | undefined)?.master_alignment as
+      | { profile_points?: unknown[] }
+      | undefined
+  )?.profile_points;
+  const canOpenProjectScene =
+    rawSections.length > 0 || (Array.isArray(masterAlignmentPts) && masterAlignmentPts.length >= 2);
+
+  useEffect(() => {
+    if (!toolsMenuOpen && !projectMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (toolsMenuOpen && toolsMenuRef.current && target && !toolsMenuRef.current.contains(target)) {
+        setToolsMenuOpen(false);
+      }
+      if (projectMenuOpen && projectMenuRef.current && target && !projectMenuRef.current.contains(target)) {
+        setProjectMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setToolsMenuOpen(false);
+        setProjectMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [toolsMenuOpen, projectMenuOpen]);
 
   /* Yeni kesit eklenirken bir önceki kesitin bitiş KP'sini bul */
   const lastOrderedSection = useMemo(() => {
@@ -806,17 +844,55 @@ export function ProjectsPage() {
           </>
         }
         actions={
-          <>
-            <Button size="lg" variant="ghost" icon={<Sparkles size={15} />} onClick={() => setSampleModalOpen(true)}>
-              Örnek Proje Üret
+          <div className="flex flex-wrap items-center gap-2">
+            <div ref={toolsMenuRef} className="relative">
+              <Button
+                size="lg"
+                variant="default"
+                aria-expanded={toolsMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setToolsMenuOpen((prev) => !prev)}
+              >
+                <span>Araçlar &amp; İçe Aktar</span>
+                <ChevronDown size={15} aria-hidden />
+              </Button>
+              {toolsMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="Proje araçları ve içe aktarma"
+                  className="absolute right-0 top-full z-40 mt-1.5 min-w-[230px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setSampleModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-2)]"
+                  >
+                    <Sparkles size={15} className="text-[var(--primary)]" aria-hidden />
+                    <span>Örnek Proje Üret</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setImportModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-2)]"
+                  >
+                    <FileUp size={15} className="text-[var(--primary)]" aria-hidden />
+                    <span>Paket / DB İçe Aktar</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <Button size="lg" variant="primary" icon={<Plus size={16} />} onClick={openCreateProject}>
+              Yeni Proje
             </Button>
-            <Button size="lg" icon={<FileUp size={15} />} onClick={() => setImportModalOpen(true)}>
-              Paket / DB İçe Aktar
-            </Button>
-            <Button size="lg" variant="primary" icon={<Plus size={15} />} onClick={openCreateProject}>
-              Yeni proje
-            </Button>
-          </>
+          </div>
         }
       />
 
@@ -1210,58 +1286,109 @@ export function ProjectsPage() {
             }
             icon={Layers}
             action={
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  size="sm"
+                  size="md"
                   variant="primary"
-                  icon={<Plus size={13} />}
+                  icon={<Plus size={15} />}
                   disabled={!selected}
                   onClick={openCreateSectionDialog}
                 >
-                  Yeni kesit
+                  Yeni Kesit
                 </Button>
                 {selected ? (
-                  <>
-                    <Button size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => openCloneProject(selected)}>
-                      Kopyala
+                  <div ref={projectMenuRef} className="relative">
+                    <Button
+                      size="md"
+                      variant="default"
+                      icon={<MoreHorizontal size={15} />}
+                      aria-expanded={projectMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setProjectMenuOpen((prev) => !prev)}
+                    >
+                      <span>Proje İşlemleri</span>
+                      <ChevronDown size={14} aria-hidden />
                     </Button>
-                    <Button size="sm" variant="ghost" icon={<Pencil size={12} />} onClick={() => openEditProject(selected)}>
-                      Düzenle
-                    </Button>
-                    <Button size="sm" variant="danger" icon={<Trash2 size={12} />} onClick={() => setDeletingProject(selected)}>
-                      Sil
-                    </Button>
-                  </>
+                    {projectMenuOpen ? (
+                      <div
+                        role="menu"
+                        aria-label="Seçili proje işlemleri"
+                        className="absolute right-0 top-full z-40 mt-1.5 min-w-[220px] rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-1.5 shadow-xl"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            setDataCenterOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--text)] hover:bg-[var(--surface-2)]"
+                        >
+                          <Database size={15} className="text-[var(--primary)]" aria-hidden />
+                          <span>Proje Veri Merkezi</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            openEditProject(selected);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--text)] hover:bg-[var(--surface-2)]"
+                        >
+                          <Pencil size={15} className="text-[var(--text-soft)]" aria-hidden />
+                          <span>Proje Bilgilerini Düzenle</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            openCloneProject(selected);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--text)] hover:bg-[var(--surface-2)]"
+                        >
+                          <Copy size={15} className="text-[var(--text-soft)]" aria-hidden />
+                          <span>Projeyi Kopyala</span>
+                        </button>
+                        <div className="my-1 border-t border-[var(--border)]" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProjectMenuOpen(false);
+                            setDeletingProject(selected);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                        >
+                          <Trash2 size={15} aria-hidden />
+                          <span>Projeyi Sil</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             }
           >
             {selected ? (
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="mb-3 flex flex-wrap items-center gap-2.5">
                 <Button
-                  size="sm"
-                  variant="default"
-                  icon={<Database size={13} />}
-                  onClick={() => setDataCenterOpen(true)}
+                  size="md"
+                  icon={<FileScan size={15} />}
+                  onClick={openScanDialog}
                 >
-                  Proje Veri Merkezi
+                  Plan-Profil Tara
                 </Button>
                 <Button
-                  size="sm"
+                  size="md"
                   variant={showProjectScene ? "primary" : "default"}
-                  icon={<Layers size={13} />}
-                  disabled={rawSections.length === 0}
+                  icon={<Layers size={15} />}
+                  disabled={!canOpenProjectScene}
                   aria-pressed={showProjectScene}
                   onClick={() => setShowProjectScene((prev) => !prev)}
                 >
-                  3D Birleşik Proje Görünümü
-                </Button>
-                <Button
-                  size="sm"
-                  icon={<FileScan size={13} />}
-                  onClick={openScanDialog}
-                >
-                  Plan-Profil Paftalarından Taslak Üret
+                  3D Proje Sahnesi
                 </Button>
               </div>
             ) : null}

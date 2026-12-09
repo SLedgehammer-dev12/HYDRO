@@ -559,6 +559,34 @@ _EXCEL_COMPOUND_SUM_RE: Final[re.Pattern[str]] = re.compile(
 _EXCEL_PAIR_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^\d+(?:[.,]\d+)?\s+(?:ve|/|ile)\s+\d+(?:[.,]\d+)?$", re.IGNORECASE
 )
+_EXCEL_KP_FORMAT_RE: Final[re.Pattern[str]] = re.compile(
+    r'[#0]+\s*(?:\\\+|"\+")\s*(?P<meter_digits>[#0]{3})(?:[.,](?P<frac_digits>[#0]+))?'
+)
+
+
+def _format_excel_kp_number(value: float, number_format: str | None) -> str | None:
+    """Render numeric Excel cells with KP custom formats (e.g. ``##0\\+000`` -> ``250+751``)."""
+    if not number_format or "+" not in number_format:
+        return None
+    if not math.isfinite(value) or abs(value) >= 1e9:
+        return None
+    positive_section = str(number_format).split(";", 1)[0]
+    match = _EXCEL_KP_FORMAT_RE.search(positive_section)
+    if match is None:
+        return None
+    sign = "-" if value < 0 else ""
+    abs_val = abs(float(value))
+    frac_digits = match.group("frac_digits")
+    if frac_digits:
+        dec = min(len(frac_digits), 3)
+        scale = 10**dec
+        scaled_total = int(round(abs_val * scale))
+        km, rem_scaled = divmod(scaled_total, 1000 * scale)
+        rem_int, rem_frac = divmod(rem_scaled, scale)
+        return f"{sign}{km}+{rem_int:03d}.{rem_frac:0{dec}d}"
+    rounded = int(round(abs_val))
+    km, meters = divmod(rounded, 1000)
+    return f"{sign}{km}+{meters:03d}"
 
 
 def _extract_excel_time_str(val: str) -> str | None:
@@ -569,7 +597,7 @@ def _extract_excel_time_str(val: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _excel_normalize_cell(value: Any) -> str:
+def _excel_normalize_cell(value: Any, *, number_format: str | None = None) -> str:
     if value is None or isinstance(value, bool):
         return ""
     if isinstance(value, _datetime):
@@ -591,10 +619,16 @@ def _excel_normalize_cell(value: Any) -> str:
     if isinstance(value, _date):
         return value.strftime("%Y-%m-%d")
     if isinstance(value, int):
+        kp_str = _format_excel_kp_number(float(value), number_format)
+        if kp_str is not None:
+            return kp_str
         return str(value)
     if isinstance(value, float):
         if not math.isfinite(value):
             return ""
+        kp_str = _format_excel_kp_number(value, number_format)
+        if kp_str is not None:
+            return kp_str
         if value.is_integer():
             return str(int(value))
         return f"{value:.10g}".replace(".", ",")
@@ -767,10 +801,16 @@ def _extract_xlsx_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
     try:
         for ws in wb.worksheets[:MAX_PDF_PAGES]:
             rows: list[list[str]] = []
-            for row_values in ws.iter_rows(
-                max_row=_EXCEL_MAX_ROWS, max_col=_EXCEL_MAX_COLS, values_only=True
+            for row_cells in ws.iter_rows(
+                max_row=_EXCEL_MAX_ROWS, max_col=_EXCEL_MAX_COLS, values_only=False
             ):
-                cells = [_excel_normalize_cell(val) for val in row_values]
+                cells = [
+                    _excel_normalize_cell(
+                        getattr(cell, "value", None),
+                        number_format=getattr(cell, "number_format", None),
+                    )
+                    for cell in row_cells
+                ]
                 while cells and not cells[-1]:
                     cells.pop()
                 if any(cells):

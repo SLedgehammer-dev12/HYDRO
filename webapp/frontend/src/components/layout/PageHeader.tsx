@@ -17,21 +17,20 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-end justify-between gap-3", className)}>
+    <div className={cn("flex flex-wrap items-end justify-between gap-3.5 border-b border-[var(--border)] pb-3.5", className)}>
       <div className="min-w-0">
         {kicker ? (
-          <p className="eyebrow flex items-center gap-2">
-            <span className="h-px w-6 bg-[var(--primary)]" aria-hidden />
+          <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[var(--primary)]">
             {kicker}
           </p>
         ) : null}
-        <h1 className="mt-1 text-[22px] font-bold leading-[1.15] tracking-[-0.025em] text-[var(--text)] text-balance sm:text-[26px]">
+        <h1 className="mt-0.5 text-[26px] font-black leading-[1.12] tracking-[-0.025em] text-[var(--text)] text-balance sm:text-[32px]">
           {title}
         </h1>
         {description ? (
-          <p className="mt-1 max-w-[68ch] text-[12.5px] leading-relaxed text-[var(--text-muted)]">{description}</p>
+          <p className="mt-1 max-w-[68ch] text-[13.5px] leading-relaxed text-[var(--text-muted)]">{description}</p>
         ) : null}
-        {meta ? <div className="mt-2 flex flex-wrap items-center gap-2">{meta}</div> : null}
+        {meta ? <div className="mt-2.5 flex flex-wrap items-center gap-2">{meta}</div> : null}
       </div>
       {actions ? (
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">{actions}</div>

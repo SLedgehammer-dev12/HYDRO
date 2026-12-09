@@ -31,11 +31,46 @@ const SUPPORT_COUNT = 9;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
-export type ColorMode = "pressure" | "utilization" | "wall_thickness";
+export type ColorMode = "sections" | "utilization" | "pressure" | "wall_thickness";
 export type AxisMode = "curved" | "straight";
-export type CameraPreset = "overview" | "profile" | "pig" | "equipment" | "top";
+export type ScaleMode = "schematic" | "true_1_1";
+export type CameraPreset = "overview" | "trench" | "profile" | "pig" | "equipment" | "top";
 export type SceneViewMode = "overview" | "detail";
 export type VerticalScaleMode = "auto" | "1x" | "2x" | "4x";
+
+export const SECTION_COLORS = [
+  "#0f3d68",
+  "#0f766e",
+  "#b45309",
+  "#1d4ed8",
+  "#15803d",
+  "#0369a1",
+  "#475569",
+];
+
+export const WT_COLORS = ["#0369a1", "#0f766e", "#b45309", "#7c3aed", "#be185d"];
+
+export interface SectionLegendEntry {
+  key: string;
+  label: string;
+  color: string;
+  status: SceneStatus;
+  sessionId: string | null;
+  startM: number;
+  endM: number;
+  lengthM: number;
+  pMinBar: number | null;
+  pMaxBar: number | null;
+  maxUtil: number | null;
+}
+
+export interface ExtremumPoint {
+  kind: "peak" | "valley";
+  distanceM: number;
+  elevationM: number;
+  position: THREE.Vector3;
+  label: string;
+}
 
 export interface ElevationTick {
   elevation: number;
@@ -55,6 +90,8 @@ export interface SceneLayoutOptions {
   mode?: SceneViewMode;
   verticalScaleMode?: VerticalScaleMode;
   axisMode?: AxisMode;
+  scaleMode?: ScaleMode;
+  walkerDistanceM?: number;
 }
 
 export interface ResolvedScene {
@@ -309,6 +346,11 @@ export interface SceneRanges {
 export interface SceneLayout {
   mode: SceneViewMode;
   axisMode: AxisMode;
+  scaleMode: ScaleMode;
+  walkerDistanceM: number;
+  windowStartM: number;
+  windowEndM: number;
+  corridorHalfWidth: number;
   hasPlanCoords: boolean;
   verticalScaleMode: VerticalScaleMode;
   verticalExaggeration: number;
@@ -325,6 +367,11 @@ export interface SceneLayout {
   isSurveyProfile: boolean;
   ranges: SceneRanges;
   segments: LayoutSegment[];
+  sectionEntries: SectionLegendEntry[];
+  sectionKeyForSegment: (segment: SceneSegment) => string;
+  sectionIndexMap: Map<string, number>;
+  wtColorMap: Map<number, string>;
+  extrema: ExtremumPoint[];
   equipment: LayoutEquipment[];
   landmarks: LayoutLandmark[];
   supports: SupportPost[];
@@ -333,11 +380,12 @@ export interface SceneLayout {
   sectionBoundaries: SectionBoundaryMark[];
   profile: ProfileSample[];
   terrain: TerrainMesh;
-  views: Record<"overview" | "profile" | "top", CameraView>;
+  views: Record<"overview" | "trench" | "profile" | "top", CameraView>;
   stationToX: (distance: number) => number;
   stationToXZ: (distance: number) => [number, number];
   tangentXZ: (distance: number) => [number, number];
   elevationToY: (elevation: number) => number;
+  elevationAt: (distance: number) => number;
   segmentAt: (distance: number) => LayoutSegment;
   sample: (distance: number, target: THREE.Vector3) => THREE.Vector3;
   groundYAt: (distance: number) => number;
@@ -615,9 +663,11 @@ function buildViews(
   span: number,
   verticalSpan: number,
   zSpan = 0,
+  trenchFocus?: THREE.Vector3,
 ): SceneLayout["views"] {
   const relief = Math.max(1.5, verticalSpan);
   const depthPad = Math.max(0, zSpan * 0.55);
+  const trenchTarget = (trenchFocus ?? center).clone();
   return {
     overview: {
       position: new THREE.Vector3(
@@ -626,6 +676,14 @@ function buildViews(
         span * 0.98 + relief * 0.25 + depthPad,
       ),
       target: center.clone().add(new THREE.Vector3(0, 0.15, 0)),
+    },
+    trench: {
+      position: new THREE.Vector3(
+        trenchTarget.x - Math.min(4.8, span * 0.18),
+        trenchTarget.y + 1.85,
+        trenchTarget.z + Math.min(5.2, span * 0.22),
+      ),
+      target: trenchTarget.clone().add(new THREE.Vector3(0.8, -0.15, 0)),
     },
     profile: {
       position: new THREE.Vector3(
@@ -653,6 +711,7 @@ export function buildSceneLayout(
   const mode: SceneViewMode = options.mode ?? "detail";
   const verticalScaleMode: VerticalScaleMode = options.verticalScaleMode ?? "auto";
   const requestedAxisMode: AxisMode = options.axisMode ?? "curved";
+  const scaleMode: ScaleMode = options.scaleMode ?? "schematic";
   const cleanedSegments = data.segments.filter(
     (segment) => Number.isFinite(segment.start_m) && Number.isFinite(segment.end_m),
   );
@@ -665,7 +724,23 @@ export function buildSceneLayout(
     0,
   );
   const totalLengthM = Math.max(10, lastEnd, profileDistance);
-  const stationScale = DISPLAY_SPAN / totalLengthM;
+  const walkerDistanceM = clamp(finite(options.walkerDistanceM, totalLengthM * 0.5), 0, totalLengthM);
+
+  const isTrueScale = scaleMode === "true_1_1";
+  const halfTrueWin = Math.min(totalLengthM * 0.5, 420);
+  let windowStartM = 0;
+  let windowEndM = totalLengthM;
+  if (isTrueScale && totalLengthM > 840) {
+    windowStartM = Math.max(0, walkerDistanceM - halfTrueWin);
+    windowEndM = Math.min(totalLengthM, windowStartM + halfTrueWin * 2);
+    if (windowEndM >= totalLengthM) {
+      windowStartM = Math.max(0, totalLengthM - halfTrueWin * 2);
+    }
+  }
+  const activeSpanM = Math.max(10, windowEndM - windowStartM);
+  const span = isTrueScale ? Math.min(44, Math.max(18, activeSpanM * 0.055)) : DISPLAY_SPAN;
+  const stationScale = isTrueScale ? span / activeSpanM : DISPLAY_SPAN / totalLengthM;
+  const corridorHalfWidth = isTrueScale ? 2.8 : TERRAIN_HALF_WIDTH;
 
   const planTrack = buildPlanTrack(data, totalLengthM);
   const hasPlanCoords = planTrack.hasPlanCoords;
@@ -703,12 +778,13 @@ export function buildSceneLayout(
   } else if (verticalScaleMode === "4x") {
     targetHeight = clamp(autoHeight * 1.55, 3.8, 11.5);
   }
-  const verticalScale = targetHeight / elevationRangeM;
+  const verticalScale = isTrueScale ? stationScale : targetHeight / elevationRangeM;
   const verticalExaggeration = verticalScale / stationScale;
 
   const stationToXZ = (distance: number): [number, number] => {
     if (axisMode !== "curved" || !hasPlanCoords) {
-      return [(distance - totalLengthM / 2) * stationScale, 0];
+      const originM = isTrueScale ? 0.5 * (windowStartM + windowEndM) : totalLengthM / 2;
+      return [(distance - originM) * stationScale, 0];
     }
     const pts = planTrack.points;
     if (distance <= pts[0].distance) return [pts[0].x, pts[0].z];
@@ -718,8 +794,8 @@ export function buildSceneLayout(
       const a = pts[i - 1];
       const b = pts[i];
       if (distance <= b.distance) {
-        const span = b.distance - a.distance;
-        const t = span > 1e-6 ? (distance - a.distance) / span : 0;
+        const segSpan = b.distance - a.distance;
+        const t = segSpan > 1e-6 ? (distance - a.distance) / segSpan : 0;
         return [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t];
       }
     }
@@ -795,31 +871,32 @@ export function buildSceneLayout(
     return best;
   };
 
+  const profilePairsValue = profilePairs(data, totalLengthM);
+  const elevationAt = (distance: number): number =>
+    elevationFromProfile(profilePairsValue, clamp(distance, 0, totalLengthM));
+
   const sample = (distance: number, target: THREE.Vector3): THREE.Vector3 => {
-    const segment = segmentAt(distance);
-    const low = Math.min(segment.distanceStart, segment.distanceEnd);
-    const high = Math.max(segment.distanceStart, segment.distanceEnd);
-    const span = high - low;
-    const t = span > 1e-6 ? clamp((distance - low) / span, 0, 1) : 0;
-    return target.copy(segment.start).lerp(segment.end, t);
+    const d = clamp(distance, 0, totalLengthM);
+    const [sx, sz] = stationToXZ(d);
+    const sy = elevationToY(elevationAt(d));
+    return target.set(sx, sy, sz);
   };
 
-  const profilePairsValue = profilePairs(data, totalLengthM);
   const isSurveyProfile = Boolean(data.is_survey_profile);
-  const terrainDrop = isSurveyProfile ? 0.22 : 0.45;
+  const terrainDrop = isSurveyProfile ? 0.14 : 0.25;
 
   const groundYAt = (distance: number): number => {
     const pipe = sample(distance, new THREE.Vector3());
-    const terrainElevation = elevationFromProfile(profilePairsValue, distance);
-    const ridge = Math.min(elevationToY(terrainElevation) - 0.04, pipe.y - terrainDrop);
-    return Math.max(0.04, ridge);
+    const seg = segmentAt(distance);
+    const coverLift = Math.max(seg.radius * 1.95, 0.28);
+    return Math.max(0.32, pipe.y + coverLift);
   };
 
   const profile: ProfileSample[] = [];
   const profileSamples = isSurveyProfile ? 160 : 84;
   for (let index = 0; index <= profileSamples; index += 1) {
-    const distance = (index / profileSamples) * totalLengthM;
-    const elevation = elevationFromProfile(profilePairsValue, distance);
+    const distance = windowStartM + (index / profileSamples) * (windowEndM - windowStartM);
+    const elevation = elevationAt(distance);
     const pipe = sample(distance, new THREE.Vector3());
     const [rx, rz] = stationToXZ(distance);
     profile.push({
@@ -827,7 +904,7 @@ export function buildSceneLayout(
       elevation,
       ridge: new THREE.Vector3(
         rx,
-        Math.max(0.04, Math.min(elevationToY(elevation), pipe.y - terrainDrop)),
+        Math.max(0.04, pipe.y - terrainDrop),
         rz,
       ),
     });
@@ -1028,15 +1105,121 @@ export function buildSceneLayout(
     });
   }
 
+  const sectionKeyForSegment = (segment: SceneSegment): string =>
+    segment.session_id || segment.section_id || segment.section_no || segment.id;
+
+  const sectionIndexMap = new Map<string, number>();
+  const sectionEntriesMap = new Map<string, SectionLegendEntry>();
+  let nextSecColorIdx = 0;
+  for (const item of segments) {
+    const seg = item.segment;
+    const key = sectionKeyForSegment(seg);
+    const isPendingMaster =
+      seg.section_id === "master-pending" || seg.section_id === "master-alignment";
+    if (!sectionIndexMap.has(key)) {
+      sectionIndexMap.set(key, isPendingMaster ? -1 : nextSecColorIdx++);
+    }
+    const colorIdx = sectionIndexMap.get(key) ?? 0;
+    const baseColor =
+      seg.status === "fail"
+        ? "#dc2626"
+        : colorIdx < 0
+          ? "#64748b"
+          : SECTION_COLORS[colorIdx % SECTION_COLORS.length];
+    const existing = sectionEntriesMap.get(key);
+    if (!existing) {
+      sectionEntriesMap.set(key, {
+        key,
+        label: seg.section_no || seg.label.split("·")[0]?.trim() || key,
+        color: baseColor,
+        status: seg.status ?? "pending",
+        sessionId: seg.session_id ?? null,
+        startM: item.distanceStart,
+        endM: item.distanceEnd,
+        lengthM: Math.max(0, item.distanceEnd - item.distanceStart),
+        pMinBar: typeof seg.pressure_bar === "number" ? seg.pressure_bar : null,
+        pMaxBar: typeof seg.pressure_bar === "number" ? seg.pressure_bar : null,
+        maxUtil: typeof seg.utilization === "number" ? seg.utilization : null,
+      });
+    } else {
+      existing.startM = Math.min(existing.startM, item.distanceStart);
+      existing.endM = Math.max(existing.endM, item.distanceEnd);
+      existing.lengthM = Math.max(0, existing.endM - existing.startM);
+      if (seg.status === "fail") {
+        existing.status = "fail";
+        existing.color = "#dc2626";
+      } else if (seg.status === "warning" && existing.status !== "fail") {
+        existing.status = "warning";
+      } else if (seg.status === "pass" && existing.status === "pending") {
+        existing.status = "pass";
+      }
+      if (typeof seg.pressure_bar === "number") {
+        existing.pMinBar = existing.pMinBar === null ? seg.pressure_bar : Math.min(existing.pMinBar, seg.pressure_bar);
+        existing.pMaxBar = existing.pMaxBar === null ? seg.pressure_bar : Math.max(existing.pMaxBar, seg.pressure_bar);
+      }
+      if (typeof seg.utilization === "number") {
+        existing.maxUtil = existing.maxUtil === null ? seg.utilization : Math.max(existing.maxUtil, seg.utilization);
+      }
+    }
+  }
+  const sectionEntries = Array.from(sectionEntriesMap.values());
+
+  const wtDistinct = Array.from(
+    new Set(
+      cleanedSegments
+        .map((s) => Number(s.wall_thickness_mm))
+        .filter((v) => Number.isFinite(v) && v > 0)
+        .map((v) => Number(v.toFixed(2))),
+    ),
+  ).sort((a, b) => a - b);
+  const wtColorMap = new Map<number, string>();
+  wtDistinct.forEach((wt, i) => {
+    wtColorMap.set(wt, WT_COLORS[i % WT_COLORS.length]);
+  });
+
+  const extrema: ExtremumPoint[] = [];
+  if (profile.length >= 3) {
+    let peak = profile[0];
+    let valley = profile[0];
+    for (const pt of profile) {
+      if (pt.elevation > peak.elevation) peak = pt;
+      if (pt.elevation < valley.elevation) valley = pt;
+    }
+    const peakPos = sample(peak.distance, new THREE.Vector3());
+    extrema.push({
+      kind: "peak",
+      distanceM: peak.distance,
+      elevationM: peak.elevation,
+      position: peakPos,
+      label: `Tepe (Pmin) · ${numberFormat0.format(peak.elevation)} m`,
+    });
+    if (Math.abs(valley.distance - peak.distance) > 10 || Math.abs(peak.elevation - valley.elevation) > 1) {
+      const valleyPos = sample(valley.distance, new THREE.Vector3());
+      extrema.push({
+        kind: "valley",
+        distanceM: valley.distance,
+        elevationM: valley.elevation,
+        position: valleyPos,
+        label: `Dip (Max %SMYS) · ${numberFormat0.format(valley.elevation)} m`,
+      });
+    }
+  }
+
+  const trenchAnchor = sample(isTrueScale ? walkerDistanceM : totalLengthM * 0.42, new THREE.Vector3());
   const verticalSpan = elevationToY(maxElevationM) - elevationToY(minElevationM);
   const partial: Omit<SceneLayout, "terrain"> = {
     mode,
     axisMode,
+    scaleMode,
+    walkerDistanceM,
+    windowStartM,
+    windowEndM,
+    corridorHalfWidth,
     hasPlanCoords,
     verticalScaleMode,
     verticalExaggeration,
     totalLengthM,
-    span: DISPLAY_SPAN,
+    span,
     minZ,
     maxZ,
     center,
@@ -1048,6 +1231,11 @@ export function buildSceneLayout(
     isSurveyProfile,
     ranges,
     segments,
+    sectionEntries,
+    sectionKeyForSegment,
+    sectionIndexMap,
+    wtColorMap,
+    extrema,
     equipment,
     landmarks,
     supports,
@@ -1055,11 +1243,12 @@ export function buildSceneLayout(
     elevationTicks,
     sectionBoundaries,
     profile,
-    views: buildViews(center, DISPLAY_SPAN, verticalSpan, maxZ - minZ),
+    views: buildViews(center, span, verticalSpan, maxZ - minZ, trenchAnchor),
     stationToX,
     stationToXZ,
     tangentXZ,
     elevationToY,
+    elevationAt,
     segmentAt,
     sample,
     groundYAt,
@@ -1109,29 +1298,44 @@ export const EQUIPMENT_LABEL: Record<SceneEquipmentType, string> = {
 };
 
 const UTILIZATION_STOPS: Array<[number, string]> = [
-  [0, "#2dd4bf"],
-  [0.35, "#34d399"],
-  [0.62, "#a3e635"],
-  [0.8, "#f5b544"],
-  [0.92, "#fb923c"],
-  [1, "#fb7185"],
+  [0, "#2563eb"],
+  [0.5, "#2563eb"],
+  [0.7, "#06b6d4"],
+  [0.85, "#16a34a"],
+  [0.95, "#eab308"],
+  [1, "#ef4444"],
 ];
+
+export function smysColorForPct(pct: number): THREE.Color {
+  if (!Number.isFinite(pct)) return new THREE.Color("#64748b");
+  if (pct <= 50) return new THREE.Color("#2563eb");
+  if (pct > 100) return new THREE.Color("#d946ef");
+  return colorFromStops(clamp(pct / 100, 0, 1), UTILIZATION_STOPS);
+}
 
 const WALL_THICKNESS_STOPS: Array<[number, string]> = [
-  [0, "#38bdf8"],
-  [0.35, "#34d399"],
-  [0.65, "#a855f7"],
-  [1, "#f59e0b"],
+  [0, "#0369a1"],
+  [0.35, "#0f766e"],
+  [0.65, "#b45309"],
+  [1, "#be185d"],
 ];
 
-const UNKNOWN_COLOR = new THREE.Color("#5b7189");
+const UNKNOWN_COLOR = new THREE.Color("#64748b");
 
-/** Green → amber → red. Unknown data stays neutral instead of pretending to be safe. */
+/** Section / %SMYS / Pressure / WT coloring aligned with Hydrostatik Test Section. */
 export function colorForSegment(
   segment: SceneSegment,
   mode: ColorMode,
   ranges: SceneRanges,
+  sectionIndex = 0,
 ): THREE.Color {
+  if (mode === "sections") {
+    if (segment.status === "fail") return new THREE.Color("#dc2626");
+    if (segment.section_id === "master-pending" || segment.section_id === "master-alignment") {
+      return new THREE.Color("#64748b");
+    }
+    return new THREE.Color(SECTION_COLORS[Math.abs(sectionIndex) % SECTION_COLORS.length]);
+  }
   if (mode === "wall_thickness") {
     const wt = segment.wall_thickness_mm;
     if (typeof wt !== "number" || !Number.isFinite(wt) || wt <= 0) {
@@ -1139,7 +1343,7 @@ export function colorForSegment(
     }
     const span = ranges.wallThickness.max - ranges.wallThickness.min;
     if (span <= 1e-6) {
-      return new THREE.Color("#38bdf8");
+      return new THREE.Color(WT_COLORS[0]);
     }
     const fraction = clamp((wt - ranges.wallThickness.min) / span, 0, 1);
     return colorFromStops(fraction, WALL_THICKNESS_STOPS);
@@ -1149,7 +1353,7 @@ export function colorForSegment(
     if (typeof utilization !== "number" || !Number.isFinite(utilization)) {
       return UNKNOWN_COLOR.clone();
     }
-    return colorFromStops(utilization, UTILIZATION_STOPS);
+    return smysColorForPct(utilization * 100);
   }
   const pressure = segment.pressure_bar;
   if (typeof pressure !== "number" || !Number.isFinite(pressure)) {

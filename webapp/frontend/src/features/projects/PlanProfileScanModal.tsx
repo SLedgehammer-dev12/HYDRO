@@ -1,5 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { CheckCircle2, FileScan, Plus, Upload } from "lucide-react";
+import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Eye, FileScan, Plus, Upload } from "lucide-react";
+import { buildScanPreviewSceneData } from "../../lib/scene";
+const PipelineScene = lazy(() => import("../../components/three/PipelineScene"));
 import { api } from "../../lib/api";
 import {
   PlanProfileQueueList,
@@ -51,6 +53,15 @@ export function PlanProfileScanModal({
   const [scanResult, setScanResult] = useState<PlanProfileScanResponse | null>(null);
   const [editableDrafts, setEditableDrafts] = useState<DraftSectionItem[]>([]);
   const [masterAlignment, setMasterAlignment] = useState<MasterAlignmentPayload | null>(null);
+  const [showModal3D, setShowModal3D] = useState(false);
+
+  const previewSceneData = useMemo(
+    () =>
+      scanResult
+        ? buildScanPreviewSceneData(scanResult, editableDrafts, masterAlignment)
+        : null,
+    [scanResult, editableDrafts, masterAlignment],
+  );
 
   const modalScanInputId = useId();
   const modalAppendInputId = useId();
@@ -491,7 +502,34 @@ export function PlanProfileScanModal({
                   ? "Tüm taslak KP'ler uç uca eşleşiyor"
                   : "KP farkı var"}
               </Badge>
+              {previewSceneData ? (
+                <Button
+                  size="sm"
+                  variant={showModal3D ? "primary" : "default"}
+                  icon={<Eye size={13} />}
+                  onClick={() => setShowModal3D((prev) => !prev)}
+                >
+                  {showModal3D ? "3D Önizlemeyi Gizle" : "3D Önizle"}
+                </Button>
+              ) : null}
             </div>
+
+            {showModal3D && previewSceneData ? (
+              <Suspense
+                fallback={
+                  <div className="flex h-[380px] items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-2)] text-xs text-[var(--text-muted)]">
+                    3D önizleme sahnesi yükleniyor...
+                  </div>
+                }
+              >
+                <PipelineScene
+                  data={previewSceneData}
+                  mode="overview"
+                  heightClassName="h-[400px]"
+                  hideDataTable
+                />
+              </Suspense>
+            ) : null}
 
             {scanResult.detected_sheet_kind === "detailed_plan_profile" ? (
               <InlineNotice

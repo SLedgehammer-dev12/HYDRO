@@ -13,6 +13,7 @@ import {
   useCoefficientA,
   useCoefficientB,
   useSaveTestResult,
+  useSyncSessionInputs,
   useTablePoint,
 } from "../hooks/queries";
 import { OperationsPanel } from "../features/operations/OperationsPanel";
@@ -46,6 +47,7 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
   const coefficientB = useCoefficientB();
   const tablePoint = useTablePoint();
   const saveResult = useSaveTestResult();
+  const syncInputs = useSyncSessionInputs();
   const [aPrepError, setAPrepError] = useState<string | null>(null);
   const [bPrepError, setBPrepError] = useState<string | null>(null);
   const [derivePa, setDerivePa] = useState(false);
@@ -53,17 +55,34 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
   const [pFinal, setPFinal] = useState<number | null>(null);
   useEvaluateShortcut(evaluate);
 
+  const derivedMidTempC =
+    inputs.pressure.t_initial_c !== null && inputs.pressure.t_final_c !== null
+      ? round((inputs.pressure.t_initial_c + inputs.pressure.t_final_c) / 2, 3)
+      : inputs.pressure.t_initial_c ?? inputs.pressure.t_final_c ?? null;
+  const effectiveTempC = inputs.pressure.temperature_c ?? derivedMidTempC;
+  const tempDerivedFromWindow =
+    inputs.pressure.temperature_c === null && derivedMidTempC !== null;
+  const effectivePressBar =
+    inputs.pressure.pressure_bar ??
+    inputs.air.pressure_bar ??
+    inputs.field.monitored_pressure_bar ??
+    (inputs.section_profile.design_pressure_bar
+      ? Number((inputs.section_profile.design_pressure_bar * 1.25).toFixed(2))
+      : null);
+
   function prepareAB() {
     setAPrepError(null);
     setBPrepError(null);
-    const tempC = inputs.pressure.temperature_c ?? inputs.air.temperature_c ?? 20;
-    const pressBar =
-      inputs.pressure.pressure_bar ??
-      inputs.air.pressure_bar ??
-      inputs.field.monitored_pressure_bar ??
-      (inputs.section_profile.design_pressure_bar
-        ? Number((inputs.section_profile.design_pressure_bar * 1.25).toFixed(2))
-        : 80);
+    const tempC = effectiveTempC ?? inputs.air.temperature_c;
+    const pressBar = effectivePressBar;
+    if (tempC === null || pressBar === null) {
+      pushToast(
+        "error",
+        "A & B hazırlanamadı",
+        "Su sıcaklığı ve su basıncı gerekli (021 formundan T_ilk/T_son veya manuel değer girin).",
+      );
+      return;
+    }
 
     if (inputs.pressure.temperature_c === null || inputs.pressure.pressure_bar === null) {
       patchInputs({
@@ -89,7 +108,12 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
           if (data.water_beta_micro_per_c !== null) {
             patchInputs({ helper: { water_beta_micro_per_c: data.water_beta_micro_per_c } });
           }
-          pushToast("success", "B katsayısı hazırlandı", fmt.b(data.b_micro_per_c));
+          syncInputs.mutate();
+          pushToast(
+            "success",
+            "B katsayısı hazırlandı",
+            `${fmt.b(data.b_micro_per_c)} · T=${num(tempC, 2)} °C, P=${num(pressBar, 2)} bar`,
+          );
         },
         onError: (error) => {
           setBPrepError(error.message);
@@ -105,6 +129,7 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
         inputs.air.pressure_bar === pressBar;
       if (airMatchesTP) {
         patchInputs({ pressure: { a_micro_per_bar: inputs.air.a_micro_per_bar } });
+        syncInputs.mutate();
       } else if (inputs.modes.pressure_a_mode === "table") {
         tablePoint.mutate(
           {
@@ -115,7 +140,12 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
           {
             onSuccess: ({ data }) => {
               patchInputs({ pressure: { a_micro_per_bar: data.a_micro_per_bar } });
-              pushToast("success", "A tablodan alındı", fmt.a(data.a_micro_per_bar));
+              syncInputs.mutate();
+              pushToast(
+                "success",
+                "A tablodan alındı",
+                `${fmt.a(data.a_micro_per_bar)} · T=${num(tempC, 2)} °C, P=${num(pressBar, 2)} bar`,
+              );
             },
             onError: (error) => {
               setAPrepError(error.message);
@@ -134,7 +164,12 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
           {
             onSuccess: ({ data }) => {
               patchInputs({ pressure: { a_micro_per_bar: data.a_micro_per_bar } });
-              pushToast("success", "A hesaplandı", fmt.a(data.a_micro_per_bar));
+              syncInputs.mutate();
+              pushToast(
+                "success",
+                "A hesaplandı",
+                `${fmt.a(data.a_micro_per_bar)} · T=${num(tempC, 2)} °C, P=${num(pressBar, 2)} bar`,
+              );
             },
             onError: (error) => {
               setAPrepError(error.message);
@@ -251,21 +286,28 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
           `Marj ${fmt.bar(data.margin_bar)} · Pt ${fmt.bar(data.theoretical_pressure_change_bar)}`,
         );
         saveResult.mutate({ testType: "pressure", payload: request as unknown as Record<string, unknown> });
+        syncInputs.mutate();
       },
       onError: (error) => pushToast("error", "Basınç testi değerlendirilemedi", error.message),
     });
   }
 
-  const sensitivity = sections.length && aValue && deltaT !== null && pa !== null
-    ? (["institutional", "gail", "auto"] as const).map((source) => {
-        const b = computeB({
-          source,
-          temperature_c: inputs.pressure.temperature_c ?? 20,
-          pressure_bar: inputs.pressure.pressure_bar ?? 80,
-          steel_alpha_micro_per_c: inputs.helper.steel_alpha_micro_per_c,
-          steel_model: inputs.modes.steel_model,
-          backend: inputs.water_backend || "table_v1",
-        });
+  const sensitivity =
+    sections.length &&
+    aValue &&
+    deltaT !== null &&
+    pa !== null &&
+    effectiveTempC !== null &&
+    effectivePressBar !== null
+      ? (["institutional", "gail", "auto"] as const).map((source) => {
+          const b = computeB({
+            source,
+            temperature_c: effectiveTempC,
+            pressure_bar: effectivePressBar,
+            steel_alpha_micro_per_c: inputs.helper.steel_alpha_micro_per_c,
+            steel_model: inputs.modes.steel_model,
+            backend: inputs.water_backend || "table_v1",
+          });
         const result = computePressure({
           geometry: { sections },
           a_micro_per_bar: aValue,
@@ -372,14 +414,26 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
               <NumberField
                 label="Su sıcaklığı"
                 unit="°C"
-                value={inputs.pressure.temperature_c}
+                value={effectiveTempC}
                 onChange={(value) => patchInputs({ pressure: { temperature_c: value } })}
+                help={
+                  tempDerivedFromWindow
+                    ? "021 24s ortalama (T_ilk + T_son)/2 değerinden türetildi."
+                    : effectiveTempC !== null
+                      ? "A ve B katsayıları bu su sıcaklığında hesaplanır."
+                      : "Okunamadı — 021 formunu yükleyin veya manuel girin."
+                }
               />
               <NumberField
                 label="Su basıncı"
                 unit="bar"
                 value={inputs.pressure.pressure_bar}
                 onChange={(value) => patchInputs({ pressure: { pressure_bar: value } })}
+                help={
+                  inputs.pressure.pressure_bar !== null
+                    ? "A ve B katsayıları bu su basıncında hesaplanır."
+                    : "Okunamadı — 021 basıncı veya manuel değer girin."
+                }
               />
             </FieldGrid>
 
@@ -447,9 +501,7 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
             ) : null}
 
             {(bValue !== null && bValue < 0) ||
-            (inputs.pressure.temperature_c !== null &&
-              inputs.pressure.temperature_c >= 0 &&
-              inputs.pressure.temperature_c <= 4) ? (
+            (effectiveTempC !== null && effectiveTempC >= 0 && effectiveTempC <= 4) ? (
               <div className="mt-2">
                 <InlineNotice tone="info" title="0–4 °C bölgesi / negatif B" icon={Info}>
                   0–4 °C aralığında suyun yoğunluk anomalisi nedeniyle <span className="font-mono">β</span>{" "}
@@ -752,7 +804,10 @@ export function PressurePage({ embedded = false }: { embedded?: boolean } = {}) 
                 className="table-wrap scroll-thin"
               >
                 <table className="data compact">
-                  <caption>Yerel önizleme; resmi karar domain/API hesabından gelir.</caption>
+                  <caption>
+                    T = {num(effectiveTempC ?? 0, 2)} °C, P = {num(effectivePressBar ?? 0, 2)} bar
+                    için yerel önizleme; resmi karar domain/API hesabından gelir.
+                  </caption>
                   <thead>
                     <tr>
                       <th scope="col">Kaynak</th>

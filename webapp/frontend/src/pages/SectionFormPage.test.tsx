@@ -116,8 +116,8 @@ describe("SectionFormPage optimistic concurrency (F1)", () => {
     );
 
     await screen.findByDisplayValue("2026-11-23");
-    const saveBtn = await screen.findByRole("button", { name: /Kaydet & Kontrol Et/i });
-    fireEvent.click(saveBtn);
+    // TopBar global Kaydet triggers "hydro:save" event
+    fireEvent(window, new CustomEvent("hydro:save"));
 
     await waitFor(() => {
       expect(mockUpdateSessionForm).toHaveBeenCalledTimes(1);
@@ -213,11 +213,8 @@ describe("SectionFormPage optimistic concurrency (F1)", () => {
     const summaryRegion = await screen.findByRole("region", { name: "Form doğrulama özeti" });
     expect(summaryRegion).toBeInTheDocument();
     const failBtn = screen.getByRole("button", { name: /1 hata bulgusu/i });
-    const scrollIntoViewMock = vi.fn();
-    const findingsContainer = document.getElementById("section-form-findings-cleaning");
-    if (findingsContainer) findingsContainer.scrollIntoView = scrollIntoViewMock;
     fireEvent.click(failBtn);
-    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("İmza eksik")).toBeInTheDocument();
 
     // Clean form does not cancel beforeunload
     const cleanUnload = new Event("beforeunload", { cancelable: true });

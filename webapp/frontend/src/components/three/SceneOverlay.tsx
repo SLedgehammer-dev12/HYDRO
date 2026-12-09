@@ -1,20 +1,28 @@
 import {
+  Camera,
   Droplets,
   Eye,
+  Layers,
   MapPin,
+  Mountain,
   Navigation,
   Pause,
   Play,
   RotateCcw,
   Route,
+  Ruler,
   Scissors,
   Tag,
+  Thermometer,
 } from "lucide-react";
+import { formatKp } from "../../lib/kp";
 import type {
   SceneData,
   SceneEquipment,
   SceneSegment,
 } from "../../lib/scene";
+import type { InspectedSegmentInfo } from "./PipeNetwork";
+import type { TrenchMode } from "./terrain3d";
 import {
   EQUIPMENT_LABEL,
   colorForSegment,
@@ -30,17 +38,27 @@ import {
   type AxisMode,
   type CameraPreset,
   type ColorMode,
+  type ScaleMode,
+  type SceneLayout,
   type SceneRanges,
   type SceneViewMode,
+  type SectionLegendEntry,
   type VerticalScaleMode,
 } from "./sceneModel";
 
 const PRESETS: Array<{ preset: CameraPreset; label: string; detailOnly?: boolean }> = [
   { preset: "overview", label: "Genel" },
-  { preset: "profile", label: "Kot profili" },
+  { preset: "trench", label: "Hendek Kesiti" },
+  { preset: "profile", label: "Kot Profili" },
   { preset: "pig", label: "Pig", detailOnly: true },
   { preset: "equipment", label: "Vana/Pompa", detailOnly: true },
-  { preset: "top", label: "Kuş bakışı" },
+  { preset: "top", label: "Kuş Bakışı" },
+];
+
+const TRENCH_MODES: Array<{ value: TrenchMode; label: string }> = [
+  { value: "open_trench", label: "Açık Hendek" },
+  { value: "cutaway", label: "Geolojik Kesit" },
+  { value: "xray", label: "X-Ray" },
 ];
 
 const VERTICAL_SCALES: Array<{ value: VerticalScaleMode; label: string }> = [
@@ -51,17 +69,21 @@ const VERTICAL_SCALES: Array<{ value: VerticalScaleMode; label: string }> = [
 ];
 
 const BUTTON_BASE =
-  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11.5px] font-semibold transition-colors " +
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan";
+  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-semibold transition-colors " +
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500";
 
 const BUTTON_IDLE =
-  "border-line/80 bg-ink-900/75 text-mist-200 hover:border-cyan/50 hover:text-mist-50";
-const BUTTON_ACTIVE = "border-cyan/60 bg-cyan/15 text-cyan";
+  "border-slate-700/80 bg-slate-900/85 text-slate-100 hover:border-sky-400/70 hover:bg-slate-800";
+const BUTTON_ACTIVE = "border-sky-400 bg-sky-500/20 text-sky-200 shadow-sm";
 
 interface PresetToolbarProps {
   mode: SceneViewMode;
   preset: CameraPreset;
   onPreset: (preset: CameraPreset) => void;
+  trenchMode: TrenchMode;
+  onTrenchMode: (mode: TrenchMode) => void;
+  scaleMode: ScaleMode;
+  onScaleMode: (mode: ScaleMode) => void;
   verticalScale: VerticalScaleMode;
   onVerticalScale: (scale: VerticalScaleMode) => void;
   hasPlanCoords: boolean;
@@ -69,6 +91,10 @@ interface PresetToolbarProps {
   onAxisModeChange: (mode: AxisMode) => void;
   tourPlaying: boolean;
   onTourToggle: () => void;
+  showTerrain: boolean;
+  onToggleTerrain: () => void;
+  showProbes: boolean;
+  onToggleProbes: () => void;
   translucentPipe: boolean;
   onTranslucentPipe: () => void;
   cutaway: boolean;
@@ -85,6 +111,7 @@ interface PresetToolbarProps {
   onPigPlay: () => void;
   pigRate: number;
   onPigRate: () => void;
+  onCapturePng: () => void;
   onReset: () => void;
   reducedMotion: boolean;
 }
@@ -93,6 +120,10 @@ export function PresetToolbar({
   mode,
   preset,
   onPreset,
+  trenchMode,
+  onTrenchMode,
+  scaleMode,
+  onScaleMode,
   verticalScale,
   onVerticalScale,
   hasPlanCoords,
@@ -100,6 +131,10 @@ export function PresetToolbar({
   onAxisModeChange,
   tourPlaying,
   onTourToggle,
+  showTerrain,
+  onToggleTerrain,
+  showProbes,
+  onToggleProbes,
   translucentPipe,
   onTranslucentPipe,
   cutaway,
@@ -116,6 +151,7 @@ export function PresetToolbar({
   onPigPlay,
   pigRate,
   onPigRate,
+  onCapturePng,
   onReset,
   reducedMotion,
 }: PresetToolbarProps) {
@@ -123,13 +159,13 @@ export function PresetToolbar({
   const visiblePresets = PRESETS.filter((item) => !isOverview || !item.detailOnly);
 
   return (
-    <div className="pointer-events-auto flex w-full max-w-full flex-col gap-1 rounded-xl border border-line/70 bg-ink-950/85 p-1.5 shadow-lg backdrop-blur-[2px] sm:w-auto sm:max-w-[calc(100vw-2rem)]">
+    <div className="pointer-events-auto flex w-full max-w-full flex-col gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/90 p-2 text-slate-100 shadow-lg backdrop-blur-sm sm:w-auto sm:max-w-[calc(100vw-2rem)]">
       <div
         role="group"
-        aria-label="Kamera ön ayarları"
+        aria-label="Kamera ve ölçek ön ayarları"
         className="flex flex-wrap items-center gap-1"
       >
-        <span className="hidden px-1 text-[9px] uppercase tracking-[0.16em] text-mist-500 sm:inline">
+        <span className="hidden px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 sm:inline">
           Kamera
         </span>
         {visiblePresets.map((item) => (
@@ -144,18 +180,45 @@ export function PresetToolbar({
             {item.label}
           </button>
         ))}
-        <span className="ml-1 hidden px-1 text-[9px] uppercase tracking-[0.16em] text-mist-500 md:inline">
-          Kot
+
+        <span className="ml-1 hidden px-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 md:inline">
+          Ölçek
         </span>
+        <div role="group" aria-label="Ölçek modu" className="inline-flex gap-0.5">
+          <button
+            type="button"
+            aria-pressed={scaleMode === "schematic"}
+            className={`h-8 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+              scaleMode === "schematic" ? BUTTON_ACTIVE : BUTTON_IDLE
+            }`}
+            onClick={() => onScaleMode("schematic")}
+          >
+            Şematik
+          </button>
+          <button
+            type="button"
+            aria-pressed={scaleMode === "true_1_1"}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+              scaleMode === "true_1_1" ? BUTTON_ACTIVE : BUTTON_IDLE
+            }`}
+            onClick={() => onScaleMode("true_1_1")}
+            title="1:1 Gerçek Ölçek KP Yürüyüşü"
+          >
+            <Ruler size={12} aria-hidden />
+            1:1
+          </button>
+        </div>
+
         <div role="group" aria-label="Dikey kot ölçeği" className="inline-flex gap-0.5">
           {VERTICAL_SCALES.map((item) => (
             <button
               key={item.value}
               type="button"
+              disabled={scaleMode === "true_1_1"}
               aria-label={`Dikey kot abartması: ${item.label}`}
-              aria-pressed={verticalScale === item.value}
-              className={`h-8 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
-                verticalScale === item.value ? BUTTON_ACTIVE : BUTTON_IDLE
+              aria-pressed={scaleMode === "schematic" && verticalScale === item.value}
+              className={`h-8 rounded-lg border px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                scaleMode === "schematic" && verticalScale === item.value ? BUTTON_ACTIVE : BUTTON_IDLE
               }`}
               onClick={() => onVerticalScale(item.value)}
             >
@@ -164,7 +227,43 @@ export function PresetToolbar({
           ))}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1 border-t border-line/50 pt-1">
+
+      <div className="flex flex-wrap items-center gap-1 border-t border-slate-800 pt-1.5">
+        <div role="group" aria-label="Hendek kesit modu" className="inline-flex flex-wrap gap-1">
+          {TRENCH_MODES.map((tm) => (
+            <button
+              key={tm.value}
+              type="button"
+              aria-pressed={trenchMode === tm.value}
+              className={`${BUTTON_BASE} ${trenchMode === tm.value ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+              onClick={() => onTrenchMode(tm.value)}
+            >
+              <Layers size={12} aria-hidden />
+              {tm.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          aria-pressed={showTerrain}
+          className={`${BUTTON_BASE} ${showTerrain ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+          onClick={onToggleTerrain}
+        >
+          <Mountain size={12} aria-hidden />
+          Arazi
+        </button>
+
+        <button
+          type="button"
+          aria-pressed={showProbes}
+          className={`${BUTTON_BASE} ${showProbes ? BUTTON_ACTIVE : BUTTON_IDLE}`}
+          onClick={onToggleProbes}
+        >
+          <Thermometer size={12} aria-hidden />
+          Problar
+        </button>
+
         {!isOverview ? (
           <>
             <button
@@ -199,6 +298,7 @@ export function PresetToolbar({
             </button>
           </>
         ) : null}
+
         {hasLandmarks ? (
           <button
             type="button"
@@ -211,6 +311,7 @@ export function PresetToolbar({
             Geçişler
           </button>
         ) : null}
+
         <button
           type="button"
           aria-label="Sahne etiketlerini aç veya kapat"
@@ -221,6 +322,7 @@ export function PresetToolbar({
           <Tag size={13} aria-hidden />
           Etiket
         </button>
+
         {!isOverview && hasPig ? (
           <>
             <button
@@ -228,11 +330,6 @@ export function PresetToolbar({
               aria-label={pigPlaying ? "Pig animasyonunu duraklat" : "Pig animasyonunu oynat"}
               aria-pressed={pigPlaying}
               disabled={reducedMotion}
-              title={
-                reducedMotion
-                  ? "Hareket azaltma açık; pig sabit konumda gösterilir."
-                  : "Pig'i hat boyunca görsel olarak hareket ettir."
-              }
               className={`${BUTTON_BASE} ${
                 pigPlaying ? BUTTON_ACTIVE : BUTTON_IDLE
               } disabled:cursor-not-allowed disabled:opacity-50`}
@@ -252,6 +349,7 @@ export function PresetToolbar({
             </button>
           </>
         ) : null}
+
         {hasPlanCoords ? (
           <button
             type="button"
@@ -268,16 +366,12 @@ export function PresetToolbar({
             {axisMode === "curved" ? "3B Kurp" : "Düz Eksen"}
           </button>
         ) : null}
+
         <button
           type="button"
           aria-label={tourPlaying ? "Kamera turunu durdur" : "Hat boyunca kamera turunu başlat"}
           aria-pressed={tourPlaying}
           disabled={reducedMotion}
-          title={
-            reducedMotion
-              ? "Hareket azaltma açık; kamera turu devre dışı."
-              : "Boru hattı boyunca otomatik kamera gezisi"
-          }
           className={`${BUTTON_BASE} ${
             tourPlaying ? BUTTON_ACTIVE : BUTTON_IDLE
           } disabled:cursor-not-allowed disabled:opacity-50`}
@@ -286,6 +380,17 @@ export function PresetToolbar({
           <Navigation size={13} aria-hidden />
           {tourPlaying ? "Turu Durdur" : "Tur"}
         </button>
+
+        <button
+          type="button"
+          aria-label="3D sahneyi PNG olarak indir"
+          className={`${BUTTON_BASE} ${BUTTON_IDLE}`}
+          onClick={onCapturePng}
+        >
+          <Camera size={13} aria-hidden />
+          PNG
+        </button>
+
         <button
           type="button"
           aria-label="Sahneyi sıfırla: kamera, kesit ve katmanlar varsayılana döner"
@@ -300,13 +405,138 @@ export function PresetToolbar({
   );
 }
 
+export function SectionFilterBar({
+  sections,
+  activeFilter,
+  onSelectFilter,
+}: {
+  sections: SectionLegendEntry[];
+  activeFilter: string;
+  onSelectFilter: (key: string) => void;
+}) {
+  if (sections.length <= 1) return null;
+  return (
+    <div
+      role="group"
+      aria-label="Bölüm filtresi"
+      className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/90 px-2.5 py-1.5 text-slate-100 shadow-lg"
+    >
+      <button
+        type="button"
+        aria-pressed={activeFilter === "all"}
+        onClick={() => onSelectFilter("all")}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+          activeFilter === "all" ? BUTTON_ACTIVE : BUTTON_IDLE
+        }`}
+      >
+        Tümü ({sections.length})
+      </button>
+      {sections.map((sec) => {
+        const active = activeFilter === sec.key;
+        return (
+          <button
+            key={sec.key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onSelectFilter(active ? "all" : sec.key)}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+              active ? BUTTON_ACTIVE : BUTTON_IDLE
+            }`}
+          >
+            <span
+              className="inline-block h-2.5 w-2.5 rounded-full border border-white/40"
+              style={{ backgroundColor: sec.color }}
+              aria-hidden
+            />
+            <span className="max-w-[140px] truncate">{sec.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function TelemetryHud11({
+  layout,
+  startKpM,
+  walkerDistanceM,
+  onWalkerChange,
+}: {
+  layout: SceneLayout;
+  startKpM: number;
+  walkerDistanceM: number;
+  onWalkerChange: (d: number) => void;
+}) {
+  const elev = layout.elevationAt(walkerDistanceM);
+  const seg = layout.segmentAt(walkerDistanceM);
+  const kpText = formatKp(startKpM + walkerDistanceM);
+
+  return (
+    <div className="telemetry-hud-1-1 pointer-events-auto flex flex-wrap items-center gap-3 rounded-xl px-3.5 py-2 shadow-lg">
+      <span className="rounded-md bg-sky-500/20 px-2 py-0.5 font-mono text-xs font-bold text-sky-300">
+        1:1 Gerçek Ölçek KP Yürüyüşü
+      </span>
+      <label className="flex min-w-[200px] flex-1 items-center gap-2 text-xs">
+        <span className="font-mono font-semibold text-white">KP {kpText}</span>
+        <input
+          type="range"
+          min={0}
+          max={Math.max(10, Math.round(layout.totalLengthM))}
+          step={Math.max(1, Math.round(layout.totalLengthM / 400))}
+          value={Math.round(walkerDistanceM)}
+          onChange={(e) => onWalkerChange(Number(e.target.value))}
+          aria-label="1:1 KP konumu"
+          className="h-1.5 flex-1 accent-sky-400"
+        />
+      </label>
+      <div className="numeric flex flex-wrap items-center gap-3 text-xs text-slate-300">
+        <span>
+          Kot: <strong className="text-white">{numberFormat1.format(elev)} m</strong>
+        </span>
+        <span>
+          Çap: <strong className="text-white">{numberFormat0.format(seg.segment.outside_diameter_mm)}×{numberFormat1.format(seg.segment.wall_thickness_mm)}</strong> mm
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function InspectBadge3D({ info }: { info: InspectedSegmentInfo | null }) {
+  if (!info) return null;
+  const { segment, color } = info;
+  return (
+    <div className="inspect-badge-3d pointer-events-none max-w-[300px] rounded-xl px-3 py-2 text-xs shadow-lg">
+      <div className="flex items-center gap-2">
+        <span
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: color }}
+        />
+        <span className="truncate font-bold text-white">
+          {segment.section_no || segment.label}
+        </span>
+      </div>
+      <div className="numeric mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-300">
+        <span>{formatDistance(segment.start_m)} – {formatDistance(segment.end_m)}</span>
+        <span>{formatPressure(segment.pressure_bar)}</span>
+        <span>%SMYS: {formatUtilization(segment.utilization)}</span>
+      </div>
+    </div>
+  );
+}
+
 interface SceneLegendProps {
   mode: ColorMode;
   onModeChange: (mode: ColorMode) => void;
   ranges: SceneRanges;
+  sectionEntries?: SectionLegendEntry[];
 }
 
-export function SceneLegend({ mode, onModeChange, ranges }: SceneLegendProps) {
+export function SceneLegend({
+  mode,
+  onModeChange,
+  ranges,
+  sectionEntries = [],
+}: SceneLegendProps) {
   const min =
     mode === "pressure"
       ? ranges.pressure.min
@@ -328,62 +558,77 @@ export function SceneLegend({ mode, onModeChange, ranges }: SceneLegendProps) {
         : percentFormat.format(value);
 
   return (
-    <div className="pointer-events-auto w-[272px] max-w-full rounded-xl border border-line/70 bg-ink-950/85 p-2 shadow-lg">
-      <div className="flex items-center justify-between gap-1">
-        <span className="text-[9px] uppercase tracking-[0.16em] text-mist-500">Lejant</span>
+    <div className="pointer-events-auto w-[330px] max-w-full rounded-xl border border-slate-700/80 bg-slate-950/90 p-2.5 text-slate-100 shadow-lg">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Renk Modu</span>
         <div role="group" aria-label="Renk modu" className="flex flex-wrap gap-1">
-          <button
-            type="button"
-            aria-label="Basınca göre renklendir"
-            aria-pressed={mode === "pressure"}
-            className={`rounded px-2 py-1 text-[11px] font-semibold ${
-              mode === "pressure" ? "bg-cyan/15 text-cyan" : "text-mist-400 hover:text-mist-100"
-            }`}
-            onClick={() => onModeChange("pressure")}
-          >
-            Basınç
-          </button>
-          <button
-            type="button"
-            aria-label="Kullanım oranına göre renklendir"
-            aria-pressed={mode === "utilization"}
-            className={`rounded px-2 py-1 text-[11px] font-semibold ${
-              mode === "utilization" ? "bg-cyan/15 text-cyan" : "text-mist-400 hover:text-mist-100"
-            }`}
-            onClick={() => onModeChange("utilization")}
-          >
-            Kullanım
-          </button>
-          <button
-            type="button"
-            aria-label="Et kalınlığına göre renklendir"
-            aria-pressed={mode === "wall_thickness"}
-            className={`rounded px-2 py-1 text-[11px] font-semibold ${
-              mode === "wall_thickness"
-                ? "bg-cyan/15 text-cyan"
-                : "text-mist-400 hover:text-mist-100"
-            }`}
-            onClick={() => onModeChange("wall_thickness")}
-          >
-            Et Kalınlığı
-          </button>
+          {(
+            [
+              { key: "sections", label: "Bölümler", aria: "Bölümlere göre renklendir" },
+              { key: "utilization", label: "%SMYS", aria: "Kullanım oranına göre renklendir" },
+              { key: "pressure", label: "Basınç", aria: "Basınca göre renklendir" },
+              { key: "wall_thickness", label: "Et Kal.", aria: "Et kalınlığına göre renklendir" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              aria-label={item.aria}
+              aria-pressed={mode === item.key}
+              className={`rounded-md px-2 py-0.5 text-xs font-semibold transition-colors ${
+                mode === item.key
+                  ? "bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60"
+                  : "text-slate-400 hover:text-white"
+              }`}
+              onClick={() => onModeChange(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </div>
-      <div
-        className="mt-1.5 h-2 rounded-full border border-black/30"
-        style={{ backgroundImage: legendGradient(mode) }}
-        role="presentation"
-      />
-      <div className="numeric mt-1 flex justify-between text-[9px] text-mist-500">
-        <span>{format(min)}</span>
-        <span>{format(mid)}</span>
-        <span>{format(max)}</span>
-      </div>
-      <p className="mt-1 hidden text-[9px] leading-snug text-mist-500 sm:block">
-        {mode === "wall_thickness"
-          ? "Camgöbeği ince, mor orta, amber kalın et. Veri yoksa gri kalır."
-          : "Yeşil güvenli, amber izleme, kırmızı sınır üstü. Veri yoksa segment gri kalır."}
-      </p>
+
+      {mode === "sections" && sectionEntries.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {sectionEntries.slice(0, 8).map((sec) => (
+            <span
+              key={sec.key}
+              className="inline-flex items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-200"
+            >
+              <span
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: sec.color }}
+              />
+              {sec.label}
+            </span>
+          ))}
+        </div>
+      ) : mode === "utilization" ? (
+        <div className="smys-colorbar mt-2">
+          <div className="smys-bar-track" />
+          <div className="smys-bar-labels numeric">
+            <span>&lt;50%</span>
+            <span>70%</span>
+            <span>85%</span>
+            <span>95%</span>
+            <span>100%</span>
+            <span>&gt;100%</span>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div
+            className="mt-2 h-2.5 rounded-full border border-slate-700"
+            style={{ backgroundImage: legendGradient(mode) }}
+            role="presentation"
+          />
+          <div className="numeric mt-1 flex justify-between text-[10px] text-slate-400">
+            <span>{format(min)}</span>
+            <span>{format(mid)}</span>
+            <span>{format(max)}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -401,18 +646,18 @@ export function SelectionCard({ segment, equipment, onClose, onOpenSession }: Se
   const title = segment?.label ?? equipment?.label ?? "";
 
   return (
-    <div className="pointer-events-auto w-[248px] max-w-full rounded-xl border border-line/80 bg-ink-950/90 p-2.5 shadow-lg">
+    <div className="pointer-events-auto w-[264px] max-w-full rounded-xl border border-slate-700/80 bg-slate-950/92 p-3 text-slate-100 shadow-lg">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-[9px] uppercase tracking-[0.16em] text-mist-500">
+          <p className="text-[10px] uppercase tracking-wider text-slate-400">
             {segment ? "Segment" : equipment ? EQUIPMENT_LABEL[equipment.type] : ""}
           </p>
-          <p className="text-[12px] font-semibold text-mist-100">{title}</p>
+          <p className="text-xs font-bold text-white">{title}</p>
         </div>
         <button
           type="button"
           aria-label="Seçimi kapat"
-          className="-mr-1 -mt-1 grid h-6 w-6 place-items-center rounded text-mist-500 hover:bg-line/50 hover:text-mist-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan"
+          className="-mr-1 -mt-1 grid h-6 w-6 place-items-center rounded text-slate-400 hover:bg-slate-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-500"
           onClick={onClose}
         >
           ×
@@ -420,60 +665,60 @@ export function SelectionCard({ segment, equipment, onClose, onOpenSession }: Se
       </div>
 
       {segment ? (
-        <dl className="numeric mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[10px]">
-          <dt className="text-mist-500">İstasyon</dt>
-          <dd className="text-right text-mist-200">
+        <dl className="numeric mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+          <dt className="text-slate-400">İstasyon</dt>
+          <dd className="text-right text-slate-100">
             {formatDistance(segment.start_m)} – {formatDistance(segment.end_m)}
           </dd>
-          <dt className="text-mist-500">Kot</dt>
-          <dd className="text-right text-mist-200">
+          <dt className="text-slate-400">Kot</dt>
+          <dd className="text-right text-slate-100">
             {numberFormat1.format(segment.start_elevation_m)} →{" "}
             {numberFormat1.format(segment.end_elevation_m)} m
           </dd>
-          <dt className="text-mist-500">Basınç</dt>
-          <dd className="text-right text-mist-200">{formatPressure(segment.pressure_bar)}</dd>
-          <dt className="text-mist-500">Kullanım</dt>
-          <dd className="text-right text-mist-200">{formatUtilization(segment.utilization)}</dd>
+          <dt className="text-slate-400">Basınç</dt>
+          <dd className="text-right text-slate-100">{formatPressure(segment.pressure_bar)}</dd>
+          <dt className="text-slate-400">%SMYS</dt>
+          <dd className="text-right text-slate-100">{formatUtilization(segment.utilization)}</dd>
           {segment.grade ? (
             <>
-              <dt className="text-mist-500">Kalite</dt>
-              <dd className="truncate text-right text-mist-200" title={segment.grade}>
+              <dt className="text-slate-400">Kalite</dt>
+              <dd className="truncate text-right text-slate-100" title={segment.grade}>
                 {segment.grade}
               </dd>
             </>
           ) : null}
           {typeof segment.smys_mpa === "number" && Number.isFinite(segment.smys_mpa) ? (
             <>
-              <dt className="text-mist-500">SMYS</dt>
-              <dd className="text-right text-mist-200">
+              <dt className="text-slate-400">SMYS</dt>
+              <dd className="text-right text-slate-100">
                 {numberFormat1.format(segment.smys_mpa)} MPa
               </dd>
             </>
           ) : null}
-          <dt className="col-span-2 mt-1 text-mist-500">{formatDiameter(segment)}</dt>
+          <dt className="col-span-2 mt-1 text-slate-400">{formatDiameter(segment)}</dt>
         </dl>
       ) : null}
 
       {equipment ? (
-        <dl className="numeric mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[10px]">
-          <dt className="text-mist-500">İstasyon</dt>
-          <dd className="text-right text-mist-200">{formatDistance(equipment.distance_m)}</dd>
-          <dt className="text-mist-500">Kot</dt>
-          <dd className="text-right text-mist-200">
+        <dl className="numeric mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+          <dt className="text-slate-400">İstasyon</dt>
+          <dd className="text-right text-slate-100">{formatDistance(equipment.distance_m)}</dd>
+          <dt className="text-slate-400">Kot</dt>
+          <dd className="text-right text-slate-100">
             {numberFormat1.format(equipment.elevation_m)} m
           </dd>
         </dl>
       ) : null}
 
-      <p className="mt-2 flex items-center gap-1.5 border-t border-line/50 pt-1.5 text-[10px] text-mist-400">
-        <span className={`inline-block h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+      <p className="mt-2 flex items-center gap-1.5 border-t border-slate-800 pt-1.5 text-[11px] text-slate-300">
+        <span className={`inline-block h-2 w-2 rounded-full ${meta.dot}`} />
         {meta.label}
       </p>
       {segment?.session_id && onOpenSession ? (
         <button
           type="button"
           onClick={() => onOpenSession(segment.session_id!)}
-          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan/50 bg-cyan/15 px-2.5 py-1.5 text-[11px] font-semibold text-cyan transition-colors hover:bg-cyan/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan"
+          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-400/60 bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/30"
         >
           Bu Test Bölümünü Aç
         </button>
@@ -491,56 +736,56 @@ interface SceneDataTableProps {
 
 export function SceneDataTable({ id, scene, mode, ranges }: SceneDataTableProps) {
   return (
-    <div className="border-t border-line/70 bg-ink-950/95">
-      <div className="max-h-[220px] overflow-auto">
-        <table id={id} tabIndex={-1} className="w-full min-w-[760px] border-collapse text-left text-[11px]">
-          <caption className="px-3 py-2 text-left text-[10px] uppercase tracking-[0.16em] text-mist-500">
+    <div className="border-t border-[var(--border)] bg-[var(--surface)]">
+      <div className="max-h-[260px] overflow-auto">
+        <table id={id} tabIndex={-1} className="w-full min-w-[760px] border-collapse text-left text-xs">
+          <caption className="px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             Saha verisi (3D sahnenin erişilebilir alternatifi)
           </caption>
-          <thead className="sticky top-0 bg-ink-900 text-[10px] uppercase tracking-wide text-mist-500">
+          <thead className="sticky top-0 bg-[var(--surface-2)] text-[11px] uppercase tracking-wide text-[var(--text-muted)]">
             <tr>
-              <th scope="col" className="px-3 py-1.5 font-medium">Segment</th>
-              <th scope="col" className="px-3 py-1.5 font-medium">İstasyon</th>
-              <th scope="col" className="px-3 py-1.5 font-medium">Kot (m)</th>
-              <th scope="col" className="px-3 py-1.5 font-medium">OD / WT (mm)</th>
-              <th scope="col" className="px-3 py-1.5 text-right font-medium">Basınç</th>
-              <th scope="col" className="px-3 py-1.5 text-right font-medium">Kullanım</th>
-              <th scope="col" className="px-3 py-1.5 font-medium">Durum</th>
+              <th scope="col" className="px-3 py-2 font-semibold">Segment</th>
+              <th scope="col" className="px-3 py-2 font-semibold">İstasyon</th>
+              <th scope="col" className="px-3 py-2 font-semibold">Kot (m)</th>
+              <th scope="col" className="px-3 py-2 font-semibold">OD / WT (mm)</th>
+              <th scope="col" className="px-3 py-2 text-right font-semibold">Basınç</th>
+              <th scope="col" className="px-3 py-2 text-right font-semibold">%SMYS</th>
+              <th scope="col" className="px-3 py-2 font-semibold">Durum</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-line/40 text-mist-200">
-            {scene.segments.map((segment) => {
+          <tbody className="divide-y divide-[var(--border)] text-[var(--text)]">
+            {scene.segments.map((segment, idx) => {
               const meta = statusMeta(segment.status);
-              const swatch = colorForSegment(segment, mode, ranges).getStyle();
+              const swatch = colorForSegment(segment, mode, ranges, idx).getStyle();
               return (
-                <tr key={segment.id} className="hover:bg-line/20">
-                  <th scope="row" className="px-3 py-1.5 font-medium text-mist-200">
+                <tr key={segment.id} className="hover:bg-[var(--surface-2)]">
+                  <th scope="row" className="px-3 py-2 font-medium">
                     <span
-                      className="mr-1.5 inline-block h-2 w-2 rounded-sm align-middle"
+                      className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm align-middle"
                       style={{ backgroundColor: swatch }}
                     />
                     {segment.label}
                   </th>
-                  <td className="numeric px-3 py-1.5">
+                  <td className="numeric px-3 py-2">
                     {formatDistance(segment.start_m)} – {formatDistance(segment.end_m)}
                   </td>
-                  <td className="numeric px-3 py-1.5">
+                  <td className="numeric px-3 py-2">
                     {numberFormat1.format(segment.start_elevation_m)} →{" "}
                     {numberFormat1.format(segment.end_elevation_m)}
                   </td>
-                  <td className="numeric px-3 py-1.5">
+                  <td className="numeric px-3 py-2">
                     {numberFormat1.format(segment.outside_diameter_mm)} /{" "}
                     {numberFormat1.format(segment.wall_thickness_mm)}
                   </td>
-                  <td className="numeric px-3 py-1.5 text-right">
+                  <td className="numeric px-3 py-2 text-right">
                     {formatPressure(segment.pressure_bar)}
                   </td>
-                  <td className="numeric px-3 py-1.5 text-right">
+                  <td className="numeric px-3 py-2 text-right">
                     {formatUtilization(segment.utilization)}
                   </td>
-                  <td className="px-3 py-1.5">
+                  <td className="px-3 py-2">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className={`inline-block h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+                      <span className={`inline-block h-2 w-2 rounded-full ${meta.dot}`} />
                       {meta.label}
                     </span>
                   </td>
@@ -551,24 +796,20 @@ export function SceneDataTable({ id, scene, mode, ranges }: SceneDataTableProps)
         </table>
       </div>
       {scene.equipment.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/40 px-3 py-2 text-[10px] text-mist-500">
-          <span className="uppercase tracking-[0.16em]">Ekipman</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--text-muted)]">
+          <span className="font-semibold uppercase tracking-wider">Ekipman:</span>
           {scene.equipment.map((item) => (
             <span key={item.id} className="inline-flex items-center gap-1">
               <span
-                className="inline-block h-1.5 w-1.5 rounded-full"
+                className="inline-block h-2 w-2 rounded-full"
                 style={{ backgroundColor: statusMeta(item.status).color }}
               />
               {item.label}
-              <span className="numeric text-mist-500">· {formatDistance(item.distance_m)}</span>
+              <span className="numeric text-[var(--text-faint)]">· {formatDistance(item.distance_m)}</span>
             </span>
           ))}
         </div>
       ) : null}
-      <p className="border-t border-line/40 px-3 py-1.5 text-[9px] text-mist-500">
-        Toplam hat {formatDistance(scene.segments[scene.segments.length - 1]?.end_m ?? 0)} ·{" "}
-        {numberFormat0.format(scene.segments.length)} segment · ölçek dikey olarak abartılıdır.
-      </p>
     </div>
   );
 }

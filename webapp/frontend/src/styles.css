@@ -279,14 +279,14 @@ pre {
   gap: 9px;
   min-height: 44px;
   padding: 10px 18px;
-  border-radius: 11px;
+  border-radius: 12px;
   border: 1.5px solid var(--border-strong);
   background: var(--surface-raised);
   color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 700;
   line-height: 1;
-  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.24);
   transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
   white-space: nowrap;
 }
@@ -344,20 +344,20 @@ pre {
 }
 
 .btn-sm {
-  min-height: 36px;
-  padding: 7px 13px;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 9px;
+  min-height: 38px;
+  padding: 7px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border-radius: 10px;
   gap: 7px;
 }
 
 /* Ana hesaplama / sonraki adım düğmeleri: yüksek görünürlük. */
 .btn-lg {
   min-height: 50px;
-  padding: 12px 22px;
-  font-size: 15px;
-  font-weight: 700;
+  padding: 12px 24px;
+  font-size: 15.5px;
+  font-weight: 800;
   border-radius: 13px;
   gap: 10px;
   letter-spacing: 0.005em;
@@ -632,13 +632,13 @@ pre {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 11px 13px;
-  border-radius: 10px;
+  padding: 11px 14px;
+  border-radius: 11px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 14.5px;
+  font-weight: 700;
   letter-spacing: -0.005em;
   text-align: left;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -1672,4 +1672,134 @@ input:not([type="checkbox"]):not([type="radio"]):not(.visually-hidden) {
       opacity: 0.55;
     }
   }
+}
+
+/* ---------- Resizable Form Tables & Hydrostatik 3D Chrome ---------- */
+
+.table-density-compact table.data th,
+.table-density-compact table.data td {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.table-density-compact table.data input {
+  height: 28px;
+  font-size: 12px;
+}
+
+.table-density-standard table.data th,
+.table-density-standard table.data td {
+  padding: 8px 11px;
+  font-size: 13px;
+}
+.table-density-standard table.data input {
+  height: 33px;
+  font-size: 13px;
+}
+
+.table-density-comfort table.data th,
+.table-density-comfort table.data td {
+  padding: 11px 14px;
+  font-size: 14px;
+}
+.table-density-comfort table.data input {
+  height: 39px;
+  font-size: 14px;
+}
+
+.resize-handle-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 24px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.resize-handle-bar:hover,
+.resize-handle-bar.is-dragging {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.viewport-3d-wrap-hydro {
+  position: relative;
+  border-radius: 16px;
+  border: 1.5px solid var(--border-strong);
+  overflow: hidden;
+}
+
+.focus-banner-3d {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--primary) 38%, var(--border));
+  background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
+  font-size: 13px;
+  color: var(--text);
+}
+
+.telemetry-hud-1-1 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: #111827;
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.telemetry-hud-1-1 strong {
+  color: #38bdf8;
+}
+
+.smys-colorbar {
+  width: 100%;
+  color: #f8fafc;
+  font-size: 11.5px;
+}
+
+.smys-bar-track,
+.smys-colorbar-bar {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(90deg, #2563eb 0%, #06b6d4 28%, #16a34a 52%, #eab308 75%, #ef4444 90%, #d946ef 100%);
+}
+
+.smys-bar-labels,
+.smys-colorbar-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: #cbd5e1;
+  margin-top: 4px;
+}
+
+.inspect-badge-3d {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+  font-size: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }

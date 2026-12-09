@@ -1148,6 +1148,7 @@ export function useSaveSession() {
       );
       void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["session"] });
+      void queryClient.invalidateQueries({ queryKey: ["session-forms"] });
       void queryClient.invalidateQueries({ queryKey: ["project-scene"] });
     },
     onError: (error, arg) => {
@@ -1188,6 +1189,73 @@ export function useSaveSession() {
         return;
       }
       store.pushToast("error", "Oturum kaydedilemedi", error.message);
+    },
+  });
+}
+
+/**
+ * Quietly persists current store inputs (e.g. water_backend, modes, A/B coefficients)
+ * to the active session and refreshes ["session-forms", id] so Form 020 / 022
+ * "Program Hesabı" and findings stay immediately synchronized without toast spam.
+ */
+export function useSyncSessionInputs() {
+  const queryClient = useQueryClient();
+  return useMutation<{ session?: Session; snapshot: InFlightSessionSnapshot }, Error, void>({
+    mutationFn: async () => {
+      const state = useAppStore.getState();
+      const snapshot = captureSessionSnapshot();
+      if (
+        state.backend !== "online" ||
+        state.sessionApiReady === false ||
+        !snapshot.sessionId
+      ) {
+        return { snapshot };
+      }
+      const payload = {
+        name: snapshot.name,
+        status: snapshot.status,
+        project_id: snapshot.projectId,
+        inputs: toApiInputs(snapshot.rawInputs),
+      };
+      try {
+        const updated = await api.updateSession(snapshot.sessionId, payload, snapshot.revision);
+        return { session: updated, snapshot };
+      } catch (err) {
+        const conflict = extractRevisionConflict(err);
+        if (conflict && typeof conflict.currentRevision === "number") {
+          const latestSnapshot = captureSessionSnapshot();
+          const retried = await api.updateSession(
+            snapshot.sessionId,
+            {
+              name: latestSnapshot.name,
+              status: latestSnapshot.status,
+              project_id: latestSnapshot.projectId,
+              inputs: toApiInputs(latestSnapshot.rawInputs),
+            },
+            conflict.currentRevision,
+          );
+          return { session: retried, snapshot: latestSnapshot };
+        }
+        throw err;
+      }
+    },
+    onSuccess: ({ session, snapshot }) => {
+      if (!session) return;
+      const store = useAppStore.getState();
+      if (store.sessionId === session.id) {
+        const unchanged = JSON.stringify(store.inputs) === snapshot.serializedInputs;
+        store.setSessionMeta({
+          id: session.id,
+          name: store.sessionName,
+          revision: session.revision,
+          status: session.status,
+        });
+        if (unchanged) {
+          store.markSaved(session.revision);
+        }
+        queryClient.setQueryData(["session", session.id], session);
+      }
+      void queryClient.invalidateQueries({ queryKey: ["session-forms", session.id] });
     },
   });
 }

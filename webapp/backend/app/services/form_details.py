@@ -306,6 +306,41 @@ def _parse_hhmm_to_min(time_str: str) -> float | None:
     return hh * 60.0 + mm + ss / 60.0
 
 
+_HEAD_KP_RE = re.compile(
+    r"^\s*(?:kp\s*)?(\d+)\s*\+\s*(\d{1,3}(?:[.,]\d+)?)\s*(?:k?m)?\s*$",
+    re.IGNORECASE,
+)
+_HEAD_RAW_METERS_RE = re.compile(
+    r"^\s*(\d{4,7}(?:[.,]\d+)?)\s*(?:k?m)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_head_location(raw: str) -> str:
+    """Normalize KP values in head_1_location / head_2_location while preserving non-KP tags."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    kp_m = _HEAD_KP_RE.fullmatch(cleaned)
+    if kp_m:
+        km_part = kp_m.group(1)
+        m_part = kp_m.group(2).replace(",", ".")
+        if "." not in m_part:
+            return f"{int(km_part)}+{int(m_part):03d}"
+        return f"{int(km_part)}+{m_part}"
+    num_m = _HEAD_RAW_METERS_RE.fullmatch(cleaned)
+    if num_m:
+        try:
+            meters = float(num_m.group(1).replace(",", "."))
+        except ValueError:
+            return cleaned
+        if 1000.0 <= meters < 1e9:
+            rounded = int(round(meters))
+            km, rem = divmod(rounded, 1000)
+            return f"{km}+{rem:03d}"
+    return cleaned
+
+
 def extract_common_header_extras(text: str) -> dict[str, Any]:
     """Extract common header metadata, notes, and signature status from one form's text."""
     header: dict[str, Any] = {}
@@ -314,16 +349,16 @@ def extract_common_header_extras(text: str) -> dict[str, Any]:
         header["head_1_no"] = h1_no
     h1_loc = _extract_label_text(text, (r"1\s*\.?\s*baslik\s*yeri", r"atma\s*basligi"))
     if h1_loc:
-        header["head_1_location"] = h1_loc
+        header["head_1_location"] = _normalize_head_location(h1_loc)
     h2_no = _extract_label_text(text, (r"2\s*\.?\s*baslik\s*no",))
     if h2_no:
         header["head_2_no"] = h2_no
     h2_loc = _extract_label_text(text, (r"2\s*\.?\s*baslik\s*yeri", r"alma\s*basligi"))
     if h2_loc:
-        header["head_2_location"] = h2_loc
+        header["head_2_location"] = _normalize_head_location(h2_loc)
     cabin = _extract_label_text(text, (r"test\s*kabininin?\s*yeri", r"kabin\s*yeri"))
     if cabin:
-        header["cabin_location"] = cabin
+        header["cabin_location"] = _normalize_head_location(cabin)
     contractor = _extract_label_text(
         text, (r"yuklenici\s*(?:firma)?(?:\s*adi)?", r"muteahhit\s*(?:firma)?(?:\s*adi)?")
     )
@@ -1624,17 +1659,26 @@ def reconcile_form_extracted_data(form_code: str, raw_data: dict[str, Any]) -> d
             pr_temps = [v for r in rows if (v := _finite(r.get("water_temp_c"))) is not None]
             raw_prev_pr = data.get("pressurization")
             prev_pr: dict[str, Any] = raw_prev_pr if isinstance(raw_prev_pr, dict) else {}
+            step_sum_v = round(sum(step_vs), 5) if step_vs else None
+            max_cum_v = round(max(tot_vs), 5) if tot_vs else None
+            total_added_v = (
+                step_sum_v
+                if step_sum_v is not None and (max_cum_v is None or step_sum_v > max_cum_v + 1e-4)
+                else (
+                    max_cum_v
+                    if max_cum_v is not None
+                    else (
+                        step_sum_v
+                        if step_sum_v is not None
+                        else prev_pr.get("total_added_water_m3")
+                    )
+                )
+            )
             data["pressurization"] = {
                 **prev_pr,
                 "p_min_bar": min(ps) if ps else prev_pr.get("p_min_bar"),
                 "p_max_bar": max(ps) if ps else prev_pr.get("p_max_bar"),
-                "total_added_water_m3": (
-                    round(max(tot_vs), 4)
-                    if tot_vs
-                    else (
-                        round(sum(step_vs), 4) if step_vs else prev_pr.get("total_added_water_m3")
-                    )
-                ),
+                "total_added_water_m3": total_added_v,
                 "temp_c": round(statistics.median(pr_temps), 2)
                 if pr_temps
                 else prev_pr.get("temp_c"),
@@ -1874,6 +1918,8 @@ def evaluate_all_form_findings(
             st,
             str(det.get("message") or "Kontrol bekleniyor."),
             f"4-NGTL 0-GN-P-002-5007 R4 · Md. {det.get('ref') or '-'}",
+            expected=str(det.get("expected") or ""),
+            actual=str(det.get("actual") or ""),
         )
 
     for form_code, entry in forms_by_code.items():
@@ -2008,6 +2054,7 @@ def evaluate_all_form_findings(
             )
 
         elif form_code in {"strength", "pressurization"}:
+            str_calc = calculations.get("strength") or {}
             items.append(
                 _from_check(
                     "pressurization_volume", "st_pv", "Basınçlandırma P-V & %0,2 İlave Su Kontrolü"
@@ -2017,13 +2064,53 @@ def evaluate_all_form_findings(
                 _from_check("two_hour_hold", "st_hold", "2 Saat Bekleme & 15 Dakikalık Okumalar")
             )
             if prof_calc.get("passed") is not None and form_code == "strength":
+                p_obs_max = _finite(str_calc.get("p_max_obs_bar"))
+                p_req_min = _finite(prof_calc.get("min_required_pressure_bar"))
+                p_req_max = _finite(prof_calc.get("max_allowed_pressure_bar"))
+                p_100 = _finite(prof_calc.get("pressure_at_100_smys_bar"))
+                win_ok = bool(prof_calc["passed"])
+                obs_note = ""
+                if p_obs_max is not None and p_req_min is not None and p_req_max is not None:
+                    if p_obs_max < p_req_min - 0.05:
+                        win_ok = False
+                        obs_note = f" Form 019 maksimum basıncı ({p_obs_max:.2f} bar) gereken Pmin ({p_req_min:.2f} bar) altında."
+                    elif p_100 is not None and p_obs_max > p_100 + 0.05:
+                        win_ok = False
+                        obs_note = f" Form 019 maksimum basıncı ({p_obs_max:.2f} bar) %100 SMYS ({p_100:.2f} bar) üzerinde."
+                    else:
+                        obs_note = f" Form 019 gözlenen maks. basınç = {p_obs_max:.2f} bar."
                 items.append(
                     _mk_finding(
                         "st_window",
                         "Mukavemet Test Basıncı Penceresi",
-                        "passed" if prof_calc["passed"] else "failed",
-                        str(prof_calc.get("summary") or ""),
+                        "passed" if win_ok else "failed",
+                        f"{prof_calc.get('summary') or ''}{obs_note}".strip(),
                         "4-NGTL Md. 14.1",
+                        expected=(
+                            f"{p_req_min:.2f} – {p_req_max:.2f} bar"
+                            if p_req_min is not None and p_req_max is not None
+                            else ""
+                        ),
+                        actual=f"{p_obs_max:.2f} bar" if p_obs_max is not None else "",
+                    )
+                )
+            st_vp = _finite(str_calc.get("vp_m3"))
+            st_vpa = _finite(str_calc.get("vpa_m3"))
+            st_air_exc = _finite(str_calc.get("air_excess_pct"))
+            if st_vp is not None and st_vpa is not None and st_air_exc is not None:
+                ok_st_air = st_air_exc <= 6.0 + 1e-6
+                items.append(
+                    _mk_finding(
+                        "st_air_check",
+                        "Mukavemet Formu Hava İçeriği Çapraz Kontrolü ((VpA/Vp) − 1)",
+                        "passed" if ok_st_air else "failed",
+                        (
+                            f"Hesap: ({st_vpa:.5f} / {st_vp:.5f}) − 1 = %{st_air_exc:.2f} "
+                            f"({'≤ %6,00 uygun' if ok_st_air else '> %6,00 limit aşımı'})."
+                        ),
+                        "4-NGTL Md. 13 / BOT-FRM-019",
+                        expected="≤ %6,00",
+                        actual=f"%{st_air_exc:.2f}",
                     )
                 )
 
@@ -2075,14 +2162,15 @@ def evaluate_all_form_findings(
                 and calc_a > 0
             ):
                 a_dev = abs(rep_a - calc_a) / calc_a * 100.0
+                backend_lbl = str(air_calc.get("water_backend_label") or "IAPWS-95 EOS")
                 items.append(
                     _mk_finding(
                         "air_a_match",
                         "Rapordaki A Katsayısı ile Program Hesabı Karşılaştırması",
                         "passed" if a_dev <= 2.0 else "warning",
-                        f"Raporda A={rep_a:.3f}, program hesabı A={calc_a:.3f} ×10⁻⁶/bar (sapma %{a_dev:.2f}).",
+                        f"Raporda A={rep_a:.3f}, program hesabı ({backend_lbl}) A={calc_a:.3f} ×10⁻⁶/bar (sapma %{a_dev:.2f}).",
                         "BOT-FRM-020 Çapraz Kontrol",
-                        expected=f"{calc_a:.3f}",
+                        expected=f"{calc_a:.3f} ({backend_lbl})",
                         actual=f"{rep_a:.3f}",
                     )
                 )
@@ -2191,14 +2279,15 @@ def evaluate_all_form_findings(
                 and calc_a > 0
             ):
                 a_dev = abs(rep_a - calc_a) / calc_a * 100.0
+                pr_backend_lbl = str(pres_calc.get("water_backend_label") or "IAPWS-95 EOS")
                 items.append(
                     _mk_finding(
                         "pa_a_match",
                         "Rapordaki A Katsayısı ile Program Hesabı Karşılaştırması",
                         "passed" if a_dev <= 2.0 else "warning",
-                        f"Raporda A={rep_a:.3f}, program hesabı A={calc_a:.3f} ×10⁻⁶/bar (sapma %{a_dev:.2f}).",
+                        f"Raporda A={rep_a:.3f}, program hesabı ({pr_backend_lbl}) A={calc_a:.3f} ×10⁻⁶/bar (sapma %{a_dev:.2f}).",
                         "BOT-FRM-022 Çapraz Kontrol",
-                        expected=f"{calc_a:.3f}",
+                        expected=f"{calc_a:.3f} ({pr_backend_lbl})",
                         actual=f"{rep_a:.3f}",
                     )
                 )

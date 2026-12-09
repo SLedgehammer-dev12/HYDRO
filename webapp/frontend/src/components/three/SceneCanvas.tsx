@@ -8,7 +8,7 @@ import { PerspectiveCamera } from "@react-three/drei";
 import * as THREE from "three";
 import type { SceneData } from "../../lib/scene";
 import SceneEnvironment from "./SceneEnvironment";
-import PipeNetwork from "./PipeNetwork";
+import PipeNetwork, { type InspectedSegmentInfo } from "./PipeNetwork";
 import SceneEquipment from "./SceneEquipment";
 import PipelinePig, {
   FlowParticles,
@@ -16,6 +16,7 @@ import PipelinePig, {
   type PigTelemetry,
 } from "./PigAndFlow";
 import SceneCamera, { type CameraRequest } from "./SceneCamera";
+import type { TrenchMode } from "./terrain3d";
 import type {
   ColorMode,
   LayoutEquipment,
@@ -27,6 +28,10 @@ interface SceneCanvasProps {
   scene: SceneData;
   layout: SceneLayout;
   mode?: SceneViewMode;
+  trenchMode: TrenchMode;
+  showTerrain: boolean;
+  showProbes: boolean;
+  activeSectionFilter: string;
   translucentPipe?: boolean;
   showLandmarks: boolean;
   clipPlane: THREE.Plane;
@@ -35,6 +40,8 @@ interface SceneCanvasProps {
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   onSelectSection?: (sessionId: string) => void;
+  onHoverInspect?: (info: InspectedSegmentInfo | null) => void;
+  onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   showLabels: boolean;
   showFlow: boolean;
   cutaway: boolean;
@@ -83,6 +90,10 @@ export default function SceneCanvas({
   scene,
   layout,
   mode = "detail",
+  trenchMode,
+  showTerrain,
+  showProbes,
+  activeSectionFilter,
   translucentPipe = false,
   showLandmarks,
   clipPlane,
@@ -91,6 +102,8 @@ export default function SceneCanvas({
   selectedId,
   onSelect,
   onSelectSection,
+  onHoverInspect,
+  onCanvasReady,
   showLabels,
   showFlow,
   cutaway,
@@ -117,6 +130,7 @@ export default function SceneCanvas({
       antialias: !compact,
       alpha: false,
       stencil: false,
+      preserveDrawingBuffer: true,
       powerPreference: "high-performance" as const,
     }),
     [compact],
@@ -135,7 +149,8 @@ export default function SceneCanvas({
         onPointerMissed={() => onSelect(null)}
         onCreated={({ gl: renderer }) => {
           renderer.localClippingEnabled = true;
-          renderer.toneMappingExposure = 1.05;
+          renderer.toneMappingExposure = 1.02;
+          onCanvasReady?.(renderer.domElement);
         }}
       >
         <PerspectiveCamera
@@ -145,11 +160,13 @@ export default function SceneCanvas({
           far={layout.span * 9}
           position={[overview.x, overview.y, overview.z]}
         />
-        <color attach="background" args={["#070b14"]} />
-        <fog attach="fog" args={["#070b14", layout.span * 1.15, layout.span * 3.4]} />
+        <color attach="background" args={["#dbeafe"]} />
+        <fog attach="fog" args={["#dbeafe", layout.span * 1.45, layout.span * 4.2]} />
 
         <SceneEnvironment
           layout={layout}
+          trenchMode={trenchMode}
+          showTerrain={showTerrain}
           showLabels={showLabels}
           showLandmarks={showLandmarks}
           highQuality={!compact}
@@ -162,10 +179,13 @@ export default function SceneCanvas({
           translucentPipe={translucentPipe}
           clipPlanes={clipPlanes}
           colorMode={colorMode}
+          activeSectionFilter={activeSectionFilter}
           selectedId={selectedId}
           onSelect={onSelect}
           onSelectSection={onSelectSection}
+          onHoverInspect={onHoverInspect}
           showLabels={showLabels}
+          showProbes={showProbes}
         />
 
         {mode === "detail" ? (
