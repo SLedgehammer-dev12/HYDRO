@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.10.5 - 2026-12-10
+
+### Fixed
+
+- **Çift Formlu (`strength` + `pressurization`) Basınçlandırma Ayrımı & Ölçüm Noktası Penceresi (`dossier.py`, `form_details.py`, `MonitoringFormEditor.tsx`)**:
+  - `pressurization` formu bulunduğunda Madde 14.2 (`%95 → %100`) kontrolü ve `v_added_m3` / kademe / P-V dökümü yalnızca `pressurization` formundan hesaplanır (`strength` ön kademe formu ile toplanmaz).
+  - `st_window` (*Basınçlandırma Test Basıncı Penceresi*), `st_pv` ve `st_hold` bulguları `pressurization` formuna taşındı ve ölçüm noktasındaki minimum gereken basıncı (`p_min_bar`) kontrol edecek şekilde güncellendi; `strength` formunda ön kademe bilgi kartı (`st_prestage_info`) ve `Vp/VpA` kontrolü korundu.
+  - `MonitoringFormEditor.tsx` içinde `strength` ön kademesi için sahte `"Sapma Aşıldı"` / `"Kontrol"` uyarıları kaldırılıp `"Ön Kademe"` rozeti ve Madde 14.2 `%95 → %100` kırılımı eklendi.
+- **`Basınç Pompası Yeri` Eşleştirmesi & Hizan Raporları (`dossier.py`, `form_details.py`)**:
+  - `Basınç Pompası Yeri` sayısal başlık KP/istasyonu veya başlık numarası üzerinden çözümlenerek bitiş noktasından basılan kesitlerde `END_PUMP_LOCATION` doğru seçilir.
+  - Hizan `.xls` `BASINÇLANDIRMA` 6 sütunlu satırlarında kümülatif su hacminin `nums[3]` yerine sıcaklık sütunundan (`13.0`) okunması hatası giderildi.
+  - Hizan 1, 3–9 `DENGELEME` raporlarındaki 2 problu 8 sütunlu satırlarda `Avg. Toprak` / `Avg. Boru` değerleri doğrudan okunur; eksikse aynı zaman damgalı boru prob ortalaması fallback olarak kullanılır.
+
 ## 2.10.4 - 2026-12-10
 
 ### Fixed

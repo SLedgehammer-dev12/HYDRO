@@ -1,7 +1,13 @@
-# Neler Yeni — HYDRO v2.10.4 (What's New)
+# Neler Yeni — HYDRO v2.10.5 (What's New)
 
-**Sürüm:** `v2.10.4` (`hidrostatik-test-v2.10.4`)  
+**Sürüm:** `v2.10.5` (`hidrostatik-test-v2.10.5`)  
 **Tarih:** 2026-12-10
+
+---
+
+### v2.10.5 Öne Çıkanlar
+- **Çift Formlu Basınçlandırma & Ölçüm Noktası Kontrolü:** Hem Mukavemet (`019`) hem Basınçlandırma formu bulunan dosyalarda Madde 14.2 `%95 → %100` kontrolü, `v_added_m3` ve ölçüm noktası minimum basınç penceresi yalnızca Basınçlandırma formunda değerlendiriliyor; ön kademedeki sahte alarmlar kaldırıldı.
+- **Hizan & Didim Saha Raporu Uyumluluğu:** Bitiş noktasından pompa basılan kesitlerde `Basınç Pompası Yeri` otomatik algılanıyor; 6 sütunlu basınçlandırma satırları ve 2 problu `Avg. Boru` / aynı zaman prob ortalaması fallback'i ile termal dengeleme kontrolleri doğru çalışıyor.
 
 ---
 
