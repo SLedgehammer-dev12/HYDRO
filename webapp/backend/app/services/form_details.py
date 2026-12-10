@@ -894,27 +894,37 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
         else:
             nums = [float(n) for n in (ent.get("nums") or [])]
             # BOTAŞ 018/021 standard column order:
-            # Basınç, Çevre T, Toprak1, Boru1, Toprak2, Boru2, Toprak3, Boru3, Toprak4, Boru4, Avg.Toprak, Avg.Boru
+            # Basınç, Çevre T, Toprak1, Boru1, [Toprak2..4, Boru2..4], Avg.Toprak, Avg.Boru
             avg_soil: float | None = None
             avg_pipe: float | None = None
-            if len(nums) >= 12:
+            has_trailing_avg = False
+            if len(nums) >= 6 and len(nums) % 2 == 0:
+                probe_soils = [nums[i] for i in range(2, len(nums) - 2, 2)]
+                probe_pipes = [nums[i] for i in range(3, len(nums) - 2, 2)]
+                has_trailing_avg = len(nums) >= 12 or (
+                    bool(probe_soils)
+                    and bool(probe_pipes)
+                    and abs(nums[-2] - sum(probe_soils) / len(probe_soils)) <= 0.35
+                    and abs(nums[-1] - sum(probe_pipes) / len(probe_pipes)) <= 0.35
+                )
+            if has_trailing_avg:
                 if not (abs(nums[-2]) < 1e-6 and abs(nums[-1]) < 1e-6):
                     avg_soil, avg_pipe = nums[-2], nums[-1]
-            elif len(nums) == 6:
-                if not (abs(nums[4]) < 1e-6 and abs(nums[5]) < 1e-6):
-                    avg_soil, avg_pipe = nums[4], nums[5]
+                probe_slice = nums[2:-2]
+            else:
+                probe_slice = nums[2:]
             row = {
                 "time_str": str(ent.get("time_str") or ""),
                 "pressure_bar": _normalize_monitoring_pressure(nums[0] if len(nums) >= 1 else None),
                 "ambient_temp_c": nums[1] if len(nums) >= 2 else None,
-                "soil_1_c": nums[2] if len(nums) >= 3 else None,
-                "pipe_1_c": nums[3] if len(nums) >= 4 else None,
-                "soil_2_c": nums[4] if len(nums) >= 5 and len(nums) != 6 else None,
-                "pipe_2_c": nums[5] if len(nums) >= 6 and len(nums) != 6 else None,
-                "soil_3_c": nums[6] if len(nums) >= 7 else None,
-                "pipe_3_c": nums[7] if len(nums) >= 8 else None,
-                "soil_4_c": nums[8] if len(nums) >= 9 else None,
-                "pipe_4_c": nums[9] if len(nums) >= 10 else None,
+                "soil_1_c": probe_slice[0] if len(probe_slice) >= 1 else None,
+                "pipe_1_c": probe_slice[1] if len(probe_slice) >= 2 else None,
+                "soil_2_c": probe_slice[2] if len(probe_slice) >= 3 else None,
+                "pipe_2_c": probe_slice[3] if len(probe_slice) >= 4 else None,
+                "soil_3_c": probe_slice[4] if len(probe_slice) >= 5 else None,
+                "pipe_3_c": probe_slice[5] if len(probe_slice) >= 6 else None,
+                "soil_4_c": probe_slice[6] if len(probe_slice) >= 7 else None,
+                "pipe_4_c": probe_slice[7] if len(probe_slice) >= 8 else None,
                 "avg_soil_c": avg_soil,
                 "avg_pipe_c": avg_pipe,
                 "note": str(ent.get("notes") or ""),
@@ -923,9 +933,11 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
         pipe_vals = [
             float(row[k])
             for k in ("pipe_1_c", "pipe_2_c", "pipe_3_c", "pipe_4_c")
-            if row[k] is not None
+            if row[k] is not None and abs(float(row[k])) > 1e-6
         ]
-        if len(pipe_vals) >= 2 and row["avg_pipe_c"] is not None:
+        if row["avg_pipe_c"] is None and pipe_vals:
+            row["avg_pipe_c"] = round(sum(pipe_vals) / len(pipe_vals), 3)
+        elif len(pipe_vals) >= 2 and row["avg_pipe_c"] is not None:
             pipe_mean = sum(pipe_vals) / len(pipe_vals)
             if abs(float(row["avg_pipe_c"]) - pipe_mean) > 5.0:
                 row["avg_pipe_c"] = round(pipe_mean, 3)
@@ -933,9 +945,11 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
         soil_vals = [
             float(row[k])
             for k in ("soil_1_c", "soil_2_c", "soil_3_c", "soil_4_c")
-            if row[k] is not None
+            if row[k] is not None and abs(float(row[k])) > 1e-6
         ]
-        if len(soil_vals) >= 2 and row["avg_soil_c"] is not None:
+        if row["avg_soil_c"] is None and soil_vals:
+            row["avg_soil_c"] = round(sum(soil_vals) / len(soil_vals), 3)
+        elif len(soil_vals) >= 2 and row["avg_soil_c"] is not None:
             soil_mean = sum(soil_vals) / len(soil_vals)
             if abs(float(row["avg_soil_c"]) - soil_mean) > 5.0:
                 row["avg_soil_c"] = round(soil_mean, 3)
@@ -2055,43 +2069,95 @@ def evaluate_all_form_findings(
 
         elif form_code in {"strength", "pressurization"}:
             str_calc = calculations.get("strength") or {}
-            items.append(
-                _from_check(
-                    "pressurization_volume", "st_pv", "Basınçlandırma P-V & %0,2 İlave Su Kontrolü"
+            press_entry = forms_by_code.get("pressurization")
+            has_press_form = isinstance(press_entry, dict) and press_entry.get("status") not in {
+                None,
+                "empty",
+            }
+            is_final_press_form = form_code == "pressurization" or not has_press_form
+
+            if is_final_press_form:
+                items.append(
+                    _from_check(
+                        "pressurization_volume",
+                        "st_pv",
+                        "Basınçlandırma P-V & %0,2 İlave Su Kontrolü",
+                    )
                 )
-            )
-            items.append(
-                _from_check("two_hour_hold", "st_hold", "2 Saat Bekleme & 15 Dakikalık Okumalar")
-            )
-            if prof_calc.get("passed") is not None and form_code == "strength":
-                p_obs_max = _finite(str_calc.get("p_max_obs_bar"))
-                p_req_min = _finite(prof_calc.get("p_min_bar"))
-                p_req_max = _finite(prof_calc.get("p_max_bar"))
-                p_100 = _finite(prof_calc.get("p_100_smys_bar"))
-                win_ok = bool(prof_calc["passed"])
-                obs_note = ""
-                if p_obs_max is not None and p_req_min is not None and p_req_max is not None:
-                    if p_obs_max < p_req_min - 0.05:
-                        win_ok = False
-                        obs_note = f" Form 019 maksimum basıncı ({p_obs_max:.2f} bar) gereken Pmin ({p_req_min:.2f} bar) altında."
-                    elif p_100 is not None and p_obs_max > p_100 + 0.05:
-                        win_ok = False
-                        obs_note = f" Form 019 maksimum basıncı ({p_obs_max:.2f} bar) %100 SMYS ({p_100:.2f} bar) üzerinde."
-                    else:
-                        obs_note = f" Form 019 gözlenen maks. basınç = {p_obs_max:.2f} bar."
+                items.append(
+                    _from_check(
+                        "two_hour_hold", "st_hold", "2 Saat Bekleme & 15 Dakikalık Okumalar"
+                    )
+                )
+                if prof_calc.get("passed") is not None:
+                    own_pr = ext.get("pressurization") or {}
+                    p_obs_max = _finite(own_pr.get("p_max_bar")) or _finite(
+                        str_calc.get("pressurization_p_max_obs_bar")
+                        if form_code == "pressurization"
+                        else str_calc.get("p_max_obs_bar")
+                    )
+                    p_req_min = _finite(prof_calc.get("p_min_bar"))
+                    p_req_max = _finite(prof_calc.get("p_max_bar"))
+                    p_100 = _finite(prof_calc.get("p_100_smys_bar"))
+                    win_ok = bool(prof_calc["passed"])
+                    obs_note = ""
+                    if p_obs_max is not None and p_req_min is not None:
+                        if p_obs_max < p_req_min - 0.05:
+                            win_ok = False
+                            obs_note = (
+                                f" Ölçüm noktasında ulaşılan maks. basınç ({p_obs_max:.2f} bar) "
+                                f"olması gereken minimum basıncın ({p_req_min:.2f} bar) altında."
+                            )
+                        elif p_100 is not None and p_obs_max > p_100 + 0.05:
+                            win_ok = False
+                            obs_note = (
+                                f" Gözlenen maks. basınç ({p_obs_max:.2f} bar) "
+                                f"%100 SMYS sınırını ({p_100:.2f} bar) aşıyor."
+                            )
+                        else:
+                            obs_note = (
+                                f" Ölçüm noktasında gözlenen maks. basınç ({p_obs_max:.2f} bar) "
+                                f"gereken minimum basıncı ({p_req_min:.2f} bar) sağlıyor."
+                            )
+                    items.append(
+                        _mk_finding(
+                            "st_window",
+                            (
+                                "Basınçlandırma Test Basıncı Penceresi (Ölçüm Noktası Min. Basınç)"
+                                if form_code == "pressurization"
+                                else "Mukavemet Test Basıncı Penceresi"
+                            ),
+                            "passed" if win_ok else "failed",
+                            f"{prof_calc.get('summary') or ''}{obs_note}".strip(),
+                            "4-NGTL Md. 14.1",
+                            expected=(
+                                f"≥ {p_req_min:.2f} bar (Pmax={p_req_max:.2f} bar)"
+                                if p_req_min is not None and p_req_max is not None
+                                else ""
+                            ),
+                            actual=f"{p_obs_max:.2f} bar" if p_obs_max is not None else "",
+                        )
+                    )
+            else:
+                own_pr = ext.get("pressurization") or {}
+                p_lo = _finite(own_pr.get("p_min_bar"))
+                p_hi = _finite(own_pr.get("p_max_bar")) or _finite(
+                    str_calc.get("strength_p_max_obs_bar")
+                )
+                span_txt = (
+                    f" ({p_lo:.2f}–{p_hi:.2f} bar)"
+                    if p_lo is not None and p_hi is not None
+                    else (f" (maks. {p_hi:.2f} bar)" if p_hi is not None else "")
+                )
                 items.append(
                     _mk_finding(
-                        "st_window",
-                        "Mukavemet Test Basıncı Penceresi",
-                        "passed" if win_ok else "failed",
-                        f"{prof_calc.get('summary') or ''}{obs_note}".strip(),
-                        "4-NGTL Md. 14.1",
-                        expected=(
-                            f"{p_req_min:.2f} – {p_req_max:.2f} bar"
-                            if p_req_min is not None and p_req_max is not None
-                            else ""
-                        ),
-                        actual=f"{p_obs_max:.2f} bar" if p_obs_max is not None else "",
+                        "st_prestage_info",
+                        "Ön Basınçlandırma / Mukavemet Kademesi",
+                        "passed",
+                        f"Dengeleme öncesi ön basınçlandırma kademesi{span_txt} kaydedildi; nihai ölçüm noktası minimum basıncı ve Madde 14.2 %0,2 ilave su kontrolü Basınçlandırma Test Raporu formunda değerlendirilir.",
+                        "4-NGTL Md. 14.1–14.2",
+                        expected="Ön kademe P-V & Vp/VpA",
+                        actual=f"{p_hi:.2f} bar" if p_hi is not None else "Kaydedildi",
                     )
                 )
             st_vp = _finite(str_calc.get("vp_m3"))

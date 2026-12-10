@@ -1346,6 +1346,202 @@ def test_strict_domain_invariants_and_boundary_guards():
     assert c142_fail_checks["pressurization_volume"]["status"] == "failed"
     assert c142_fail_checks["pressurization_volume"]["checked"] is False
 
+    # 5c) Dual-form (strength 60->82 + pressurization 83.2->98.0):
+    # - Madde 14.2 runs on pressurization form (%95->%100), not 60->82 pre-stage
+    # - st_window moves from strength to pressurization and checks measurement-point Pmin
+    from app.services.form_details import evaluate_all_form_findings
+
+    dual_hdr = {
+        "outside_diameter_mm": 406.4,
+        "wall_thickness_mm": 5.2,
+        "length_m": 2060.0,
+        "section_volume_m3": 254.44,
+        "design_pressure_bar": 75.0,
+        "smys_mpa": 415.0,
+        "highest_elevation_m": 10.034,
+        "lowest_elevation_m": -7.1,
+        "start_elevation_m": 9.814,
+        "end_elevation_m": 10.034,
+    }
+    dual_forms = {
+        "filling": {
+            "form_code": "filling",
+            "status": "filled",
+            "extracted_data": {"filling": {"total_filled_m3": 256.0}},
+        },
+        "strength": {
+            "form_code": "strength",
+            "status": "filled",
+            "extracted_data": {
+                "time_log": {"row_count": 3},
+                "pressurization": {
+                    "p_min_bar": 60.0,
+                    "p_max_bar": 82.0,
+                    "total_added_water_m3": 0.4626,
+                },
+                "rows": [
+                    {
+                        "time_str": "14:00:00",
+                        "p_initial_bar": 60.0,
+                        "p_final_bar": 70.0,
+                        "step_water_m3": 0.21,
+                        "total_water_m3": 0.21,
+                    },
+                    {
+                        "time_str": "14:20:00",
+                        "p_initial_bar": 70.0,
+                        "p_final_bar": 82.0,
+                        "step_water_m3": 0.2526,
+                        "total_water_m3": 0.4626,
+                    },
+                ],
+            },
+        },
+        "pressurization": {
+            "form_code": "pressurization",
+            "status": "filled",
+            "extracted_data": {
+                "time_log": {"row_count": 4},
+                "pressurization": {
+                    "p_min_bar": 83.2,
+                    "p_max_bar": 98.0,
+                    "total_added_water_m3": 0.3111,
+                },
+                "rows": [
+                    {
+                        "time_str": "17:15:00",
+                        "p_initial_bar": 83.2,
+                        "p_final_bar": 90.0,
+                        "step_water_m3": 0.143,
+                        "total_water_m3": 0.143,
+                    },
+                    {
+                        "time_str": "17:30:00",
+                        "p_initial_bar": 90.0,
+                        "p_final_bar": 93.1,
+                        "step_water_m3": 0.065,
+                        "total_water_m3": 0.208,
+                    },
+                    {
+                        "time_str": "17:37:00",
+                        "p_initial_bar": 93.1,
+                        "p_final_bar": 96.0,
+                        "step_water_m3": 0.061,
+                        "total_water_m3": 0.269,
+                    },
+                    {
+                        "time_str": "17:43:00",
+                        "p_initial_bar": 96.0,
+                        "p_final_bar": 98.0,
+                        "step_water_m3": 0.0421,
+                        "total_water_m3": 0.3111,
+                    },
+                ],
+            },
+        },
+    }
+    dual_calcs = evaluate_section_calculations(dual_hdr, dual_forms)
+    _, dual_checks = evaluate_operational_checks(dual_hdr, dual_forms, dual_calcs)
+    assert dual_calcs["strength"]["has_separate_pressurization"] is True
+    assert dual_calcs["strength"]["v_added_m3"] == pytest.approx(0.3111, abs=1e-4)
+    assert dual_calcs["strength"]["reached_95_smys"] is True
+    assert dual_calcs["strength"]["v_95_to_100_pct"] < 0.2
+    assert dual_checks["pressurization_volume"]["status"] == "passed"
+
+    dual_findings = evaluate_all_form_findings(dual_hdr, dual_forms, dual_calcs, dual_checks)
+    st_keys = {f["code"] for f in dual_findings["strength"]}
+    pr_keys = {f["code"] for f in dual_findings["pressurization"]}
+    assert "st_window" not in st_keys
+    assert "st_pv" not in st_keys
+    assert "st_prestage_info" in st_keys
+    assert "st_window" in pr_keys
+    assert "st_pv" in pr_keys
+    pr_win = next(f for f in dual_findings["pressurization"] if f["code"] == "st_window")
+    assert pr_win["status"] == "passed"
+
+    # 5d) 6-number pressurization row must read cum volume at nums[3], not temp at nums[4]
+    pr_6col = _extract_form_specific_data(
+        "pressurization",
+        "BASINÇLANDIRMA TEST RAPORU\n00:00:27 80,7 81,7 0,06000 0,06000 13,0\n00:07:46 97,7 98,7 0,05802 0,11802 13,0 12,2\n",
+    )
+    assert pr_6col["pressurization"]["total_added_water_m3"] == pytest.approx(0.11802, abs=1e-5)
+
+    # 5e) Pump location matching 2.Baslik Yeri (end station) resolves to END_PUMP_LOCATION
+    from hidrostatik_test.domain import END_PUMP_LOCATION
+
+    end_pump_hdr = {
+        "outside_diameter_mm": 323.9,
+        "wall_thickness_mm": 5.2,
+        "length_m": 616.21,
+        "design_pressure_bar": 75.0,
+        "smys_mpa": 360.0,
+        "head_1_location": "10961,65",
+        "head_2_location": "11575,86",
+        "pump_location_raw": "11575,86",
+        "start_elevation_m": 1784.883,
+        "end_elevation_m": 1982.269,
+        "lowest_elevation_m": 1780.252,
+        "highest_elevation_m": 1982.269,
+    }
+    end_pump_calcs = evaluate_section_calculations(end_pump_hdr, {})
+    assert end_pump_calcs["profile"]["pump_location"] == END_PUMP_LOCATION
+    assert end_pump_calcs["profile"]["p_min_bar"] == pytest.approx(93.75, abs=0.05)
+
+    # 5f) 4-hour single-probe leak_stabilization rows without Avg. column compute last_4h_delta_c
+    from app.services.dossier import _extract_four_hour_temp_delta
+
+    lk_delta = _extract_four_hour_temp_delta(
+        [
+            {
+                "abs_min": 690.0,
+                "slots": [80.0, 10.0, 15.1, 16.9, None, None, None, None, None, None, None, None],
+            },
+            {
+                "abs_min": 930.0,
+                "slots": [80.0, 10.0, 15.2, 17.0, None, None, None, None, None, None, None, None],
+            },
+            {
+                "abs_min": 1170.0,
+                "slots": [80.0, 10.0, 15.3, 17.0, None, None, None, None, None, None, None, None],
+            },
+        ]
+    )
+    assert lk_delta["last_4h_delta_c"] == pytest.approx(0.0, abs=1e-4)
+
+    # 5g) 8-element nums rows (2 probe pairs + Avg.Toprak, Avg.Boru) & same-timestamp probe fallback
+    from app.services.form_details import _map_monitoring_rows
+
+    hizan_8col_entries = [
+        {
+            "time_str": "11:30:00",
+            "abs_min": 690.0,
+            "nums": [81.2, 17.0, 15.1, 16.9, 13.9, 16.8, 14.5, 16.85],
+        },
+        {
+            "time_str": "15:30:00",
+            "abs_min": 930.0,
+            "nums": [81.1, 17.0, 15.2, 17.0, 13.9, 16.8, 14.55, 16.90],
+        },
+    ]
+    d_8col = _extract_four_hour_temp_delta(hizan_8col_entries)
+    assert d_8col["block_avg_count"] == 2
+    assert d_8col["last_4h_delta_c"] == pytest.approx(0.05, abs=1e-4)
+    rows_8col = _map_monitoring_rows(hizan_8col_entries)
+    assert rows_8col[0]["avg_soil_c"] == pytest.approx(14.5, abs=1e-4)
+    assert rows_8col[0]["avg_pipe_c"] == pytest.approx(16.85, abs=1e-4)
+    assert rows_8col[0]["soil_3_c"] is None
+    assert rows_8col[0]["pipe_3_c"] is None
+
+    # Fallback when Avg. Boru is absent: average of same-timestamp pipe probe readings
+    no_avg_entries = [
+        {"time_str": "11:30:00", "abs_min": 690.0, "nums": [81.2, 17.0, 15.1, 16.9, 13.9, 16.8]},
+        {"time_str": "15:30:00", "abs_min": 930.0, "nums": [81.1, 17.0, 15.2, 17.0, 13.9, 16.8]},
+    ]
+    d_no_avg = _extract_four_hour_temp_delta(no_avg_entries)
+    assert d_no_avg["last_4h_delta_c"] == pytest.approx(0.05, abs=1e-4)
+    rows_no_avg = _map_monitoring_rows(no_avg_entries)
+    assert rows_no_avg[0]["avg_pipe_c"] == pytest.approx(16.85, abs=1e-4)
+
 
 def test_forms_catalog_structured_rows_inline_edit_and_single_form_scan(client, headers, tmp_path):
     commit_pp = client.post(

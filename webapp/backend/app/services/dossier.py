@@ -1812,6 +1812,7 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
     block_soil_avgs: list[float] = []
     toprak_readings: list[float] = []
     boru_readings: list[float] = []
+    fallback_pipe_points: list[tuple[float | None, float]] = []
 
     for ent in entries:
         slots = ent.get("slots")
@@ -1857,6 +1858,16 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                 if avg_pipe is not None and 0.1 <= avg_pipe <= 55.0:
                     all_temps.append(avg_pipe)
                     block_pipe_avgs.append(avg_pipe)
+                else:
+                    row_pipes = [
+                        pv
+                        for idx_p in range(2, 10, 2)
+                        if (pv := _finite_float(slots[idx_p + 1])) is not None and 0.1 <= pv <= 55.0
+                    ]
+                    if row_pipes:
+                        fallback_pipe_points.append(
+                            (_finite_float(ent.get("abs_min")), sum(row_pipes) / len(row_pipes))
+                        )
             else:
                 if amb is not None and -10.0 <= amb <= 55.0 and abs(amb) > 1e-6:
                     amb_vals.append(amb)
@@ -1873,6 +1884,16 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                 if avg_pipe is not None and 0.1 <= avg_pipe <= 55.0:
                     all_temps.append(avg_pipe)
                     block_pipe_avgs.append(avg_pipe)
+                else:
+                    row_pipes = [
+                        pv
+                        for idx_p in range(2, 10, 2)
+                        if (pv := _finite_float(slots[idx_p + 1])) is not None and 0.1 <= pv <= 55.0
+                    ]
+                    if row_pipes:
+                        fallback_pipe_points.append(
+                            (_finite_float(ent.get("abs_min")), sum(row_pipes) / len(row_pipes))
+                        )
             continue
 
         raw_nums: list[float] = ent.get("nums") or []
@@ -1896,12 +1917,30 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
         elif temp_nums:
             all_temps.extend([v for v in temp_nums if abs(v) > 1e-6])
 
-        # 4-hour probe summary rows have >= 10 numeric values ending with non-zero (Avg.Toprak, Avg.Boru)
-        if len(nums) >= 10:
-            avg_soil, avg_pipe = nums[-2], nums[-1]
-            if 0.1 <= avg_soil <= 50.0 and 0.1 <= avg_pipe <= 50.0:
-                block_soil_avgs.append(avg_soil)
-                block_pipe_avgs.append(avg_pipe)
+        # 4-hour probe summary rows can have 2, 3, or 4+ probe pairs ending with (Avg.Toprak, Avg.Boru)
+        recognized_trailing_avg = False
+        if len(nums) >= 6 and len(nums) % 2 == 0:
+            probe_soils = [nums[i] for i in range(2, len(nums) - 2, 2)]
+            probe_pipes = [nums[i] for i in range(3, len(nums) - 2, 2)]
+            cand_avg_soil, cand_avg_pipe = nums[-2], nums[-1]
+            if 0.1 <= cand_avg_soil <= 55.0 and 0.1 <= cand_avg_pipe <= 55.0:
+                if len(nums) >= 10 or (
+                    probe_soils
+                    and probe_pipes
+                    and abs(cand_avg_soil - sum(probe_soils) / len(probe_soils)) <= 0.35
+                    and abs(cand_avg_pipe - sum(probe_pipes) / len(probe_pipes)) <= 0.35
+                ):
+                    recognized_trailing_avg = True
+                    block_soil_avgs.append(cand_avg_soil)
+                    block_pipe_avgs.append(cand_avg_pipe)
+                    all_temps.extend((cand_avg_soil, cand_avg_pipe))
+
+        if not recognized_trailing_avg:
+            row_pipes = [nums[i] for i in range(3, len(nums), 2) if 0.1 <= nums[i] <= 55.0]
+            if row_pipes:
+                fallback_pipe_points.append(
+                    (_finite_float(ent.get("abs_min")), sum(row_pipes) / len(row_pipes))
+                )
 
     for idx_a, amb_v in enumerate(amb_vals):
         if 0 < idx_a < len(amb_vals) - 1:
@@ -1918,6 +1957,22 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
     last_4h_delta: float | None = None
     if len(block_pipe_avgs) >= 2:
         last_4h_delta = round(abs(block_pipe_avgs[-1] - block_pipe_avgs[-2]), 3)
+    elif len(fallback_pipe_points) >= 2:
+        ts_list = [ts for ts, _ in fallback_pipe_points if ts is not None]
+        ts_gaps = [
+            (ts_list[i] - ts_list[i - 1])
+            if ts_list[i] >= ts_list[i - 1]
+            else (ts_list[i] + 1440.0 - ts_list[i - 1])
+            for i in range(1, len(ts_list))
+        ]
+        med_gap = statistics.median(ts_gaps) if ts_gaps else None
+        if (med_gap is not None and med_gap >= 180.0) or len(fallback_pipe_points) <= 10:
+            block_pipe_avgs = [round(v, 3) for _, v in fallback_pipe_points]
+            last_4h_delta = round(abs(block_pipe_avgs[-1] - block_pipe_avgs[-2]), 3)
+        elif len(fallback_pipe_points) >= 8:
+            prev_avg = sum(v for _, v in fallback_pipe_points[-8:-4]) / 4.0
+            last_avg = sum(v for _, v in fallback_pipe_points[-4:]) / 4.0
+            last_4h_delta = round(abs(last_avg - prev_avg), 3)
     elif len(boru_readings) >= 8:
         # Fallback: compare average of last 4 hourly pipe readings vs previous 4 hours
         prev_avg = sum(boru_readings[-8:-4]) / 4.0
@@ -2346,6 +2401,7 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
     m_pump = re.search(r"basinc\s*pompasi\s*yeri\s*[:=]\s*([^\n]+)", folded_norm)
     if m_pump:
         pump_txt = m_pump.group(1)
+        header["pump_location_raw"] = pump_txt.strip()
         if "bitis" in pump_txt or "end" in pump_txt or "tb-02" in pump_txt or "tb-2" in pump_txt:
             header["pump_location"] = END_PUMP_LOCATION
         elif (
@@ -2747,9 +2803,9 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
             elif len(nums) >= 4:
                 pressures.extend(p_cands if p_cands else [nums[1]])
                 step_vols.append(nums[2])
-                cum_vols.append(nums[-2] if len(nums) >= 5 else nums[-1])
-                if len(nums) >= 5 and -5.0 <= nums[-1] <= 55.0:
-                    pr_temps.append(nums[-1])
+                cum_vols.append(nums[3])
+                if len(nums) >= 5 and -5.0 <= nums[4] <= 55.0:
+                    pr_temps.append(nums[4])
             elif len(nums) >= 2:
                 pressures.extend(p_cands if p_cands else [nums[1]])
                 step_vols.append(nums[2] if len(nums) >= 3 else 0.0)
@@ -2758,7 +2814,12 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         max_cum_v = round(max(cum_vols), 5) if cum_vols else None
         total_added_v = (
             step_sum_v
-            if step_sum_v is not None and (max_cum_v is None or step_sum_v > max_cum_v + 1e-4)
+            if step_sum_v is not None
+            and (
+                max_cum_v is None
+                or step_sum_v > max_cum_v + 1e-4
+                or (step_sum_v > 0 and max_cum_v > step_sum_v * 5.0)
+            )
             else (max_cum_v if max_cum_v is not None else step_sum_v)
         )
         payload["pressurization"] = {
@@ -3002,6 +3063,64 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
 
 
 DEFAULT_STEEL_ALPHA_MICRO_PER_C = 11.7
+
+
+def _resolve_pump_location_from_header(
+    merged_header: dict[str, Any], test_data_form: dict[str, Any] | None = None
+) -> str:
+    """Resolve START vs END pump location from explicit tag, head numbers/KP, or 015 stations."""
+    explicit = merged_header.get("pump_location")
+    if explicit in {START_PUMP_LOCATION, END_PUMP_LOCATION}:
+        return str(explicit)
+
+    raw = str(merged_header.get("pump_location_raw") or "").strip()
+    if not raw:
+        return START_PUMP_LOCATION
+
+    raw_norm = raw.casefold().strip()
+    h1_no = str(merged_header.get("head_1_no") or "").casefold().strip()
+    h2_no = str(merged_header.get("head_2_no") or "").casefold().strip()
+    h1_loc = str(merged_header.get("head_1_location") or "").casefold().strip()
+    h2_loc = str(merged_header.get("head_2_location") or "").casefold().strip()
+    if h2_no and raw_norm == h2_no:
+        return END_PUMP_LOCATION
+    if h1_no and raw_norm == h1_no:
+        return START_PUMP_LOCATION
+    if h2_loc and raw_norm == h2_loc:
+        return END_PUMP_LOCATION
+    if h1_loc and raw_norm == h1_loc:
+        return START_PUMP_LOCATION
+
+    def _to_m(val: Any) -> float | None:
+        s = str(val or "").strip()
+        if not s:
+            return None
+        kp_m = _kp_to_meters_local(s)
+        if kp_m is not None:
+            return kp_m
+        return parse_number(s, dot_decimal=False)
+
+    raw_m = _to_m(raw)
+    if raw_m is not None:
+        start_cands = [m for m in (_to_m(merged_header.get("head_1_location")),) if m is not None]
+        end_cands = [m for m in (_to_m(merged_header.get("head_2_location")),) if m is not None]
+        td_meas = ((test_data_form or {}).get("extracted_data") or {}).get("test_data") or {}
+        meas_rows = td_meas.get("test_measurements") or []
+        if meas_rows:
+            st0 = _finite_float(meas_rows[0].get("station_m"))
+            st1 = _finite_float(meas_rows[-1].get("station_m"))
+            if st0 is not None:
+                start_cands.append(st0)
+            if st1 is not None:
+                end_cands.append(st1)
+        d_start = min((abs(raw_m - m) for m in start_cands), default=None)
+        d_end = min((abs(raw_m - m) for m in end_cands), default=None)
+        if d_end is not None and d_end <= 2.0 and (d_start is None or d_end < d_start):
+            return END_PUMP_LOCATION
+        if d_start is not None and d_start <= 2.0 and (d_end is None or d_start < d_end):
+            return START_PUMP_LOCATION
+
+    return START_PUMP_LOCATION
 
 
 def _first_positive(*values: Any) -> float | None:
@@ -3659,9 +3778,7 @@ def evaluate_section_calculations(
         except ValidationError:
             raw_loc = "Class 1 - min 1.25 x dizayn basinci"
             loc_rule = get_location_class_rule(raw_loc)
-        pump_loc = merged_header.get("pump_location")
-        if pump_loc not in {START_PUMP_LOCATION, END_PUMP_LOCATION}:
-            pump_loc = START_PUMP_LOCATION
+        pump_loc = _resolve_pump_location_from_header(merged_header, forms_by_code.get("test_data"))
         mon_p = _finite_float(merged_header.get("monitored_pressure_bar"))
         try:
             prof_res = evaluate_section_pressure_profile(
@@ -3752,37 +3869,65 @@ def evaluate_section_calculations(
             pig_eval = {"status": "warning", "passed": None, "summary": str(exc)}
 
     # 5) Strength / Pressurization transparent step-by-step calculation breakdown
-    strength_form_entry = forms_by_code.get("strength") or forms_by_code.get("pressurization") or {}
+    strength_only_entry = forms_by_code.get("strength") or {}
+    press_only_entry = forms_by_code.get("pressurization") or {}
+    strength_only_ext = strength_only_entry.get("extracted_data") or {}
+    press_only_ext = press_only_entry.get("extracted_data") or {}
+    strength_only_pr = strength_only_ext.get("pressurization") or {}
+    press_only_pr = press_only_ext.get("pressurization") or {}
+    raw_st_only_rows = strength_only_ext.get("rows")
+    st_only_rows: list[Any] = raw_st_only_rows if isinstance(raw_st_only_rows, list) else []
+    raw_pr_only_rows = press_only_ext.get("rows")
+    pr_only_rows: list[Any] = raw_pr_only_rows if isinstance(raw_pr_only_rows, list) else []
+
+    has_press_data = bool(pr_only_rows or press_only_pr)
+    has_separate_press = bool(st_only_rows or strength_only_pr) and has_press_data
+    strength_form_entry = press_only_entry if has_press_data else strength_only_entry
     strength_ext = strength_form_entry.get("extracted_data") or {}
     strength_pr = strength_ext.get("pressurization") or {}
-    raw_strength_rows = strength_ext.get("rows")
-    strength_rows: list[Any] = raw_strength_rows if isinstance(raw_strength_rows, list) else []
+    ramp_rows: list[Any] = pr_only_rows if has_press_data else st_only_rows
+    strength_rows: list[Any] = ramp_rows
+
+    def _form_added_water(
+        rows_list: list[Any], pr_dict: dict[str, Any]
+    ) -> tuple[float | None, float | None, float | None, int]:
+        step_vs = [
+            v
+            for r in rows_list
+            if isinstance(r, dict) and (v := _finite_float(r.get("step_water_m3"))) is not None
+        ]
+        cum_vs = [
+            v
+            for r in rows_list
+            if isinstance(r, dict) and (v := _finite_float(r.get("total_water_m3"))) is not None
+        ]
+        stages = 1
+        prev_c: float | None = None
+        for cv in cum_vs:
+            if prev_c is not None and cv + 1e-4 < prev_c:
+                stages += 1
+            prev_c = cv
+        s_sum = round(sum(step_vs), 4) if step_vs else None
+        m_cum = round(max(cum_vs), 4) if cum_vs else None
+        v_add = (
+            s_sum
+            if s_sum is not None
+            and (m_cum is None or s_sum > m_cum + 1e-4 or (s_sum > 0 and m_cum > s_sum * 5.0))
+            else (_finite_float(pr_dict.get("total_added_water_m3")) or m_cum)
+        )
+        return v_add, s_sum, m_cum, stages
+
     fill_ext_st = ((forms_by_code.get("filling") or {}).get("extracted_data") or {}).get(
         "filling"
     ) or {}
+    st_v_added, st_step_sum, st_max_cum, st_stage_count = _form_added_water(
+        strength_rows, strength_pr
+    )
     st_step_vs = [
         v
         for r in strength_rows
         if isinstance(r, dict) and (v := _finite_float(r.get("step_water_m3"))) is not None
     ]
-    st_cum_vs = [
-        v
-        for r in strength_rows
-        if isinstance(r, dict) and (v := _finite_float(r.get("total_water_m3"))) is not None
-    ]
-    st_stage_count = 1
-    prev_cum: float | None = None
-    for cv in st_cum_vs:
-        if prev_cum is not None and cv + 1e-4 < prev_cum:
-            st_stage_count += 1
-        prev_cum = cv
-    st_step_sum = round(sum(st_step_vs), 4) if st_step_vs else None
-    st_max_cum = round(max(st_cum_vs), 4) if st_cum_vs else None
-    st_v_added = (
-        st_step_sum
-        if st_step_sum is not None and (st_max_cum is None or st_step_sum > st_max_cum + 1e-4)
-        else _finite_float(strength_pr.get("total_added_water_m3")) or st_max_cum
-    )
     st_v_fill = _finite_float(fill_ext_st.get("total_filled_m3"))
     st_vt = _finite_float(merged_header.get("section_volume_m3")) or calc_vt_m3
     st_v_total = (
@@ -3827,8 +3972,29 @@ def evaluate_section_calculations(
         if st_v_added is not None and st_v_theor_pv is not None and st_v_theor_pv > 0
         else None
     )
-    st_p_max = _finite_float(strength_pr.get("p_max_bar"))
-    st_p_min = _finite_float(strength_pr.get("p_min_bar"))
+
+    def _rows_p_bounds(
+        rows_list: list[Any], pr_dict: dict[str, Any]
+    ) -> tuple[float | None, float | None]:
+        ps = [
+            p
+            for r in rows_list
+            if isinstance(r, dict)
+            for p in (_finite_float(r.get("p_initial_bar")), _finite_float(r.get("p_final_bar")))
+            if p is not None and p > 0
+        ]
+        p_lo = _finite_float(pr_dict.get("p_min_bar")) or (min(ps) if ps else None)
+        p_hi = _finite_float(pr_dict.get("p_max_bar")) or (max(ps) if ps else None)
+        return p_lo, p_hi
+
+    st_only_p_min, st_only_p_max = _rows_p_bounds(st_only_rows, strength_only_pr)
+    pr_only_p_min, pr_only_p_max = _rows_p_bounds(pr_only_rows, press_only_pr)
+    p_max_cands = [p for p in (st_only_p_max, pr_only_p_max) if p is not None]
+    p_min_cands = [p for p in (st_only_p_min, pr_only_p_min) if p is not None]
+    st_p_max = (
+        pr_only_p_max if pr_only_p_max is not None else (max(p_max_cands) if p_max_cands else None)
+    )
+    st_p_min = min(p_min_cands) if p_min_cands else None
     st_p_req_min = _finite_float(profile_eval.get("p_min_bar"))
     st_p_req_max = _finite_float(profile_eval.get("p_max_bar"))
     st_p_100_smys = _finite_float(profile_eval.get("p_100_smys_bar"))
@@ -3843,6 +4009,9 @@ def evaluate_section_calculations(
     ):
         ramp_p100 = st_p_100_smys
         ramp_p100_source = "profile_100_smys"
+    elif st_p_max is not None and st_p_req_min is not None and st_p_max >= st_p_req_min - 0.05:
+        ramp_p100 = st_p_max
+        ramp_p100_source = "observed_target_pressure"
     elif st_p_req_min is not None and st_p_req_min > 0:
         ramp_p100 = st_p_req_min
         ramp_p100_source = "profile_target_pressure"
@@ -3857,12 +4026,7 @@ def evaluate_section_calculations(
     )
     ramp_res = None
     ramp_has_timestamps = False
-    if (
-        strength_rows
-        and ramp_p100 is not None
-        and ramp_filled_ref is not None
-        and ramp_filled_ref > 0
-    ):
+    if ramp_rows and ramp_p100 is not None and ramp_filled_ref is not None and ramp_filled_ref > 0:
         readings_buf: list[PressurizationReading] = []
         first_t_min: float | None = None
         prev_t_min: float | None = None
@@ -3884,7 +4048,7 @@ def evaluate_section_calculations(
                 return None
             return hh * 60.0 + mm + ss / 60.0
 
-        for idx_r, r in enumerate(strength_rows):
+        for idx_r, r in enumerate(ramp_rows):
             if not isinstance(r, dict):
                 continue
             p0_r = _finite_float(r.get("p_initial_bar"))
@@ -3917,13 +4081,7 @@ def evaluate_section_calculations(
                 missing_ts_count += 1
                 rel_t = 0.0 if prev_t_min is None else prev_t_min + 1.0
 
-            if (
-                idx_r == 0
-                and not readings_buf
-                and p0_r is not None
-                and p0_r >= 0
-                and p1_r is not None
-            ):
+            if not readings_buf and p0_r is not None and p0_r >= 0 and p1_r is not None:
                 readings_buf.append(
                     PressurizationReading(
                         elapsed_min=0.0,
@@ -4014,6 +4172,9 @@ def evaluate_section_calculations(
         "volume_formula": st_vol_formula,
         "p_min_obs_bar": st_p_min,
         "p_max_obs_bar": st_p_max,
+        "has_separate_pressurization": has_separate_press,
+        "strength_p_max_obs_bar": st_only_p_max,
+        "pressurization_p_max_obs_bar": pr_only_p_max,
         "p_req_min_bar": st_p_req_min,
         "p_req_max_bar": st_p_req_max,
         "p_100_smys_bar": st_p_100_smys,

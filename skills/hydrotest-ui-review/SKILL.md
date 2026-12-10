@@ -1,6 +1,6 @@
 ---
 name: hydrotest-ui-review
-description: Review or improve the operator workflow of this hydrostatic test Tkinter app with attention to units, sign conventions, validation, and field ergonomics. Use when redesigning steps, reducing operator error, or adding UI guidance.
+description: Review or improve the operator workflow of this hydrostatic test web & desktop app (React/TS + Tkinter) with attention to units, sign conventions, validation, and field ergonomics. Use when redesigning steps, reducing operator error, or adding UI guidance.
 ---
 
 # Hydrotest UI Review
@@ -23,5 +23,5 @@ Use this skill for operator-facing workflow improvements.
 
 ## Validation
 
-- Extend `../../tests/test_ui_workflow.py` for any new guided behavior.
-- Re-run the full test suite after UI changes.
+- Extend `../../webapp/backend/tests/` or `../../tests/test_ui_workflow.py` for any new guided behavior.
+- Re-run `pytest` and frontend build/type checks after UI changes.

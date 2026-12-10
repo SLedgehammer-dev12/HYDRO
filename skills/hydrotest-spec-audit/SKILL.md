@@ -16,7 +16,7 @@ Use this skill when the task is about whether the code matches the hydrostatic-t
 ## Audit workflow
 
 1. Identify the exact spec section and variable definitions.
-2. Compare code behavior in `../../hidrostatik_test/domain/` and `../../hidrostatik_test/ui/`.
+2. Compare code behavior in `../../hidrostatik_test/domain/`, `../../webapp/backend/app/services/`, and `../../webapp/frontend/src/`.
 3. Call out whether the repo is `implemented`, `partial`, or `missing`.
 4. If the spec text is ambiguous, say so explicitly instead of guessing.
 

@@ -477,7 +477,23 @@ export function MonitoringFormEditor({
   const excessDevPct = numOpt(stCalc, "excess_dev_pct");
   const limitPct = numOpt(stCalc, "limit_pct") ?? 0.2;
   const volFormula = typeof stCalc.volume_formula === "string" ? stCalc.volume_formula : null;
-  const pMaxObs = numOpt(stCalc, "p_max_obs_bar");
+  const v95M3 = numOpt(stCalc, "v_95_to_100_m3");
+  const v95Pct = numOpt(stCalc, "v_95_to_100_pct");
+  const p95Smys = numOpt(stCalc, "p_95_smys_bar");
+  const reached95 = stCalc.reached_95_smys === true;
+  const rampFormula = typeof stCalc.ramp_formula === "string" ? stCalc.ramp_formula : null;
+  const hasSeparatePress = stCalc.has_separate_pressurization === true;
+  const isPreStageStrength = formCode === "strength" && hasSeparatePress;
+  const rowPMax = rows.reduce<number | null>((acc, r) => {
+    const p = parseCellNum(numVal(r, "p_final_bar")) ?? parseCellNum(numVal(r, "p_initial_bar"));
+    return p !== null && (acc === null || p > acc) ? p : acc;
+  }, null);
+  const formPMax =
+    parseCellNum(numVal(pr, "p_max_bar")) ??
+    rowPMax ??
+    (formCode === "strength" ? numOpt(stCalc, "strength_p_max_obs_bar") : null) ??
+    numOpt(stCalc, "p_max_obs_bar");
+  const pMaxObs = formPMax;
   const pReqMin = numOpt(stCalc, "p_req_min_bar");
   const pReqMax = numOpt(stCalc, "p_req_max_bar");
   const p100Smys = numOpt(stCalc, "p_100_smys_bar");
@@ -489,14 +505,24 @@ export function MonitoringFormEditor({
   const stAirExcessPct =
     numOpt(stCalc, "air_excess_pct") ??
     (stVp && stVpa !== null && stVp > 0 ? ((stVpa / stVp) - 1) * 100 : null);
-  const volOk = excessDevPct !== null ? Math.abs(excessDevPct) <= limitPct : null;
+  const volOk = isPreStageStrength
+    ? null
+    : reached95 && v95Pct !== null
+      ? v95Pct <= limitPct
+      : excessDevPct !== null
+        ? Math.abs(excessDevPct) <= limitPct
+        : null;
   const pWinOk =
-    pMaxObs !== null && pReqMin !== null && pReqMax !== null
-      ? pMaxObs >= pReqMin && pMaxObs <= pReqMax
+    !isPreStageStrength && pMaxObs !== null && pReqMin !== null
+      ? pMaxObs >= pReqMin - 0.05 && (p100Smys === null || pMaxObs <= p100Smys + 0.05)
       : null;
   const airOk = stAirExcessPct !== null ? stAirExcessPct < 6.0 : null;
   const hasCalcBreakdown =
-    excessDevPct !== null || pMaxObs !== null || stAirExcessPct !== null || vAdded !== null;
+    excessDevPct !== null ||
+    v95Pct !== null ||
+    pMaxObs !== null ||
+    stAirExcessPct !== null ||
+    vAdded !== null;
 
   return (
     <div className="space-y-3">
@@ -512,12 +538,16 @@ export function MonitoringFormEditor({
             <div className="flex flex-wrap items-center gap-1.5">
               {volOk !== null ? (
                 <Badge tone={volOk ? "pass" : "warning"}>
-                  Hacim Sapması: %{num(excessDevPct ?? 0, 2)} ({volOk ? "≤" : ">"} %{num(limitPct, 2)})
+                  {reached95 && v95Pct !== null
+                    ? `%95→%100 İlave Su: %${num(v95Pct, 3)} (${volOk ? "≤" : ">"} %${num(limitPct, 2)})`
+                    : `Hacim Sapması: %${num(excessDevPct ?? 0, 2)} (${volOk ? "≤" : ">"} %${num(limitPct, 2)})`}
                 </Badge>
+              ) : isPreStageStrength ? (
+                <Badge tone="neutral">Ön Kademe</Badge>
               ) : null}
               {pWinOk !== null ? (
                 <Badge tone={pWinOk ? "pass" : "warning"}>
-                  P_maks: {num(pMaxObs ?? 0, 2)} bar ({pWinOk ? "Pencere İçi" : "Sınır Dışı"})
+                  P_maks: {num(pMaxObs ?? 0, 2)} bar ({pWinOk ? "Ölçüm Min. Sağlandı" : "Min. Altı / Sınır Dışı"})
                 </Badge>
               ) : null}
               {airOk !== null ? (
@@ -529,21 +559,56 @@ export function MonitoringFormEditor({
           </div>
 
           <div className="grid gap-2.5 lg:grid-cols-3">
-            {/* 1) Hacim Sapması Hesap Detayı */}
+            {/* 1) Madde 14.2 Hacim Kontrolü */}
             <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-1">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[11px] font-bold text-[var(--text)]">
-                  1. Basınçlandırma Hacim Sapması
+                  1. Basınçlandırma Hacim Kontrolü (Md. 14.2)
                 </span>
-                {volOk !== null ? (
+                {isPreStageStrength ? (
+                  <Badge tone="neutral">Ön Kademe</Badge>
+                ) : volOk !== null ? (
                   <Badge tone={volOk ? "pass" : "warning"}>
-                    {volOk ? "Uygun" : "Sapma Aşıldı"}
+                    {volOk ? "Uygun" : "Sınır Aşıldı"}
                   </Badge>
                 ) : (
                   <Badge tone="neutral">Eksik Veri</Badge>
                 )}
               </div>
-              {vTotal !== null && vtGeom !== null ? (
+              {isPreStageStrength ? (
+                <p className="text-[11px] text-[var(--text-soft)]">
+                  Bu form dengeleme öncesi ön basınçlandırma kademesidir. Madde 14.2 (%95 → %100 aralığı ≤ %0,20 ilave su) kontrolü Basınçlandırma Test Raporu formunda değerlendirilir.
+                </p>
+              ) : reached95 && v95M3 !== null && v95Pct !== null ? (
+                <div className="space-y-0.5 font-mono text-[10.5px] leading-relaxed text-[var(--text-soft)]">
+                  <div>
+                    %95 Eşiği:{" "}
+                    <strong className="text-[var(--text)]">
+                      {p95Smys !== null ? `${num(p95Smys, 2)} bar` : "—"}
+                    </strong>
+                  </div>
+                  <div>
+                    %95→%100 Basılan Su:{" "}
+                    <strong className="text-[var(--text)]">{num(v95M3, 3)} m³</strong>
+                  </div>
+                  <div className="border-t border-[var(--border)] pt-1 text-[10.5px]">
+                    Oran ={" "}
+                    <strong className={volOk === false ? "text-[var(--warning)]" : "text-[var(--success)]"}>
+                      %{num(v95Pct, 3)}
+                    </strong>{" "}
+                    <span className="text-[var(--text-faint)]">(Sınır ≤ %{num(limitPct, 2)})</span>
+                  </div>
+                  {rampFormula ? (
+                    <div className="text-[9.5px] text-[var(--text-faint)]">{rampFormula}</div>
+                  ) : null}
+                  {vTotal !== null && vtGeom !== null && excessM3 !== null ? (
+                    <div className="text-[9.5px] text-[var(--text-faint)]">
+                      Bilgi (017+019 vs Vt): {num(vTotal, 2)} vs {num(vtGeom, 2)} m³ ({excessM3 >= 0 ? "+" : ""}
+                      {num(excessM3, 2)} m³)
+                    </div>
+                  ) : null}
+                </div>
+              ) : vTotal !== null && vtGeom !== null ? (
                 <div className="space-y-0.5 font-mono text-[10.5px] leading-relaxed text-[var(--text-soft)]">
                   <div>
                     V_dolum (017):{" "}
@@ -594,7 +659,7 @@ export function MonitoringFormEditor({
                 </div>
               ) : (
                 <p className="text-[11px] text-[var(--text-faint)]">
-                  Hacim sapması için 017 Su Dolum (V_dolum), 019 İlave Su (V_ilave) ve Geometrik Vt gereklidir.
+                  Hacim kontrolü için 017 Su Dolum (V_dolum), adım P-V kayıtları ve Geometrik Vt gereklidir.
                 </p>
               )}
             </div>
@@ -605,7 +670,9 @@ export function MonitoringFormEditor({
                 <span className="text-[11px] font-bold text-[var(--text)]">
                   2. Maksimum Basınç &amp; P-V Eğrisi
                 </span>
-                {pWinOk !== null ? (
+                {isPreStageStrength ? (
+                  <Badge tone="neutral">Ön Kademe</Badge>
+                ) : pWinOk !== null ? (
                   <Badge tone={pWinOk ? "pass" : "warning"}>
                     {pWinOk ? "Uygun" : "Kontrol"}
                   </Badge>
@@ -620,12 +687,17 @@ export function MonitoringFormEditor({
                     {pMaxObs !== null ? `${num(pMaxObs, 2)} bar` : "—"}
                   </strong>
                 </div>
-                {pReqMin !== null && pReqMax !== null ? (
+                {!isPreStageStrength && pReqMin !== null && pReqMax !== null ? (
                   <div>
-                    Gerekli Pencere:{" "}
+                    Ölçüm Noktası Min.–Maks.:{" "}
                     <strong className="text-[var(--text)]">
                       {num(pReqMin, 2)} – {num(pReqMax, 2)} bar
                     </strong>
+                  </div>
+                ) : null}
+                {isPreStageStrength ? (
+                  <div className="text-[10px] font-sans text-[var(--text-faint)]">
+                    Ölçüm noktası minimum test basıncı Basınçlandırma Test Raporu formunda doğrulanır.
                   </div>
                 ) : null}
                 {p100Smys !== null ? (

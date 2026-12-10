@@ -1,6 +1,6 @@
 ---
 name: hydrotest-development
-description: Maintain or extend this hydrostatic test desktop app with spec-first calculation discipline, awareness of the repo package structure, and mandatory regression validation. Use when changing formulas, Tkinter workflow, packaging, reports, or project structure in this repository.
+description: Maintain or extend this hydrostatic test web & desktop platform with spec-first calculation discipline, awareness of the repo package structure (hidrostatik_test + webapp/backend + webapp/frontend), and mandatory regression validation. Use when changing formulas, web API/UI, packaging, reports, or project structure in this repository.
 ---
 
 # Hydrotest Development
@@ -16,15 +16,15 @@ Use this skill for general development work in this repo.
 
 ## Working rules
 
-- Keep runtime code under `../../hidrostatik_test/`.
-- Keep tests under `../../tests/`.
+- Keep domain/core calculation code under `../../hidrostatik_test/`, FastAPI backend under `../../webapp/backend/`, and React/TS frontend under `../../webapp/frontend/`.
+- Keep tests under `../../tests/` and `../../webapp/backend/tests/`.
 - Keep spec and workflow notes under `../../docs/`.
 - Do not put new source files inside `../../dist/`.
-- Treat formula or constant changes as safety-relevant.
-- If a formula changes, update tests in the same change.
+- Treat formula, constant, or internet-facing upload/auth/CORS changes as safety- and security-relevant.
+- If a formula or API contract changes, update tests and OpenAPI/TS types in the same change.
 
 ## Validation
 
-- Run `python -m unittest discover -s tests -p "test_*.py"`.
-- Run the import smoke check described in `../../docs/testing.md`.
-- If UI behavior changed, inspect `../../tests/test_ui_workflow.py` and extend it when needed.
+- Run `pytest` across `../../tests/` and `../../webapp/backend/tests/`.
+- Run `python3 -m ruff check .`, `python3 -m ruff format --check .`, and `python3 -m mypy --ignore-missing-imports webapp/backend/app`.
+- If API or frontend changed, run `npm run check:api` and `npm run check:api-types` in `../../webapp/frontend/`.
