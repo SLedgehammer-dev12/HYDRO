@@ -935,7 +935,7 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
             for k in ("pipe_1_c", "pipe_2_c", "pipe_3_c", "pipe_4_c")
             if row[k] is not None and abs(float(row[k])) > 1e-6
         ]
-        if row["avg_pipe_c"] is None and pipe_vals:
+        if row["avg_pipe_c"] is None and len(pipe_vals) >= 2:
             row["avg_pipe_c"] = round(sum(pipe_vals) / len(pipe_vals), 3)
         elif len(pipe_vals) >= 2 and row["avg_pipe_c"] is not None:
             pipe_mean = sum(pipe_vals) / len(pipe_vals)
@@ -947,7 +947,7 @@ def _map_monitoring_rows(entries: Sequence[dict[str, Any]]) -> list[dict[str, An
             for k in ("soil_1_c", "soil_2_c", "soil_3_c", "soil_4_c")
             if row[k] is not None and abs(float(row[k])) > 1e-6
         ]
-        if row["avg_soil_c"] is None and soil_vals:
+        if row["avg_soil_c"] is None and len(soil_vals) >= 2:
             row["avg_soil_c"] = round(sum(soil_vals) / len(soil_vals), 3)
         elif len(soil_vals) >= 2 and row["avg_soil_c"] is not None:
             soil_mean = sum(soil_vals) / len(soil_vals)

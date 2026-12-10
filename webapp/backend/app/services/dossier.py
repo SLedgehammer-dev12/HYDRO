@@ -1861,7 +1861,7 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                 else:
                     row_pipes = [
                         pv
-                        for idx_p in range(2, 10, 2)
+                        for idx_p in range(2, len(slots) - 1, 2)
                         if (pv := _finite_float(slots[idx_p + 1])) is not None and 0.1 <= pv <= 55.0
                     ]
                     if row_pipes:
@@ -1887,7 +1887,7 @@ def _extract_four_hour_temp_delta(entries: Sequence[dict[str, Any]]) -> dict[str
                 else:
                     row_pipes = [
                         pv
-                        for idx_p in range(2, 10, 2)
+                        for idx_p in range(2, len(slots) - 1, 2)
                         if (pv := _finite_float(slots[idx_p + 1])) is not None and 0.1 <= pv <= 55.0
                     ]
                     if row_pipes:
@@ -2814,12 +2814,7 @@ def _extract_form_specific_data(form_code: str, text: str) -> dict[str, Any]:
         max_cum_v = round(max(cum_vols), 5) if cum_vols else None
         total_added_v = (
             step_sum_v
-            if step_sum_v is not None
-            and (
-                max_cum_v is None
-                or step_sum_v > max_cum_v + 1e-4
-                or (step_sum_v > 0 and max_cum_v > step_sum_v * 5.0)
-            )
+            if step_sum_v is not None and (max_cum_v is None or step_sum_v > max_cum_v + 1e-4)
             else (max_cum_v if max_cum_v is not None else step_sum_v)
         )
         payload["pressurization"] = {
@@ -3911,8 +3906,7 @@ def evaluate_section_calculations(
         m_cum = round(max(cum_vs), 4) if cum_vs else None
         v_add = (
             s_sum
-            if s_sum is not None
-            and (m_cum is None or s_sum > m_cum + 1e-4 or (s_sum > 0 and m_cum > s_sum * 5.0))
+            if s_sum is not None and (m_cum is None or s_sum > m_cum + 1e-4)
             else (_finite_float(pr_dict.get("total_added_water_m3")) or m_cum)
         )
         return v_add, s_sum, m_cum, stages
