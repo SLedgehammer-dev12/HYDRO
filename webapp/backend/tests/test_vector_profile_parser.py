@@ -499,3 +499,87 @@ def test_mod1_master_alignment_scene_and_dossier_slicing_validation(
         assert any(
             f["code"] == "alignment_out_of_range" and f["status"] == "failed" for f in findings_oor
         )
+
+
+def test_scanned_and_vector_responses_prefer_pipe_elevation_and_dxf_boru_band(
+    tmp_path: Path,
+) -> None:
+    # 1) _build_scanned_profile_response prefers pipe_elev_m over ground_elev_m
+    scanned_res = sp_ocr.ScannedProfileResult(
+        filename="sec1.pdf",
+        parser_mode="ocr_hydrotest_profile",
+        section_name="BÖLÜM 1",
+        start_kp_m=0.0,
+        end_kp_m=1000.0,
+        points=[
+            sp_ocr.ProfilePoint(kp_m=0.0, ground_elev_m=100.0, pipe_elev_m=98.5),
+            sp_ocr.ProfilePoint(kp_m=500.0, ground_elev_m=120.0, pipe_elev_m=118.2),
+            sp_ocr.ProfilePoint(kp_m=1000.0, ground_elev_m=110.0, pipe_elev_m=None),
+        ],
+    )
+    built_scanned = pp._build_scanned_profile_response(
+        [scanned_res],
+        max_section_length_m=12_000.0,
+        max_elevation_diff_m=None,
+        pipe_meta_fallback={},
+        file_name="sec1.pdf",
+        fallback_text="",
+        extraction_method="ocr-hydrotest-profile",
+    )
+    assert built_scanned is not None
+    assert built_scanned["profile_points"][0]["elevation_m"] == pytest.approx(98.5)
+    assert built_scanned["profile_points"][1]["elevation_m"] == pytest.approx(118.2)
+    assert built_scanned["profile_points"][2]["elevation_m"] == pytest.approx(110.0)
+
+    # 2) _build_vector_profile_response prefers pipe_elev_m over ground_elev_m
+    vec_pts = [
+        vpp.VectorPoint3D(kp_m=float(i * 250), ground_elev_m=200.0, pipe_elev_m=197.8)
+        for i in range(5)
+    ]
+    vec_res = vpp.VectorProfileResult(points=vec_pts)
+    built_vec = pp._build_vector_band_response(
+        vec_res,
+        text_parsed={},
+        full_text="",
+        max_section_length_m=12_000.0,
+        max_elevation_diff_m=None,
+        file_name="vec.pdf",
+    )
+    assert built_vec is not None
+    assert built_vec["profile_points"][0]["elevation_m"] == pytest.approx(197.8)
+
+    # 3) DXF parser prefers BORU ÜST KOTU over ZEMİN KOTU when both bands exist
+    import ezdxf
+
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    msp.add_text("BORU ÜST KOTU", dxfattribs={"insert": (-300, -100)})
+    msp.add_text("ZEMİN KOTU", dxfattribs={"insert": (-300, -250)})
+    for i in range(12):
+        x = float(i * 100)
+        msp.add_text(f"{i}+000", dxfattribs={"insert": (x, 0.0)})
+        msp.add_text(f"{150.0 + i:.2f}", dxfattribs={"insert": (x, -100.0)})
+        msp.add_text(f"{152.0 + i:.2f}", dxfattribs={"insert": (x, -250.0)})
+    dxf_path = tmp_path / "boru_vs_zemin.dxf"
+    doc.saveas(str(dxf_path))
+    parsed_dxf = pp.scan_plan_profile_staged_file(
+        tmp_path=str(dxf_path),
+        safe_name="boru_vs_zemin.dxf",
+        ext=".dxf",
+        unlink_staged=False,
+    )
+    assert parsed_dxf["profile_points"][0]["elevation_m"] == pytest.approx(150.0)
+    assert parsed_dxf["profile_points"][-1]["elevation_m"] == pytest.approx(161.0)
+
+
+def test_vector_extract_profile_single_elevation_band_populates_pipe_elev_m() -> None:
+    words = []
+    for i in range(6):
+        x0 = 100.0 + i * 100.0
+        words.append((x0, 100.0, x0 + 30.0, 112.0, f"{i}+000", 0, 0, 0))
+        words.append((x0, 160.0, x0 + 30.0, 172.0, f"{140.0 + i:.2f}", 0, 1, 0))
+    pts = vpp._extract_vector_text_bands_from_words(words, "single_vec.pdf")
+    assert len(pts) == 6
+    for pt in pts:
+        assert pt.pipe_elev_m is not None
+        assert pt.pipe_elev_m == pytest.approx(pt.ground_elev_m)

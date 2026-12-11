@@ -965,7 +965,7 @@ export function mergePlanProfileScans(
     detectedSheetKind = "hydrotest_section_profile";
   } else if (planKindCount > 0 && hydroKindCount > 0) {
     detectedSheetKind =
-      planKindCount >= hydroKindCount ? "detailed_plan_profile" : "hydrotest_section_profile";
+      planKindCount > hydroKindCount ? "detailed_plan_profile" : "hydrotest_section_profile";
     warnings.push(
       `Yüklenen paftalar arasında ${planKindCount} Detaylı Plan-Profil ve ${hydroKindCount} Hidrostatik Test Profili algılandı; çoğunluk türü (${
         detectedSheetKind === "detailed_plan_profile"

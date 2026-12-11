@@ -1932,6 +1932,8 @@ def _extract_sideways_cad_plan_profile(
             page_count = len(doc)
             page_width = float(rect.width)
             drawings = page.get_drawings()
+            if not drawings:
+                return None
         finally:
             doc.close()
     elif importlib.util.find_spec("pypdf") is not None:
@@ -1947,6 +1949,10 @@ def _extract_sideways_cad_plan_profile(
                 return None
             embedded = (page0.extract_text() or "").strip()
             if len(embedded) >= 40:
+                return None
+            contents = page0.get_contents()
+            raw_stream = contents.get_data() if contents is not None else b""
+            if len(re.findall(rb"\b(?:l|re|c)\b", raw_stream)) < 10:
                 return None
             page_count = len(reader.pages)
         except Exception:
@@ -2596,14 +2602,38 @@ def _extract_dxf_plan_profile(
             sorted_stations = filtered_stations
         kp_xs = [kx for kx, _ in kp_x_map]
 
-        # 3) Zemin kotu bandı: x koordinatları KP bandıyla hizalı sayısal kot satırını bul
-        # Öncelik: ZEMİN etiketine yakın bant veya en yüksek x-hizalamalı sayısal bant
+        # 3) Boru kotu (oncelikli) / zemin kotu bandi: x koordinatlari KP bandiyla hizali sayisal kot satiri
+        boru_y_hints = [
+            y
+            for x, y, txt, layer in items
+            if txt.strip().upper()
+            in {
+                "BORU",
+                "BORU KOTU",
+                "BORU ÜST KOTU",
+                "BORU UST KOTU",
+                "BORU ALTI KOTU",
+                "BORU TOP",
+                "PIPE",
+                "PIPE TOP",
+                "PIPE ELEV",
+            }
+            and ("TABLO" in layer.upper() or x < kp_band[0][0])
+        ]
+        generic_elev_y_hints = [
+            y
+            for x, y, txt, layer in items
+            if txt.strip().upper()
+            in {"KOT", "KOT (M)", "ELEV", "ELEVATION", "ELEVATION (M)", "RAKIM"}
+            and ("TABLO" in layer.upper() or x < kp_band[0][0])
+        ]
         zemin_y_hints = [
             y
             for x, y, txt, layer in items
             if txt.strip().upper() in {"ZEMİN", "ZEMIN", "ZEMİN KOTU", "GROUND"}
             and ("TABLO" in layer.upper() or x < kp_band[0][0])
         ]
+        preferred_y_hints = boru_y_hints or generic_elev_y_hints or zemin_y_hints
         excluded_y_hints = [
             y
             for _x, y, txt, _layer in items
@@ -2649,15 +2679,16 @@ def _extract_dxf_plan_profile(
         chosen_x_tol = 5.0
         use_interp_kp = False
 
-        # Oncelik A: ZEMIN etiketinin tam satirindaki [kx_min-50..kx_max+50] kot metinleri
-        if zemin_y_hints and len(kp_x_map) >= 2:
+        def _match_hint_row_band(hints: list[float]) -> list[tuple[float, float]]:
+            if not (hints and len(kp_x_map) >= 2):
+                return []
             kx_min = min(kx for kx, _ in kp_x_map)
             kx_max = max(kx for kx, _ in kp_x_map)
-            zemin_row_bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
+            row_bands: dict[int, list[tuple[float, float]]] = defaultdict(list)
             for x, y, txt, _ in items:
                 if not (kx_min - 50.0 <= x <= kx_max + 50.0):
                     continue
-                if not any(abs(y - zy) <= 45.0 for zy in zemin_y_hints):
+                if not any(abs(y - hy) <= 45.0 for hy in hints):
                     continue
                 m_el = re.fullmatch(r"(-?\d{2,4}(?:[.,]\d{1,3})?)", txt.strip())
                 if not m_el:
@@ -2668,15 +2699,23 @@ def _extract_dxf_plan_profile(
                 yb = round(y / 20.0) * 20
                 if any(abs(yb - ey) <= 30.0 for ey in excluded_y_hints):
                     continue
-                zemin_row_bands[yb].append((x, val))
-            zemin_valid = [
+                row_bands[yb].append((x, val))
+            valid_rows = [
                 (yb, pts)
-                for yb, pts in zemin_row_bands.items()
+                for yb, pts in row_bands.items()
                 if len(pts) >= 10 and not _is_spacing_band(pts)
             ]
-            if zemin_valid:
-                chosen_elev_band = max(zemin_valid, key=lambda kv: len(kv[1]))[1]
+            if not valid_rows:
+                return []
+            return max(valid_rows, key=lambda kv: len(kv[1]))[1]
+
+        # Oncelik A: Boru kotu etiketi satiri (yoksa genel kot veya zemin kotu etiketi satiri)
+        for hint_group in (boru_y_hints, generic_elev_y_hints, zemin_y_hints):
+            matched_band = _match_hint_row_band(hint_group)
+            if matched_band:
+                chosen_elev_band = matched_band
                 use_interp_kp = True
+                break
 
         if not chosen_elev_band:
             elev_bands = _collect_elev_bands(chosen_x_tol)
@@ -2700,16 +2739,16 @@ def _extract_dxf_plan_profile(
 
             active_elev_bands = filtered_elev_bands or elev_bands
             if active_elev_bands:
-                if zemin_y_hints:
+                if preferred_y_hints:
                     valid_bands = [
                         (yb, pts) for yb, pts in active_elev_bands.items() if len(pts) >= 10
                     ]
                     if valid_bands:
                         closest_band = min(
                             valid_bands,
-                            key=lambda kv: min(abs(kv[0] - zy) for zy in zemin_y_hints),
+                            key=lambda kv: min(abs(kv[0] - zy) for zy in preferred_y_hints),
                         )
-                        if min(abs(closest_band[0] - zy) for zy in zemin_y_hints) <= 60.0:
+                        if min(abs(closest_band[0] - zy) for zy in preferred_y_hints) <= 60.0:
                             chosen_elev_band = closest_band[1]
                         else:
                             chosen_elev_band = max(valid_bands, key=lambda kv: len(kv[1]))[1]
@@ -3301,7 +3340,8 @@ def _build_scanned_profile_response(
     for r in valid_results:
         for pt in r.points:
             kp_r = round(pt.kp_m, 1)
-            pt_map[kp_r] = round(pt.ground_elev_m, 3)
+            eff_elev = pt.pipe_elev_m if pt.pipe_elev_m is not None else pt.ground_elev_m
+            pt_map[kp_r] = round(eff_elev, 3)
             all_stations_set.add(kp_r)
         if r.start_kp_m is not None:
             all_stations_set.add(round(r.start_kp_m, 1))
@@ -3398,8 +3438,13 @@ def _build_scanned_profile_response(
     od_mm = pipe_meta_fallback.get("outside_diameter_mm") or next(
         (r.od_mm for r in valid_results if r.od_mm is not None), None
     )
-    wt_mm = pipe_meta_fallback.get("wall_thickness_mm") or _dominant_wall_thickness_from_scanned(
-        valid_results
+    wt_mm = (
+        pipe_meta_fallback.get("wall_thickness_mm")
+        or _dominant_wall_thickness_from_scanned(valid_results)
+        or next(
+            (r.wall_thickness_mm for r in valid_results if r.wall_thickness_mm is not None),
+            None,
+        )
     )
     design_p = pipe_meta_fallback.get("design_pressure_bar") or next(
         (r.design_pressure_bar for r in valid_results if r.design_pressure_bar is not None), None
@@ -3638,13 +3683,9 @@ def _parse_multipage_hydrotest_text_pages(
 
         # 1) Section label
         sec_lbl: str | None = None
-        m_sec = scanned_profile_ocr._SECTION_NUM_RE.search(txt)
-        if m_sec:
-            sec_lbl = f"BÖLÜM {m_sec.group(1)}"
-        else:
-            m_bol = re.search(r"(?i)\bB[ÖO]L[ÜU]M\s*[-:#]?\s*(\d+)\b", txt)
-            if m_bol:
-                sec_lbl = f"BÖLÜM {m_bol.group(1)}"
+        sec_num = scanned_profile_ocr._extract_section_number(txt)
+        if sec_num:
+            sec_lbl = f"BÖLÜM {sec_num}"
 
         # 2) Start / End KP (prefer explicit EM: X & EM: Y range, then EM: KPs, then general KPs)
         s_val: float | None = None
@@ -3777,7 +3818,8 @@ def _build_vector_band_response(
     all_stations_set: set[float] = set()
     for pt in vec_res.points:
         kp_r = round(pt.kp_m, 2)
-        pt_map[kp_r] = round(pt.ground_elev_m, 3)
+        eff_elev = pt.pipe_elev_m if pt.pipe_elev_m is not None else pt.ground_elev_m
+        pt_map[kp_r] = round(eff_elev, 3)
         all_stations_set.add(kp_r)
         if pt.plan_x_m is not None and pt.plan_z_m is not None:
             plan_track.append((kp_r, round(pt.plan_x_m, 3), round(pt.plan_z_m, 3)))

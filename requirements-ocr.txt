@@ -44,8 +44,8 @@ winrt-Windows.Storage.Streams~=3.2.1.0; sys_platform == "win32"
 winrt-Windows.Data.Pdf~=3.2.1.0; sys_platform == "win32"
 winrt-Windows.UI~=3.2.1.0; sys_platform == "win32"
 
-# Windows (<3.13) icin opsiyonel yedek cevrimdisi OCR motoru (rapidocr-onnxruntime Py3.13 desteklemez; WinRT/Tesseract yedegi aktiftir)
-rapidocr-onnxruntime>=1.3.0; sys_platform == "win32" and python_version < "3.13"
+# Windows & Linux (<3.13) icin opsiyonel/birincil cevrimdisi OCR motoru (rapidocr-onnxruntime Py3.13 desteklemez; Tesseract yedegi aktiftir)
+rapidocr-onnxruntime>=1.3.0; (sys_platform == "win32" or sys_platform == "linux") and python_version < "3.13"
 
 # Opsiyonel: taranmis PDF sayfalarini goruntuye cevirmek icin
 # pypdfium2 (Apache-2.0 / BSD-3-Clause; ek sistem binary'si gerektirmez)

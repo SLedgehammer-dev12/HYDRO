@@ -125,15 +125,17 @@ def _build_profile_from_master_alignment(
     pts: list[ElevationPoint] = []
     for p in raw_pts:
         kp = as_float(p.get("kp_m") if "kp_m" in p else p.get("station_m"))
-        el = as_float(p.get("elevation_m") if "elevation_m" in p else p.get("ground_elev_m"))
+        p_el = as_float(p.get("pipe_elev_m"))
+        g_el = as_float(p.get("ground_elev_m"))
+        raw_el = as_float(p.get("elevation_m"))
+        el = p_el if p_el is not None else (raw_el if raw_el is not None else g_el)
         if kp is None or el is None:
             continue
-        g_el = as_float(p.get("ground_elev_m"))
         pts.append(
             ElevationPoint(
                 kp_m=kp,
                 ground_elev_m=g_el if g_el is not None else el,
-                pipe_elev_m=as_float(p.get("pipe_elev_m")),
+                pipe_elev_m=p_el if p_el is not None else el,
                 plan_x_m=as_float(p.get("plan_x_m")),
                 plan_z_m=as_float(p.get("plan_z_m")),
                 source_file=str(p.get("source_file") or ""),

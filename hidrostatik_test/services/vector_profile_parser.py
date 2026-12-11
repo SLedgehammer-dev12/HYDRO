@@ -613,9 +613,11 @@ def _extract_vector_text_bands_from_words(
         if best_pair is not None:
             ground_pts, pipe_pts = best_pair[1], best_pair[2]
         else:
-            ground_pts = max(elev_bands, key=lambda b: (b[2], b[1]))[3]
+            single_pts = max(elev_bands, key=lambda b: (b[2], b[1]))[3]
+            ground_pts, pipe_pts = single_pts, single_pts
     else:
         ground_pts = elev_bands[0][3]
+        pipe_pts = elev_bands[0][3]
 
     def match_val(pts_list: list[tuple[float, float]], target_x: float) -> float | None:
         if not pts_list:

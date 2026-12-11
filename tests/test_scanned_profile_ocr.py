@@ -313,6 +313,110 @@ class TestScannedProfileOcrHardening(unittest.TestCase):
         self.assertEqual(pages[0][1].size, (600, 400))
         mock_render.assert_called_once()
 
+    def test_is_hydrotest_section_profile_accepts_excel_chart_without_em_ym(self) -> None:
+        toks = [
+            _tok('16" POZANTI İLÇESİ DGBH YAPIM İŞİ PROJESİ', 200, 120, 450, 22),
+            _tok("HİDROSTATİK TEST PROFİLİ", 260, 150, 320, 22),
+            _tok("1. BÖLÜM", 360, 180, 120, 22),
+            _tok("НеHmax=42,86", 420, 210, 140, 20),
+            _tok("Hmin=32,46", 520, 340, 120, 20),
+            _tok("0+000", 220, 680, 60, 16),
+            _tok("3+006", 450, 680, 60, 16),
+            _tok("7+722", 780, 680, 60, 16),
+            _tok("UZUNLUK :", 200, 900, 110, 18),
+            _tok("7722,00", 350, 900, 90, 18),
+        ]
+        self.assertTrue(sp.is_hydrotest_section_profile(toks))
+
+    def test_excel_line_chart_extracts_split_kps_scalar_wt_od_and_discrepancy_warnings(
+        self,
+    ) -> None:
+        img = Image.new("RGB", (1200, 900), "white")
+        toks = [
+            _tok('16" POZANTI İLÇESİ DGBH YAPIM İŞİ PROJESİ', 220, 80, 450, 20),
+            _tok("HİDROSTATİK TEST PROFİLİ", 260, 110, 300, 20),
+            _tok("2. BÖLÜM", 360, 140, 110, 20),
+            _tok("NOT: Boru et kalınlığı 5.20 mm dir.", 220, 840, 320, 18),
+            # Y-axis ticks (linear: z = 150 at cy=150, z = 0 at cy=600 -> slope = -1/3)
+            _tok("150,00", 120, 142, 60, 16),
+            _tok("100,00", 120, 292, 60, 16),
+            _tok("50,00", 120, 442, 60, 16),
+            _tok("0,00", 120, 592, 60, 16),
+            # X-axis KP ticks (including merged multi-KP token)
+            _tok("7+722", 220, 615, 60, 16),
+            _tok("16+597", 450, 615, 60, 16),
+            _tok("22+158 23+058 24+994", 660, 615, 340, 16),
+            # Callout box with deliberate discrepancy (HsHmin=37,89 vs chart 42,86)
+            _tok("HsHmin =37,89", 230, 220, 130, 18),
+            # Chart point labels matching KP X positions and Y-axis heights
+            _tok("42,86", 230, 464, 48, 16),
+            _tok("84,27", 460, 340, 48, 16),
+            _tok("100,88", 690, 290, 56, 16),
+            _tok("87,21", 805, 331, 48, 16),
+            _tok("130,50", 920, 201, 56, 16),
+            # Summary table below KP axis
+            _tok("H s", 220, 700, 40, 16),
+            _tok("42,86", 340, 700, 55, 16),
+            _tok("H max", 220, 725, 55, 16),
+            _tok("130,50", 340, 725, 60, 16),
+            _tok("H min", 220, 750, 55, 16),
+            _tok("42,86", 340, 750, 55, 16),
+            _tok("H e", 220, 775, 40, 16),
+            _tok("130,50", 340, 775, 60, 16),
+            _tok("UZUNLUK :", 220, 800, 90, 16),
+            _tok("17.272,00", 340, 800, 80, 16),
+        ]
+        res = sp.parse_hydrotest_section_profile_image(
+            img,
+            "pozanti_2.pdf",
+            page_idx=0,
+            initial_tokens=toks,
+            orientation_deg=270,
+        )
+        self.assertEqual(res.section_name, "BÖLÜM 2")
+        self.assertAlmostEqual(res.start_kp_m or 0.0, 7722.0, places=1)
+        self.assertAlmostEqual(res.end_kp_m or 0.0, 24994.0, places=1)
+        self.assertAlmostEqual(res.od_mm or 0.0, 406.4, places=1)
+        self.assertAlmostEqual(res.wall_thickness_mm or 0.0, 5.20, places=2)
+        self.assertEqual(len(res.points), 5)
+        self.assertAlmostEqual(res.points[0].ground_elev_m, 42.86, places=2)
+        self.assertAlmostEqual(res.points[0].pipe_elev_m or 0.0, 42.86, places=2)
+        self.assertAlmostEqual(res.points[-1].ground_elev_m, 130.50, places=2)
+        self.assertAlmostEqual(res.points[-1].pipe_elev_m or 0.0, 130.50, places=2)
+        self.assertTrue(any("uyuşmuyor" in w for w in res.warnings))
+
+    def test_merge_tesseract_word_tokens_groups_phrase_on_same_line(self) -> None:
+        words = [
+            _tok("1.", 100, 200, 20, 18),
+            _tok("BÖLÜM", 128, 200, 72, 18),
+            _tok("Hs", 300, 200, 24, 18),
+            _tok("=", 330, 200, 12, 18),
+            _tok("35,14", 348, 200, 46, 18),
+        ]
+        merged = sp._merge_tesseract_word_tokens(words)
+        texts = [t.text for t in merged]
+        self.assertIn("1. BÖLÜM", texts)
+        self.assertIn("Hs = 35,14", texts)
+
+    def test_extract_profile_from_tokens_single_elevation_populates_pipe_elev_m(self) -> None:
+        toks = [
+            _tok("0+000", 100, 100, 45, 16),
+            _tok("0+500", 250, 100, 45, 16),
+            _tok("1+000", 400, 100, 45, 16),
+            _tok("1+500", 550, 100, 45, 16),
+            _tok("2+000", 700, 100, 45, 16),
+            _tok("105.4", 100, 180, 40, 16),
+            _tok("112.8", 250, 180, 40, 16),
+            _tok("120.2", 400, 180, 40, 16),
+            _tok("118.6", 550, 180, 40, 16),
+            _tok("125.0", 700, 180, 40, 16),
+        ]
+        pts, _conf = sp.extract_profile_from_tokens(toks, "single_band.pdf")
+        self.assertEqual(len(pts), 5)
+        for pt in pts:
+            self.assertIsNotNone(pt.pipe_elev_m)
+            self.assertEqual(pt.pipe_elev_m, pt.ground_elev_m)
+
 
 if __name__ == "__main__":
     unittest.main()

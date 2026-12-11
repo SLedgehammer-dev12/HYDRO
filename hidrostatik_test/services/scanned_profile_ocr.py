@@ -123,6 +123,7 @@ _OD_CAP_INCH_RE = re.compile(
 )
 _OD_PIPELINE_INCH_RE = re.compile(
     r'(?i)(\d{1,2})\s*(?:"|”|\'\'|″|inch\b|inç\b)\s*'
+    r"(?:[A-Za-zÇĞİÖŞÜçğıöşü0-9._-]+\s+){0,3}"
     r"(?:gas\s+pipeline|pipeline|do[ğg]al\s*gaz|boru\s*hatt[ıi]|dgbh|api\s*5l|api\s*x)"
 )
 
@@ -155,7 +156,7 @@ _DOMAIN_KEYWORDS = (
 )
 
 _CALLOUT_ELEV_RE = re.compile(
-    r"(?i)\b(H(?:s|e|max|min)(?:\s*/\s*H(?:s|e|max|min))?)\s*[:;.]?\s*([0-9][0-9., ]{2,11})"
+    r"(?i)\b(H(?:s|e|max|min)(?:\s*[/]?\s*H(?:s|e|max|min))?)\s*[:;.=]*\s*([0-9][0-9.,‚ ]{1,11})"
 )
 _EM_KP_RE = re.compile(r"(?i)\bEM\s*[:;.]?\s*(-?\d{1,3}\s*[+/I|]\s*\d{1,3}(?:[.,]\d+)?)")
 _YM_KP_RE = re.compile(r"(?i)\bYM\s*[:;.]?\s*(-?\d{1,3}\s*[+/I|]\s*\d{1,3}(?:[.,]\d+)?)")
@@ -163,7 +164,13 @@ _TITLE_EM_RANGE_RE = re.compile(
     r"(?i)EM\s*[:;.]?\s*(-?\d{1,3}\s*\+\s*\d{1,3}[.,]\d+)\s*[&\-–]\s*EM\s*[:;.]?\s*"
     r"(-?\d{1,3}\s*\+\s*\d{1,3}[.,]\d+)"
 )
-_SECTION_NUM_RE = re.compile(r"(?i)\bSECTION\s*[-:#]?\s*(\d+)\b")
+_SECTION_NUM_RE = re.compile(
+    r"(?i)(?:\bSECTION\s*[-:#]?\s*(\d+)\b|\b(\d+)\s*\.\s*B[ÖO]L[ÜU]M\b|\bB[ÖO]L[ÜU]M\s*[-:#]?\s*(\d+)\b)"
+)
+_SCALAR_WT_RE = re.compile(
+    r"(?i)(?:et\s*kal[ıi]nl[ıi][ğg][ıi]\s*[:=]?\s*(\d{1,2}(?:[.,]\d{1,2})?)\s*mm\b|"
+    r"\b(\d{1,2}(?:[.,]\d{1,2})?)\s*mm\s*(?:boru\s*)?et\s*kal[ıi]nl[ıi][ğg][ıi])"
+)
 _WT_MM_RE = re.compile(r"(?i)(\d{1,2}\s*[.,]\s*\d{1,2})\s*mm\b")
 _LEN_M_RE = re.compile(r"(?i)(\d{1,4}\s*[.,]\s*\d{1,2})\s*m\b")
 _LEN_SPACE_M_RE = re.compile(r"(?i)\b(\d{1,4})\s+(\d{2})\s*m\b")
@@ -255,6 +262,7 @@ class ScannedProfileResult:
     confidence: float = 0.0
     text_dump: str = ""
     warnings: list[str] = field(default_factory=list)
+    wall_thickness_mm: float | None = None
 
 
 @dataclass
@@ -266,6 +274,51 @@ class _CalloutBlock:
     em_kp_m: float | None = None
     ym_kp_m: float | None = None
     feature_texts: list[str] = field(default_factory=list)
+
+
+_CYRILLIC_HOMOGLYPH_TRANS = str.maketrans(
+    {
+        "Н": "H",
+        "н": "h",
+        "е": "e",
+        "Е": "E",
+        "а": "a",
+        "А": "A",
+        "о": "o",
+        "О": "O",
+        "р": "p",
+        "Р": "P",
+        "с": "c",
+        "С": "C",
+        "\u201a": ",",
+    }
+)
+
+
+def _normalize_ocr_profile_text(text: str) -> str:
+    """Normalize Cyrillic OCR homoglyphs, low-9 commas, and stray box brackets."""
+    cleaned = text.translate(_MOJIBAKE_TRANS).translate(_CYRILLIC_HOMOGLYPH_TRANS)
+    cleaned = re.sub(r"[|\[\]]", " ", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def _extract_section_number(text: str) -> str | None:
+    m_sec = _SECTION_NUM_RE.search(_normalize_ocr_profile_text(text))
+    if not m_sec:
+        return None
+    return next((g for g in m_sec.groups() if g), None)
+
+
+def _extract_scalar_wall_thickness_mm(text_dump: str) -> float | None:
+    norm = _normalize_ocr_profile_text(text_dump)
+    for m in _SCALAR_WT_RE.finditer(norm):
+        raw = next((g for g in m.groups() if g), None)
+        if not raw:
+            continue
+        val = parse_number(raw)
+        if val is not None and 2.0 <= val <= 40.0:
+            return round(val, 2)
+    return None
 
 
 def _ascii_upper(text: str) -> str:
@@ -683,7 +736,7 @@ def _run_tokens_single_image(
             data = pytesseract.image_to_data(
                 pil_img, lang="eng", timeout=20, output_type=pytesseract.Output.DICT
             )
-        tokens = []
+        raw_tokens: list[OcrToken] = []
         n_items = len(data.get("text", []))
         for i in range(n_items):
             txt = str(data["text"][i] or "").strip()
@@ -695,14 +748,55 @@ def _run_tokens_single_image(
             y0 = offset_y + float(data["top"][i])
             x1 = x0 + float(data["width"][i])
             y1 = y0 + float(data["height"][i])
-            tokens.append(OcrToken(text=txt, confidence=conf, x0=x0, y0=y0, x1=x1, y1=y1))
-        if tokens:
-            return (tokens, "tesseract", None)
+            raw_tokens.append(OcrToken(text=txt, confidence=conf, x0=x0, y0=y0, x1=x1, y1=y1))
+        if raw_tokens:
+            return (_merge_tesseract_word_tokens(raw_tokens), "tesseract", None)
     except Exception as exc:
         errors.append(f"tesseract: {exc}")
 
     warn = "; ".join(errors) if errors else "OCR motoru metin algilayamadi."
     return ([], "none", warn)
+
+
+def _merge_tesseract_word_tokens(raw_tokens: Sequence[OcrToken]) -> list[OcrToken]:
+    """Merge adjacent horizontal Tesseract word tokens into phrase/line tokens."""
+    if len(raw_tokens) <= 1:
+        return list(raw_tokens)
+    ordered = sorted(raw_tokens, key=lambda t: (round(t.cy / 8.0), t.x0))
+    lines: list[list[OcrToken]] = []
+    for tok in ordered:
+        h_tok = max(4.0, tok.y1 - tok.y0)
+        placed = False
+        for line in reversed(lines):
+            ref = line[-1]
+            h_ref = max(4.0, ref.y1 - ref.y0)
+            h_max = max(h_tok, h_ref)
+            if abs(tok.cy - ref.cy) <= 0.55 * h_max:
+                gap = tok.x0 - ref.x1
+                if -0.4 * h_max <= gap <= 1.6 * h_max:
+                    line.append(tok)
+                    placed = True
+                    break
+        if not placed:
+            lines.append([tok])
+
+    merged: list[OcrToken] = []
+    for grp in lines:
+        grp.sort(key=lambda t: t.x0)
+        if len(grp) == 1:
+            merged.append(grp[0])
+            continue
+        merged.append(
+            OcrToken(
+                text=" ".join(t.text for t in grp),
+                confidence=sum(t.confidence for t in grp) / len(grp),
+                x0=min(t.x0 for t in grp),
+                y0=min(t.y0 for t in grp),
+                x1=max(t.x1 for t in grp),
+                y1=max(t.y1 for t in grp),
+            )
+        )
+    return merged
 
 
 def _dedupe_tokens(tokens: Sequence[OcrToken], tol_px: float = 18.0) -> list[OcrToken]:
@@ -1466,9 +1560,11 @@ def extract_profile_from_tokens(
         if best_pair is not None:
             ground_pts, pipe_pts = best_pair[1], best_pair[2]
         else:
-            ground_pts = max(elev_bands, key=lambda b: (b[2], b[1]))[3]
+            single_pts = max(elev_bands, key=lambda b: (b[2], b[1]))[3]
+            ground_pts, pipe_pts = single_pts, single_pts
     else:
         ground_pts = elev_bands[0][3]
+        pipe_pts = elev_bands[0][3]
 
     def _match_pt(
         pts_list: Sequence[tuple[float, float, float]], target_x: float
@@ -1496,11 +1592,12 @@ def extract_profile_from_tokens(
         assert g_hit is not None or p_hit is not None
         g_elev = g_hit[0] if g_hit is not None else p_hit[0]  # type: ignore[index]
         e_conf = g_hit[1] if g_hit is not None else p_hit[1]  # type: ignore[index]
-        p_elev = (
-            p_hit[0]
-            if (p_hit is not None and g_hit is not None and abs(p_hit[0] - g_elev) <= 15.0)
-            else None
-        )
+        if p_hit is not None and g_hit is not None:
+            p_elev: float | None = p_hit[0] if abs(p_hit[0] - g_elev) <= 15.0 else None
+        elif p_hit is not None:
+            p_elev = p_hit[0]
+        else:
+            p_elev = None
         c_here = min(1.0, max(0.3, 0.5 * (kp_tok.confidence + e_conf)))
         confs.append(c_here)
         points.append(
@@ -1984,7 +2081,7 @@ def is_hydrotest_section_profile(tokens: Sequence[OcrToken]) -> bool:
     """Return True when OCR tokens match a graphical Hydrostatic Test Activity Section Profile."""
     if not tokens:
         return False
-    joined = "\n".join(t.text for t in tokens)
+    joined = _normalize_ocr_profile_text("\n".join(t.text for t in tokens))
     up = _ascii_upper(joined)
     has_banner = bool(
         re.search(r"HIDROSTATIK\s+TEST\s+(?:AKTIVITESI\s+)?PROFILI", up)
@@ -1993,8 +2090,20 @@ def is_hydrotest_section_profile(tokens: Sequence[OcrToken]) -> bool:
     callout_hits = len(_CALLOUT_ELEV_RE.findall(joined))
     has_em = bool(_EM_KP_RE.search(joined))
     has_ym = bool(_YM_KP_RE.search(joined))
+    has_summary_table = bool(
+        "UZUNLUK" in up
+        and sum(
+            1
+            for kw in ("H S", "HS", "H MAX", "HMAX", "H MIN", "HMIN", "H E", "HE")
+            if re.search(rf"\b{kw.replace(' ', r'\s*')}\b", up)
+        )
+        >= 2
+    )
+    kp_axis_hits = len(KP_PATTERN.findall(joined))
     signals = int(has_banner) + int(callout_hits >= 1) + int(has_em and has_ym)
-    return signals >= 2
+    return signals >= 2 or bool(
+        has_banner and (callout_hits >= 1 or has_summary_table or kp_axis_hits >= 3)
+    )
 
 
 def _parse_elev_value(raw_num: str) -> float | None:
@@ -2013,9 +2122,9 @@ def _extract_title_em_range(
     sec_name: str | None = None
 
     for t in tokens:
-        txt = t.text.strip()
-        if not sec_name and (m_sec := _SECTION_NUM_RE.search(txt)):
-            sec_name = f"BÖLÜM {m_sec.group(1)}"
+        txt = _normalize_ocr_profile_text(t.text)
+        if not sec_name and (sec_num := _extract_section_number(txt)):
+            sec_name = f"BÖLÜM {sec_num}"
         if t.cy >= 0.78 * h and (m_rng := _TITLE_EM_RANGE_RE.search(txt)):
             k0 = parse_kp_to_m(m_rng.group(1))
             k1 = parse_kp_to_m(m_rng.group(2))
@@ -2076,7 +2185,7 @@ def _group_callout_blocks(tokens: Sequence[OcrToken], w: int, h: int) -> list[_C
 
     clusters: list[list[OcrToken]] = []
     for tok in sorted(kept, key=lambda t: (t.cy, t.cx)):
-        txt = tok.text.strip()
+        txt = _normalize_ocr_profile_text(tok.text)
         if _STAMP_NOISE_RE.search(txt):
             continue
         is_elev = bool(_CALLOUT_ELEV_RE.search(txt))
@@ -2108,7 +2217,7 @@ def _group_callout_blocks(tokens: Sequence[OcrToken], w: int, h: int) -> list[_C
             cy=sum(item.cy for item in cl) / len(cl),
         )
         for item in sorted(cl, key=lambda x: x.cy):
-            txt = item.text.strip()
+            txt = _normalize_ocr_profile_text(item.text)
             if m_el := _CALLOUT_ELEV_RE.search(txt):
                 z = _parse_elev_value(m_el.group(2))
                 if z is not None:
@@ -2641,6 +2750,7 @@ def parse_hydrotest_section_profile_image(
                     ProfilePoint(
                         kp_m=round(float(kp_val), 2),
                         ground_elev_m=round(z_val, 3),
+                        pipe_elev_m=round(z_val, 3),
                         source_file=filename,
                         confidence=0.90,
                     )
@@ -2652,13 +2762,37 @@ def parse_hydrotest_section_profile_image(
                 ProfilePoint(
                     kp_m=round(a_kp, 2),
                     ground_elev_m=round(a_z, 3),
+                    pipe_elev_m=round(a_z, 3),
                     source_file=filename,
                     confidence=0.96,
                 )
             )
     points.sort(key=lambda p: p.kp_m)
 
-    if not calibrated and anchors:
+    if not calibrated and len(points) < 3:
+        chart_pts, chart_s, chart_e, chart_warns = _extract_chart_axis_points_and_summary(
+            pil_img=pil_img,
+            tokens=tokens,
+            blocks=blocks,
+            w=w,
+            h=h,
+            filename=filename,
+            page_idx=page_idx,
+            sec_name=sec_name,
+        )
+        if len(chart_pts) >= 2:
+            points = chart_pts
+            if start_em is None and chart_s is not None:
+                start_em = chart_s
+            if end_em is None and chart_e is not None:
+                end_em = chart_e
+            warnings.extend(w_msg for w_msg in chart_warns if w_msg not in warnings)
+        elif anchors:
+            warnings.append(
+                f"{filename} (Sayfa {page_idx + 1}, {sec_name or 'Profil'}): Egri piksel kalibrasyonu yetersiz oldugu icin "
+                f"yalnizca kesin cagri noktalari ({len(anchors)} nokta) alindi."
+            )
+    elif not calibrated and anchors:
         warnings.append(
             f"{filename} (Sayfa {page_idx + 1}, {sec_name or 'Profil'}): Egri piksel kalibrasyonu yetersiz oldugu icin "
             f"yalnizca kesin cagri noktalari ({len(anchors)} nokta) alindi."
@@ -2686,6 +2820,7 @@ def parse_hydrotest_section_profile_image(
 
     text_dump = tokens_to_lines(tokens)
     od_mm, smys_mpa, grade, design_p, loc_cls = _extract_meta_from_text_dump(text_dump)
+    scalar_wt_mm = _extract_scalar_wall_thickness_mm(text_dump)
     mean_conf = round(sum(p.confidence for p in points) / len(points), 3) if points else 0.3
 
     return ScannedProfileResult(
@@ -2707,7 +2842,324 @@ def parse_hydrotest_section_profile_image(
         confidence=mean_conf,
         text_dump=text_dump,
         warnings=warnings,
+        wall_thickness_mm=scalar_wt_mm,
     )
+
+
+def _extract_chart_axis_points_and_summary(
+    *,
+    pil_img: Image.Image,
+    tokens: Sequence[OcrToken],
+    blocks: Sequence[_CalloutBlock],
+    w: int,
+    h: int,
+    filename: str,
+    page_idx: int,
+    sec_name: str | None,
+) -> tuple[list[ProfilePoint], float | None, float | None, list[str]]:
+    """Extract (kp, elev) vertices from Excel/line-chart hydrotest profiles using KP axis + data labels."""
+    import numpy as np
+
+    warns: list[str] = []
+    # 1) Detect horizontal X-axis KP tick band in lower half of the chart
+    raw_kp_hits: list[tuple[float, float, float]] = []  # (kp_m, cx, cy)
+    for tok in tokens:
+        if not (0.52 * h <= tok.cy <= 0.84 * h):
+            continue
+        norm_txt = _normalize_ocr_profile_text(tok.text)
+        matches = list(KP_PATTERN.finditer(norm_txt))
+        if not matches:
+            continue
+        kps_in_tok = [kp for m in matches if (kp := parse_kp_to_m(m.group(0))) is not None]
+        if not kps_in_tok:
+            continue
+        if len(kps_in_tok) == 1:
+            raw_kp_hits.append((kps_in_tok[0], tok.cx, tok.cy))
+        else:
+            span_w = max(1.0, tok.x1 - tok.x0)
+            for j, kp_v in enumerate(kps_in_tok):
+                cx_j = tok.x0 + ((j + 0.5) / len(kps_in_tok)) * span_w
+                raw_kp_hits.append((kp_v, cx_j, tok.cy))
+
+    if len(raw_kp_hits) < 2:
+        return ([], None, None, warns)
+
+    # Cluster by cy to isolate the KP axis row
+    cy_clusters: list[list[tuple[float, float, float]]] = []
+    for item in sorted(raw_kp_hits, key=lambda x: x[2]):
+        placed = False
+        for cl in cy_clusters:
+            med_cy = sum(x[2] for x in cl) / len(cl)
+            if abs(item[2] - med_cy) <= 0.03 * h:
+                cl.append(item)
+                placed = True
+                break
+        if not placed:
+            cy_clusters.append([item])
+
+    best_kp_cluster = max(cy_clusters, key=len)
+    if len(best_kp_cluster) < 2:
+        return ([], None, None, warns)
+
+    y_kp_band = sum(x[2] for x in best_kp_cluster) / len(best_kp_cluster)
+    best_kp_cluster.sort(key=lambda x: x[1])
+
+    # Enforce monotonic KP sequence along X (drop non-monotonic outliers)
+    kp_ticks: list[tuple[float, float]] = []
+    for kp_v, cx_v, _cy_v in best_kp_cluster:
+        if kp_ticks and kp_v < kp_ticks[-1][0] - 1.0:
+            continue
+        if (
+            kp_ticks
+            and abs(kp_v - kp_ticks[-1][0]) < 0.5
+            and abs(cx_v - kp_ticks[-1][1]) < 0.02 * w
+        ):
+            continue
+        kp_ticks.append((kp_v, cx_v))
+
+    if len(kp_ticks) < 2:
+        return ([], None, None, warns)
+
+    min_kp_x = kp_ticks[0][1]
+    max_kp_x = kp_ticks[-1][1]
+    dxs = [
+        kp_ticks[i + 1][1] - kp_ticks[i][1]
+        for i in range(len(kp_ticks) - 1)
+        if kp_ticks[i + 1][1] > kp_ticks[i][1]
+    ]
+    median_dx = (
+        sorted(dxs)[len(dxs) // 2]
+        if dxs
+        else max(20.0, (max_kp_x - min_kp_x) / max(1, len(kp_ticks) - 1))
+    )
+
+    # 2) Y-axis tick calibration to validate data-label elevation values
+    y_axis_pairs: list[tuple[float, float]] = []  # (cy, z_m)
+    num_re = re.compile(r"^-?\d{1,4}(?:[.,]\d{1,3})?$")
+    for tok in tokens:
+        if not (0.04 * h <= tok.cy < y_kp_band - 0.01 * h):
+            continue
+        if tok.cx >= min_kp_x - 0.015 * w:
+            continue
+        clean = re.sub(r"\s+", "", _normalize_ocr_profile_text(tok.text))
+        if not num_re.match(clean):
+            continue
+        val = _parse_elev_value(clean)
+        if val is not None:
+            y_axis_pairs.append((tok.cy, val))
+
+    y_slope: float | None = None
+    y_intercept: float | None = None
+    z_axis_min: float | None = None
+    z_axis_max: float | None = None
+    if len(y_axis_pairs) >= 3:
+        ys_a = np.asarray([p[0] for p in y_axis_pairs], dtype=float)
+        zs_a = np.asarray([p[1] for p in y_axis_pairs], dtype=float)
+        if np.ptp(ys_a) >= 20.0 and np.ptp(zs_a) >= 1.0:
+            s_fit, b_fit = np.polyfit(ys_a, zs_a, 1)
+            resids = np.abs(s_fit * ys_a + b_fit - zs_a)
+            keep = resids <= 2.5
+            if int(np.sum(keep)) >= 3 and np.ptp(ys_a[keep]) >= 20.0:
+                s_fit, b_fit = np.polyfit(ys_a[keep], zs_a[keep], 1)
+                max_r = float(np.max(np.abs(s_fit * ys_a[keep] + b_fit - zs_a[keep])))
+                if s_fit < -0.005 and max_r <= 2.5:
+                    y_slope = float(s_fit)
+                    y_intercept = float(b_fit)
+                    z_axis_min = float(np.min(zs_a[keep]))
+                    z_axis_max = float(np.max(zs_a[keep]))
+
+    # 3) Collect elevation data-label tokens inside the plot region
+    label_cands: list[tuple[float, float, float]] = []  # (z_val, cx, cy)
+    for tok in tokens:
+        if not (0.04 * h <= tok.cy < y_kp_band - 0.015 * h):
+            continue
+        if not (min_kp_x - 0.05 * w <= tok.cx <= max_kp_x + 0.05 * w):
+            continue
+        norm_txt = _normalize_ocr_profile_text(tok.text)
+        if _CALLOUT_ELEV_RE.search(norm_txt) or _STAMP_NOISE_RE.search(norm_txt):
+            continue
+        if KP_PATTERN.search(norm_txt) or re.search(r"[A-Za-zÇĞIİÖŞÜçğıöşü]{2,}", norm_txt):
+            continue
+        for m_num in re.finditer(r"-?\d{1,4}[.,]\d{1,3}", norm_txt):
+            val = _parse_elev_value(m_num.group(0))
+            if val is None:
+                continue
+            if (
+                y_slope is not None
+                and y_intercept is not None
+                and z_axis_min is not None
+                and z_axis_max is not None
+            ):
+                pred_z = y_slope * tok.cy + y_intercept
+                tol_z = max(18.0, 0.30 * max(10.0, z_axis_max - z_axis_min))
+                if abs(val - pred_z) > tol_z:
+                    continue
+            label_cands.append((val, tok.cx, tok.cy))
+
+    # Match each label to its nearest KP tick column
+    matched_by_idx: dict[int, tuple[float, float]] = {}  # idx -> (z_val, dist_x)
+    for z_val, cx_v, cy_v in label_cands:
+        best_idx = min(range(len(kp_ticks)), key=lambda i: abs(cx_v - kp_ticks[i][1]))
+        dx = abs(cx_v - kp_ticks[best_idx][1])
+        if dx > 0.62 * median_dx:
+            continue
+        prev = matched_by_idx.get(best_idx)
+        if prev is None:
+            matched_by_idx[best_idx] = (z_val, dx)
+        else:
+            # Prefer closer X; break near-ties using Y-axis prediction if available
+            if dx + 3.0 < prev[1]:
+                matched_by_idx[best_idx] = (z_val, dx)
+            elif abs(dx - prev[1]) <= 3.0 and y_slope is not None and y_intercept is not None:
+                pred_z = y_slope * cy_v + y_intercept
+                if abs(z_val - pred_z) < abs(prev[0] - pred_z):
+                    matched_by_idx[best_idx] = (z_val, dx)
+
+    # 4) Parse summary block (Hs, Hmax, Hmin, He, UZUNLUK) below KP axis
+    summary: dict[str, float] = {}
+    summary_lbl_re = re.compile(r"(?i)^(?:H\s*(s|max|min|e)|UZUNLUK)\s*[:.=]?$")
+    lbl_tokens: list[tuple[str, OcrToken]] = []
+    val_tokens: list[tuple[float, OcrToken]] = []
+    for tok in tokens:
+        if tok.cy <= y_kp_band + 0.02 * h:
+            continue
+        norm_txt = _normalize_ocr_profile_text(tok.text)
+        m_lbl = summary_lbl_re.match(norm_txt)
+        if m_lbl:
+            key = (
+                "UZUNLUK" if "UZUNLUK" in norm_txt.upper() else f"H{(m_lbl.group(1) or '').lower()}"
+            )
+            lbl_tokens.append((key, tok))
+            continue
+        if _STAMP_NOISE_RE.search(norm_txt):
+            continue
+        clean_num = re.sub(r"\s+", "", norm_txt.rstrip("."))
+        # Accept Turkish thousands format like 17.272,00 or 14156,00 or 230,31
+        if re.match(r"^-?\d{1,3}(?:\.\d{3})+(?:,\d{1,3})?$", clean_num):
+            clean_num = clean_num.replace(".", "").replace(",", ".")
+            try:
+                val = float(clean_num)
+                val_tokens.append((val, tok))
+            except ValueError:
+                pass
+        elif re.match(r"^-?\d{1,5}(?:[.,]\d{1,3})?$", clean_num):
+            val = parse_number(clean_num)
+            if val is not None:
+                val_tokens.append((float(val), tok))
+
+    used_val_ids: set[int] = set()
+    for key, ltok in sorted(lbl_tokens, key=lambda x: x[1].cy):
+        best_vi: int | None = None
+        best_dx = 1e9
+        for vi, (v_num, vtok) in enumerate(val_tokens):
+            if vi in used_val_ids:
+                continue
+            if vtok.cx <= ltok.x1 - 5.0 or vtok.cx > ltok.x1 + 0.35 * w:
+                continue
+            if abs(vtok.cy - ltok.cy) <= 0.022 * h:
+                dx = vtok.cx - ltok.x1
+                if dx < best_dx:
+                    best_dx = dx
+                    best_vi = vi
+        if best_vi is not None:
+            used_val_ids.add(best_vi)
+            summary[key] = round(val_tokens[best_vi][0], 3)
+
+    # Recover unpaired He right above UZUNLUK in the summary value column (when OCR skipped "He" label)
+    if "He" not in summary and "UZUNLUK" in summary and "Hmin" in summary:
+        u_lbl = next((t for k, t in lbl_tokens if k == "UZUNLUK"), None)
+        hmin_lbl = next((t for k, t in lbl_tokens if k == "Hmin"), None)
+        if u_lbl is not None and hmin_lbl is not None:
+            for vi, (v_num, vtok) in enumerate(val_tokens):
+                if vi in used_val_ids:
+                    continue
+                if (
+                    hmin_lbl.cy + 0.005 * h < vtok.cy < u_lbl.cy - 0.005 * h
+                    and u_lbl.x1 < vtok.cx < u_lbl.x1 + 0.30 * w
+                    and -200.0 <= v_num <= 5000.0
+                ):
+                    summary["He"] = round(v_num, 3)
+                    used_val_ids.add(vi)
+                    break
+
+    # 5) Fill missing edge/intermediate points via summary & blue curve color mask
+    if 0 not in matched_by_idx and "Hs" in summary:
+        matched_by_idx[0] = (summary["Hs"], 0.0)
+    last_i = len(kp_ticks) - 1
+    if last_i not in matched_by_idx and "He" in summary:
+        matched_by_idx[last_i] = (summary["He"], 0.0)
+
+    if len(matched_by_idx) < len(kp_ticks) and y_slope is not None and y_intercept is not None:
+        rgb_arr = np.array(pil_img.convert("RGB"), dtype=np.int16)
+        blue_mask = (rgb_arr[:, :, 2] - rgb_arr[:, :, 0] > 25) & (rgb_arr[:, :, 2] > 100)
+        y_lo = max(0, int(0.04 * h))
+        y_hi = min(h, int(y_kp_band - 0.015 * h))
+        for i, (_kp_v, cx_v) in enumerate(kp_ticks):
+            if i in matched_by_idx:
+                continue
+            x0_s = max(0, int(round(cx_v)) - 6)
+            x1_s = min(w, int(round(cx_v)) + 7)
+            ys_hit, _ = np.where(blue_mask[y_lo:y_hi, x0_s:x1_s])
+            if len(ys_hit) > 0:
+                y_med = float(np.median(ys_hit)) + y_lo
+                z_est = y_slope * y_med + y_intercept
+                matched_by_idx[i] = (round(z_est, 2), 0.0)
+
+    out_points: list[ProfilePoint] = []
+    for i, (kp_v, _cx_v) in enumerate(kp_ticks):
+        if i not in matched_by_idx:
+            continue
+        out_points.append(
+            ProfilePoint(
+                kp_m=round(kp_v, 2),
+                ground_elev_m=round(matched_by_idx[i][0], 3),
+                pipe_elev_m=round(matched_by_idx[i][0], 3),
+                source_file=filename,
+                confidence=0.95,
+            )
+        )
+
+    if len(out_points) < 2:
+        return ([], None, None, warns)
+
+    start_kp = out_points[0].kp_m
+    end_kp = out_points[-1].kp_m
+    sec_tag = f"{filename} (Sayfa {page_idx + 1}, {sec_name or 'Profil'})"
+
+    # 6) 4-way cross-validation: UZUNLUK, summary table, callout boxes, and chart vertices
+    if "UZUNLUK" in summary and end_kp > start_kp:
+        span_len = end_kp - start_kp
+        if abs(summary["UZUNLUK"] - span_len) > 5.0:
+            warns.append(
+                f"{sec_tag}: Özet UZUNLUK ({summary['UZUNLUK']:.2f} m) ile KP farkı "
+                f"({span_len:.2f} m) arasında {abs(summary['UZUNLUK'] - span_len):.2f} m fark var."
+            )
+
+    pt_hs = out_points[0].ground_elev_m
+    pt_he = out_points[-1].ground_elev_m
+    pt_hmin = min(p.ground_elev_m for p in out_points)
+    pt_hmax = max(p.ground_elev_m for p in out_points)
+    chart_stats = {"Hs": pt_hs, "He": pt_he, "Hmin": pt_hmin, "Hmax": pt_hmax}
+
+    for k, pt_val in chart_stats.items():
+        if k in summary and abs(summary[k] - pt_val) > 0.25:
+            warns.append(
+                f"{sec_tag}: Özet tablo {k}={summary[k]:.2f} m değeri grafik noktası "
+                f"({pt_val:.2f} m) ile {abs(summary[k] - pt_val):.2f} m uyuşmuyor."
+            )
+
+    for blk in blocks:
+        if blk.elev_m is None:
+            continue
+        up_lbl = _ascii_upper(blk.label)
+        for k, pt_val in chart_stats.items():
+            if k.upper() in up_lbl and abs(blk.elev_m - pt_val) > 0.25:
+                warns.append(
+                    f"{sec_tag}: Çağrı kutusu ({blk.label}={blk.elev_m:.2f} m) grafik değeri "
+                    f"({pt_val:.2f} m) ile {abs(blk.elev_m - pt_val):.2f} m uyuşmuyor."
+                )
+
+    return (out_points, start_kp, end_kp, warns)
 
 
 def parse_hydrotest_section_profile_pdf(

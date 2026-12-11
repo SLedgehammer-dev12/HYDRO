@@ -201,12 +201,13 @@ def _rows_to_profile(rows: list[list[Any]], file_name: str) -> dict[str, Any]:
         elev = p_el if p_el is not None else g_el
         if elev is None:
             continue
+        eff_pipe = p_el if p_el is not None else (g_el if "pipe_elev" not in cols else None)
         points.append(
             {
                 "kp_m": kp_m,
                 "elevation_m": round(elev, 3),
                 "ground_elev_m": round(g_el if g_el is not None else elev, 3),
-                "pipe_elev_m": round(p_el, 3) if p_el is not None else None,
+                "pipe_elev_m": round(eff_pipe, 3) if eff_pipe is not None else None,
                 "source_file": file_name,
             }
         )
@@ -340,6 +341,8 @@ def _coords_to_profile(coords: list[tuple[float, float, float]], safe_name: str)
             {
                 "kp_m": round(cum_kp, 3),
                 "elevation_m": round(float(elev), 3),
+                "ground_elev_m": round(float(elev), 3),
+                "pipe_elev_m": round(float(elev), 3),
                 "plan_x_m": round(plan_x, 2),
                 "plan_z_m": round(plan_z, 2),
                 "source_file": safe_name,
@@ -453,6 +456,8 @@ def _parse_gpx_or_landxml(path: Path, safe_name: str) -> dict[str, Any]:
                         {
                             "kp_m": round(kp, 3),
                             "elevation_m": round(el, 3),
+                            "ground_elev_m": round(el, 3),
+                            "pipe_elev_m": round(el, 3),
                             "source_file": safe_name,
                         }
                     )

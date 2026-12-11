@@ -143,66 +143,80 @@ export function PlanProfileScanModal({
       })),
     );
 
-    const results: PlanProfileScanResponse[] = [];
-    for (let idx = 0; idx < scanQueue.length; idx += 1) {
-      if (controller.signal.aborted) break;
-      const item = scanQueue[idx];
-      setScanProgressText(
-        `Pafta taranıyor: ${idx + 1} / ${scanQueue.length} — ${item.file.name}`,
-      );
-      setScanQueue((prev) =>
-        prev.map((entry) => (entry.id === item.id ? { ...entry, status: "scanning" } : entry)),
-      );
-      try {
-        const res = await api.scanPlanProfile(
-          {
-            file: item.file,
-            maxSectionLengthM: maxSectionLenM ?? 12_000,
-            maxElevationDiffM: maxElevDiffM,
-            profileMode,
-            onProgress: (prog) => {
-              setScanQueue((prev) =>
-                prev.map((entry) =>
-                  entry.id === item.id ? { ...entry, status: "scanning", progress: prog } : entry,
-                ),
-              );
+    const resultsByIndex: Array<PlanProfileScanResponse | undefined> = new Array(scanQueue.length);
+    let nextIdx = 0;
+    let doneCount = 0;
+    const concurrency = Math.min(3, scanQueue.length);
+
+    const runWorker = async () => {
+      while (!controller.signal.aborted) {
+        const idx = nextIdx;
+        nextIdx += 1;
+        if (idx >= scanQueue.length) break;
+        const item = scanQueue[idx];
+        setScanProgressText(
+          `Pafta taranıyor (${doneCount + 1} / ${scanQueue.length}) — ${item.file.name}`,
+        );
+        setScanQueue((prev) =>
+          prev.map((entry) => (entry.id === item.id ? { ...entry, status: "scanning" } : entry)),
+        );
+        try {
+          const res = await api.scanPlanProfile(
+            {
+              file: item.file,
+              maxSectionLengthM: maxSectionLenM ?? 12_000,
+              maxElevationDiffM: maxElevDiffM,
+              profileMode,
+              onProgress: (prog) => {
+                setScanQueue((prev) =>
+                  prev.map((entry) =>
+                    entry.id === item.id ? { ...entry, status: "scanning", progress: prog } : entry,
+                  ),
+                );
+              },
             },
-          },
-          controller.signal,
-        );
-        results.push(res);
-        setScanQueue((prev) =>
-          prev.map((entry) =>
-            entry.id === item.id
-              ? {
-                  ...entry,
-                  status: "done",
-                  sectionCount: res.draft_sections.length,
-                  progress: {
-                    stage: "done",
-                    percent: 100,
-                    detail: "Tamamlandı",
-                    pages_done: entry.progress?.pages_total ?? res.page_count ?? 1,
-                    pages_total: entry.progress?.pages_total ?? res.page_count ?? 1,
-                    engine: entry.progress?.engine ?? null,
-                    orientation_deg: entry.progress?.orientation_deg ?? null,
-                    elapsed_s: entry.progress?.elapsed_s ?? 0,
-                  },
-                }
-              : entry,
-          ),
-        );
-      } catch (err) {
-        if (controller.signal.aborted) break;
-        const msg = err instanceof Error ? err.message : "Tarama hatası";
-        setScanQueue((prev) =>
-          prev.map((entry) =>
-            entry.id === item.id ? { ...entry, status: "error", error: msg } : entry,
-          ),
-        );
+            controller.signal,
+          );
+          resultsByIndex[idx] = res;
+          setScanQueue((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id
+                ? {
+                    ...entry,
+                    status: "done",
+                    sectionCount: res.draft_sections.length,
+                    progress: {
+                      stage: "done",
+                      percent: 100,
+                      detail: "Tamamlandı",
+                      pages_done: entry.progress?.pages_total ?? res.page_count ?? 1,
+                      pages_total: entry.progress?.pages_total ?? res.page_count ?? 1,
+                      engine: entry.progress?.engine ?? null,
+                      orientation_deg: entry.progress?.orientation_deg ?? null,
+                      elapsed_s: entry.progress?.elapsed_s ?? 0,
+                    },
+                  }
+                : entry,
+            ),
+          );
+        } catch (err) {
+          if (controller.signal.aborted) break;
+          const msg = err instanceof Error ? err.message : "Tarama hatası";
+          setScanQueue((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id ? { ...entry, status: "error", error: msg } : entry,
+            ),
+          );
+        }
+        doneCount += 1;
+        setScannedDoneCount(doneCount);
       }
-      setScannedDoneCount(idx + 1);
-    }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+    const results = resultsByIndex.filter(
+      (res): res is PlanProfileScanResponse => Boolean(res),
+    );
 
     if (scanAbortRef.current === controller) {
       setIsScanningSheets(false);
