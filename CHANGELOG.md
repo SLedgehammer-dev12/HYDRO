@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.10.6 - 2026-12-11
+
+### Added / Fixed
+
+- **Taranmış Çizgi Grafikli Hidrostatik Test Profili OCR Desteği (`scanned_profile_ocr.py`, `plan_profile.py`)**:
+  - Pozantı tarzı Excel/çizgi grafikli taranmış hidrostatik test profili PDF'leri (`BÖLÜM 1/2/5/6`, `SECTION N`) için grafik tespit, çoklu KP satırı/token ayırma, Y-ekseni doğrusal kot kalibrasyonu, mavi profil eğrisi renk yedeği, dipnot et kalınlığı (`NOT: Boru et kalınlığı ... mm`) okuma ve 4 yönlü özet çapraz doğrulama uyarıları eklendi.
+  - Kiril homoglifi / virgül-braket OCR normalizasyonu ve Linux Tesseract kelime-satır birleştirme (`_merge_tesseract_word_tokens`) eklendi; saf raster PDF'lerin vektör CAD ayrıştırıcısına yanlış düşmesi engellendi.
+- **Boru Kotu (`pipe_elev_m`) Önceliği ve Tek Kot Varsayımı (`scanned_profile_ocr.py`, `vector_profile_parser.py`, `profile_parsers.py`, `plan_profile.py`, `hydraulic_audit.py`)**:
+  - Hem taranmış/vektör profil çıktılarında hem DXF (`BORU ÜST KOTU` / `BORU KOTU` / `PIPE TOP`) ve yapılandırılmış tablolarda boru kotu önceliklendirildi.
+  - Yalnızca tek bir kot/elevation değeri veya bandı bulunan tüm profil kaynaklarında (taranmış OCR, vektör PDF, CSV/Excel/GeoJSON/KML/LandXML, DXF ve hidrolik denetim girişi) bu kot doğrudan `pipe_elev_m` olarak kabul edilir.
+- **Linux/Docker RapidOCR & Çoklu Plan-Profil Paralel Tarama (`requirements-ocr.txt`, `PlanProfilePanel.tsx`, `PlanProfileScanModal.tsx`, `kp.ts`)**:
+  - Web sunucusu (Linux `python:3.12-slim`) ortamında `rapidocr-onnxruntime` etkinleştirildi.
+  - Çoklu plan-profil tarama kuyruğu sırayı koruyan 3 işçili paralel havuza alındı ve 50/50 sayfa türü beraberliğinde (`planKindCount > hydroKindCount`) taslakların yanlışlıkla silinmesi düzeltildi.
+
 ## 2.10.5 - 2026-12-10
 
 ### Fixed

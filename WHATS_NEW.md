@@ -1,7 +1,14 @@
-# Neler Yeni — HYDRO v2.10.5 (What's New)
+# Neler Yeni — HYDRO v2.10.6 (What's New)
 
-**Sürüm:** `v2.10.5` (`hidrostatik-test-v2.10.5`)  
-**Tarih:** 2026-12-10
+**Sürüm:** `v2.10.6` (`hidrostatik-test-v2.10.6`)  
+**Tarih:** 2026-12-11
+
+---
+
+### v2.10.6 Öne Çıkanlar
+- **Taranmış Çizgi Grafikli Hidrostatik Test Profili OCR (`Pozantı` / Excel Grafik PDF'leri):** `1./2./5./6. BÖLÜM` gibi taranmış çizgi grafikli profil PDF'lerinden bölüm numarası, çap/et kalınlığı (`NOT: Boru et kalınlığı ...`), çoklu KP ekseni, Y-ekseni kalibrasyonlu/mavi eğri yedekli kot noktaları ve özet bloğu tutarsızlık uyarıları otomatik çıkarılıyor.
+- **Boru Kotu Önceliği & Tek Kot Varsayımı:** Tüm profil tarayıcılarında (taranmış OCR, vektör PDF, DXF `BORU KOTU`, CSV/Excel/KML/GeoJSON ve hidrolik denetim) boru kotu önceliklendirildi; yalnızca tek kot/elevation verisi bulunan profillerde bu değer doğrudan boru kotu (`pipe_elev_m`) kabul ediliyor.
+- **Linux/Docker RapidOCR & Paralel Çoklu Tarama:** Web sunucusunda `rapidocr-onnxruntime` etkinleştirildi; çoklu plan-profil taraması 3 paralel işçi havuzuyla hızlandırıldı ve sayfa türü beraberliğinde taslak silinmesi düzeltildi.
 
 ---
 

@@ -2,9 +2,9 @@
 
 > Tek kaynak özet. Ayrıntı için "Ayrıntılı notlar" bölümündeki dosyalara bakın.
 >
-> **Son güncelleme:** 2026-12-10
-> **Dal:** `main` (`v2.10.5` — Çift Formlu Basınçlandırma Ayrımı, Pompa Yeri & Hizan `Avg. Boru` Düzeltmeleri)
-> **Son commit:** `hidrostatik-test-v2.10.5` (`v2.10.5` — Basınçlandırma Md. 14.2 / Pencere Ayrımı, `Basınç Pompası Yeri` ve Hizan `Avg. Boru` Düzeltmesi)
+> **Son güncelleme:** 2026-12-11
+> **Dal:** `main` (`v2.10.6` — Taranmış Grafikli Profil OCR, Boru Kotu / Tek Kot Önceliği & Paralel Tarama)
+> **Son commit:** `hidrostatik-test-v2.10.6` (`v2.10.6` — Taranmış Çizgi Grafikli Profil OCR, Boru Kotu / Tek Kot Varsayımı & Linux RapidOCR)
 
 ---
 
@@ -13,7 +13,7 @@
 <!-- generated:metrics:start -->
 | Otomatik Metrik (`sync_doc_metrics.py`) | Değer | Kaynak |
 | --- | --- | --- |
-| Uygulama / Frontend Sürümü | `2.10.5` / `2.10.5` | `app_metadata.py`, `package.json` |
+| Uygulama / Frontend Sürümü | `2.10.6` / `2.10.6` | `app_metadata.py`, `package.json` |
 | Veritabanı Şema Revizyonu (Alembic) | `0005` | `migrations_runner.py` |
 | OpenAPI Sözleşme Yüzeyi | `109` path / `127` operation | `webapp/docs/openapi.json` |
 <!-- generated:metrics:end -->
